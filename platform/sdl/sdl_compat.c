@@ -31,9 +31,19 @@
 #include <pspdisplay.h>
 #include <psppower.h>
 #include <psputility.h>
-PSP_HEAP_SIZE_KB(-1024);   /* all memory but 1 MB, as ONScripter's PSP build does */
+PSP_HEAP_SIZE_KB(-1024);
+/* memory kept outside the heap: thread stacks and the Wi-Fi modules (Sync) come from it;
+   without this, libcglue leaves under 1 MB, too little to start Wi-Fi on a real PSP */
+PSP_HEAP_THRESHOLD_SIZE_KB(3072);
 #define PSP_SCALE 1.125f
 static int psp_enter_cross = 1;   /* the system's confirm button: X (1) or O (0) */
+
+/* Memory outside the heap (thread stacks and system modules come from it), for boot.log. */
+void vn_psp_log_memory(const char *where)
+{
+	vn_log("%s: free %u KB, largest block %u KB", where, (unsigned)(sceKernelTotalFreeMemSize() / 1024),
+		(unsigned)(sceKernelMaxFreeMemSize() / 1024));
+}
 
 /* The back button's symbol (the one that is not confirm). */
 const char *vn_psp_back_button(void)
@@ -191,6 +201,9 @@ void gfxInitDefault(void)
 	}
 #endif
 	boot_log("3DVN SDL start, root %s", ROOT_DIR);
+#ifdef __PSP__
+	vn_psp_log_memory("start");
+#endif
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
 		fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -324,6 +337,9 @@ void gfxInitDefault(void)
 #endif
 	}
 	place_targets();
+#ifdef __PSP__
+	vn_psp_log_memory("video ready");
+#endif
 	boot_log("targets ready: top %p, bottom %p, window %s", (void *)targets[0].texture, (void *)targets[1].texture,
 		SDL_GetPixelFormatName(SDL_GetWindowPixelFormat(outputs[0].window)));
 	for (int i = 0; i < SDL_NumJoysticks(); ++i) {
@@ -1798,6 +1814,7 @@ static int thread_main(void *data)
 	   time between threads, so a background thread must be lower than the main one: it then
 	   runs whenever the main thread waits (for the next frame, for a file). */
 	if (t->prio > 0x30) SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
+	vn_log("thread: started (prio %d)", t->prio);
 #endif
 	t->entry(t->arg);
 	return 0;
@@ -1815,6 +1832,7 @@ Thread threadCreate(ThreadFunc entry, void *arg, size_t stack_size, int prio, in
 	   library runs on the calling thread's stack */
 	t->thread = SDL_CreateThreadWithStackSize(thread_main, "3dvn-worker", stack_size, t);
 	if (t->thread == NULL) {
+		vn_log("thread: create (%u KB stack) failed: %s", (unsigned)(stack_size / 1024), SDL_GetError());
 		free(t);
 		return NULL;
 	}

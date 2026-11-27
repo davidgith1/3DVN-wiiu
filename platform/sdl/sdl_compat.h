@@ -210,6 +210,7 @@ bool ndspChnIsPlaying(int channel);
 int vn_audio_music_underruns(void);
 #ifdef __PSP__
 const char *vn_psp_back_button(void);
+void vn_psp_log_memory(const char *where);
 #endif   /* times the music channel ran dry while playing */
 
 #endif

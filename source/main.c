@@ -4949,6 +4949,9 @@ static void sync_connect_worker(void *arg)
 static int sync_connect_start(int work)
 {
 	if (connect_job != NULL) return 0;   /* a cancelled attempt is still giving up */
+#ifdef __PSP__
+	vn_psp_log_memory("sync: starting");
+#endif
 	SyncConnectJob *job = calloc(1, sizeof(*job));
 	if (job == NULL) return 0;
 	snprintf(job->address, sizeof(job->address), "%s", sync_address);
@@ -4960,10 +4963,14 @@ static int sync_connect_start(int work)
 #else
 	connect_thread = threadCreate(sync_connect_worker, job, 64 * 1024, 0, 0, false);
 #endif
-	if (connect_thread == NULL) {
+	if (connect_thread == NULL) {   /* said once, not retried every frame */
 		free(job);
-		return 0;
+		vn_log("sync: no thread");
+		snprintf(sync_message, sizeof(sync_message), "Couldn't start syncing (not enough memory?).");
+		sync_step = work == WORK_SCAN ? SYNC_ADDRESS : SYNC_DONE;
+		return 1;
 	}
+	vn_log("sync: thread created");
 	connect_job = job;
 	return 1;
 }
@@ -5239,6 +5246,7 @@ static void sync_input(u32 down, u32 repeat)
 	touchPosition touch;
 	if (sync_step == SYNC_WORKING) {
 		int connecting = connect_job != NULL && !connect_job->cancelled;
+		if (down) vn_log("sync: keys %08x while working (connecting %d)", (unsigned)down, connecting);
 		if (down & KEY_B) {   /* cancel: only while connecting (never halfway through writing saves) */
 			vn_log("sync: cancel pressed (connecting %d)", connecting);
 			if (connecting) {

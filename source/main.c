@@ -4885,35 +4885,81 @@ static unsigned char *merge_read_marks(const unsigned char *a, size_t a_size, co
 	return out;
 }
 
-static int sync_connect(FtpConn *ftp)
+static int sync_connect_to(FtpConn *ftp, const char *address, const char *user, const char *password,
+	char *message, size_t message_size)
 {
 	char host[64];
 	int port = 2121;
-	snprintf(host, sizeof(host), "%s", sync_address);
+	snprintf(host, sizeof(host), "%s", address);
 	char *colon = strchr(host, ':');
 	if (colon != NULL) {
 		*colon = '\0';
 		port = atoi(colon + 1);
 	}
 	if (host[0] == '\0' || port <= 0) {
-		snprintf(sync_message, sizeof(sync_message), "Enter the server's address, e.g. 192.168.0.10:2121");
+		snprintf(message, message_size, "Enter the server's address, e.g. 192.168.0.10:2121");
 		return -1;
 	}
 	if (ftp_net_init() != 0) {
 #ifdef __PSP__
-		snprintf(sync_message, sizeof(sync_message),
+		snprintf(message, message_size,
 			"Couldn't join Wi-Fi. Is the WLAN switch on, with a connection saved in Network Settings?");
 #else
-		snprintf(sync_message, sizeof(sync_message), "Couldn't start the network. Is Wi-Fi on?");
+		snprintf(message, message_size, "Couldn't start the network. Is Wi-Fi on?");
 #endif
 		return -1;
 	}
-	if (ftp_connect(ftp, host, port, sync_user, sync_password) != 0) {
-		snprintf(sync_message, sizeof(sync_message), "%s: %s", sync_address, ftp->error);
+	if (ftp_connect(ftp, host, port, user, password) != 0) {
+		snprintf(message, message_size, "%s: %s", address, ftp->error);
 		ftp_net_exit();
 		return -1;
 	}
 	return 0;
+}
+
+/* Connecting (Wi-Fi, then the server) runs on a worker so the player can cancel it: a
+   network or server that does not answer takes up to half a minute to give up. The
+   main thread polls it each frame (sync_connect_poll). A cancelled attempt is left to
+   finish on its own and is then closed; no new one (manual or auto sync) starts before
+   that, so two never start and stop the network at once. */
+typedef struct {
+	char address[64], user[48], password[64];
+	char message[220];
+	FtpConn ftp;
+	int ok, work;
+	volatile int finished, cancelled;
+} SyncConnectJob;
+static SyncConnectJob *connect_job;
+static Thread connect_thread;
+
+static void sync_connect_worker(void *arg)
+{
+	SyncConnectJob *job = arg;
+	job->ok = sync_connect_to(&job->ftp, job->address, job->user, job->password, job->message,
+		sizeof(job->message)) == 0;
+	__atomic_store_n(&job->finished, 1, __ATOMIC_RELEASE);
+}
+
+static int sync_connect_start(int work)
+{
+	if (connect_job != NULL) return 0;   /* a cancelled attempt is still giving up */
+	SyncConnectJob *job = calloc(1, sizeof(*job));
+	if (job == NULL) return 0;
+	snprintf(job->address, sizeof(job->address), "%s", sync_address);
+	snprintf(job->user, sizeof(job->user), "%s", sync_user);
+	snprintf(job->password, sizeof(job->password), "%s", sync_password);
+	job->work = work;
+#ifdef __3DS__
+	connect_thread = threadCreate(sync_connect_worker, job, 64 * 1024, 0x31, -2, false);
+#else
+	connect_thread = threadCreate(sync_connect_worker, job, 64 * 1024, 0, 0, false);
+#endif
+	if (connect_thread == NULL) {
+		free(job);
+		return 0;
+	}
+	connect_job = job;
+	return 1;
 }
 
 static void sync_remote_path(char *path, size_t size, const char *folder, const char *name)
@@ -4938,14 +4984,10 @@ static int in_listing(const char *listing, const char *line)
 }
 
 /* Compares every slot with the server; fills sync_items. */
-static void sync_scan(void)
+static void sync_scan(const FtpConn *connected)
 {
-	FtpConn ftp;
+	FtpConn ftp = *connected;
 	sync_free_items();
-	if (sync_connect(&ftp) != 0) {
-		sync_step = SYNC_ADDRESS;
-		return;
-	}
 	char folder[128];
 	snprintf(folder, sizeof(folder), "%s/saves", sync_folder);
 	static char listing[16384];
@@ -5033,13 +5075,9 @@ static void sync_merge_file(FtpConn *ftp, const char *local_path, const char *fo
 	free(merged);
 }
 
-static void sync_apply(int work)
+static void sync_apply(int work, const FtpConn *connected)
 {
-	FtpConn ftp;
-	if (sync_connect(&ftp) != 0) {
-		sync_step = SYNC_DONE;
-		return;
-	}
+	FtpConn ftp = *connected;
 	char folder[128];
 	ftp_mkdir(&ftp, sync_folder);
 	snprintf(folder, sizeof(folder), "%s/saves", sync_folder);
@@ -5102,11 +5140,44 @@ static void sync_apply(int work)
 	sync_step = SYNC_DONE;
 }
 
+/* Each frame: a finished connection attempt goes on to its work (or shows why it failed);
+   a cancelled one is closed. */
+static void sync_connect_poll(void)
+{
+	SyncConnectJob *job = connect_job;
+	if (job == NULL || !__atomic_load_n(&job->finished, __ATOMIC_ACQUIRE)) return;
+	threadJoin(connect_thread, UINT64_MAX);
+	threadFree(connect_thread);
+	connect_thread = NULL;
+	connect_job = NULL;
+	if (job->cancelled) {
+		if (job->ok) {
+			ftp_close(&job->ftp);
+			ftp_net_exit();
+		}
+	} else if (!job->ok) {
+		snprintf(sync_message, sizeof(sync_message), "%s", job->message);
+		sync_step = job->work == WORK_SCAN ? SYNC_ADDRESS : SYNC_DONE;
+	} else if (job->work == WORK_SCAN) {
+		sync_scan(&job->ftp);
+	} else {
+		sync_apply(job->work, &job->ftp);
+	}
+	free(job);
+}
+
 static void sync_start(int work, const char *message)
 {
+#if defined(__PSP__)
+	const char *back = vn_psp_back_button();
+#elif defined(VN_SDL) && !defined(__WIIU__) && !defined(__ANDROID__)
+	const char *back = "Esc";
+#else
+	const char *back = "B";
+#endif
 	sync_work = work;
-	sync_wait = 2;   /* draw the "working" screen before blocking on the network */
-	snprintf(sync_message, sizeof(sync_message), "%s", message);
+	sync_wait = 2;   /* draw the "working" screen before starting */
+	snprintf(sync_message, sizeof(sync_message), "%s\n\n%s cancels until the server answers.", message, back);
 	sync_step = SYNC_WORKING;
 }
 
@@ -5160,11 +5231,21 @@ static void sync_input(u32 down, u32 repeat)
 {
 	touchPosition touch;
 	if (sync_step == SYNC_WORKING) {
-		if (sync_wait > 0 && --sync_wait == 0) {
-			int work = sync_work;
+		int connecting = connect_job != NULL && !connect_job->cancelled;
+		if (down & KEY_B) {   /* cancel: only while connecting (never halfway through writing saves) */
+			if (connecting) {
+				connect_job->cancelled = 1;
+			} else if (sync_work == WORK_NONE) {
+				return;   /* already connected and working */
+			}
 			sync_work = WORK_NONE;
-			if (work == WORK_SCAN) sync_scan();
-			else sync_apply(work);
+			snprintf(sync_message, sizeof(sync_message), "Cancelled.");
+			sync_step = SYNC_ADDRESS;
+			return;
+		}
+		if (sync_wait > 0) --sync_wait;   /* draw the "working" screen first */
+		if (sync_wait == 0 && sync_work != WORK_NONE && sync_connect_start(sync_work)) {
+			sync_work = WORK_NONE;
 		}
 		return;
 	}
@@ -5610,6 +5691,7 @@ static void autosync_request(void)
 	if (game_name[0] == '\0' || panel == PANEL_SYNC) return;
 	sync_load_config();
 	if (!autosync_enabled || sync_address[0] == '\0') return;
+	if (connect_job != NULL) return;   /* a cancelled manual sync is still giving up */
 	if (autosync_running) {
 		autosync_again = 1;
 		return;
@@ -6627,6 +6709,7 @@ int main(int argc, char **argv)
 #endif
 
 		if (quit_app) break;
+		sync_connect_poll();
 		autosync_poll();
 		continue_poll();
 		audio_update(dt);

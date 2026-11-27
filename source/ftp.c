@@ -33,7 +33,7 @@ static u32 *soc_buffer;
 #include <pspnet_resolver.h>
 #include <psputility.h>
 #include <psputility_netmodules.h>
-#define PSP_JOIN_SECONDS 25   /* scanning, joining and DHCP take a few seconds on a PSP */
+#define PSP_JOIN_SECONDS 15   /* scanning, joining and DHCP take a few seconds on a PSP */
 static int psp_modules_loaded, psp_net_up;
 
 /* Wi-Fi is on only while syncing: the network stack is started, the PSP joins its first saved

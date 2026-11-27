@@ -207,6 +207,9 @@ void ndspChnSetFormat(int channel, u16 format);
 void ndspChnSetMix(int channel, float mix[12]);
 void ndspChnWaveBufAdd(int channel, ndspWaveBuf *buf);
 bool ndspChnIsPlaying(int channel);
-int vn_audio_music_underruns(void);   /* times the music channel ran dry while playing */
+int vn_audio_music_underruns(void);
+#ifdef __PSP__
+const char *vn_psp_back_button(void);
+#endif   /* times the music channel ran dry while playing */
 
 #endif

@@ -34,6 +34,12 @@
 PSP_HEAP_SIZE_KB(-1024);   /* all memory but 1 MB, as ONScripter's PSP build does */
 #define PSP_SCALE 1.125f
 static int psp_enter_cross = 1;   /* the system's confirm button: X (1) or O (0) */
+
+/* The back button's symbol (the one that is not confirm). */
+const char *vn_psp_back_button(void)
+{
+	return psp_enter_cross ? "\xE2\x97\x8B" : "\xE2\x9C\x95";   /* U+25CB circle, U+2715 cross */
+}
 #endif
 
 #define TOP_W 400

@@ -4717,6 +4717,9 @@ static void sync_open(void)
 	autosync_finish();   /* never two syncs at once */
 	sync_free_items();
 	sync_load_config();
+	if (sync_address[0] == '\0') {   /* most home networks: only the last number to type */
+		snprintf(sync_address, sizeof(sync_address), "192.168.0.");
+	}
 	sync_step = SYNC_ADDRESS;
 	sync_cursor = 14;   /* Connect */
 	sync_work = WORK_NONE;
@@ -4897,7 +4900,12 @@ static int sync_connect(FtpConn *ftp)
 		return -1;
 	}
 	if (ftp_net_init() != 0) {
+#ifdef __PSP__
+		snprintf(sync_message, sizeof(sync_message),
+			"Couldn't join Wi-Fi. Is the WLAN switch on, with a connection saved in Network Settings?");
+#else
 		snprintf(sync_message, sizeof(sync_message), "Couldn't start the network. Is Wi-Fi on?");
+#endif
 		return -1;
 	}
 	if (ftp_connect(ftp, host, port, sync_user, sync_password) != 0) {
@@ -5137,7 +5145,11 @@ static void sync_key(int key)
 		close_panel();
 	} else if (key == 14) {
 		sync_save_config();
+#ifdef __PSP__
+		sync_start(WORK_SCAN, "Joining Wi-Fi and connecting to the server...");
+#else
 		sync_start(WORK_SCAN, "Connecting to the server...");
+#endif
 	} else if (length + 1 < sizeof(sync_address) && length < 21) {
 		sync_address[length] = sync_keys[key][0];
 		sync_address[length + 1] = '\0';
@@ -5282,7 +5294,16 @@ static void draw_sync_bottom(void)
 {
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
 	if (sync_step == SYNC_ADDRESS) {
+#ifdef __PSP__
+		/* the top screen's text is under this panel on a PSP: the error goes in the header */
+		if (sync_message[0]) {
+			draw_wrapped(sync_message, 14, 2, BOTTOM_W - 28, 0.36f, C2D_Color32(255, 170, 140, 255), Z_TEXT);
+		} else {
+			draw_line("Server address   (D-pad + A, \xE2\x96\xA1 delete)", 14, 6, 0.5f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
+		}
+#else
 		draw_line("Server address", 14, 6, 0.55f, theme_accent(), Z_TEXT, 0.0f);
+#endif
 		rect(14, 30, BOTTOM_W - 28, 26, theme_item(), Z_BOX);
 		char shown[80];
 		snprintf(shown, sizeof(shown), "%s_", sync_address);

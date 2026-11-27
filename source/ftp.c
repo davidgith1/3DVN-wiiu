@@ -25,6 +25,64 @@
 static u32 *soc_buffer;
 #endif
 
+#ifdef __PSP__
+#include <pspkernel.h>
+#include <pspnet.h>
+#include <pspnet_apctl.h>
+#include <pspnet_inet.h>
+#include <pspnet_resolver.h>
+#include <psputility.h>
+#include <psputility_netmodules.h>
+#define PSP_JOIN_SECONDS 25   /* scanning, joining and DHCP take a few seconds on a PSP */
+static int psp_modules_loaded, psp_net_up;
+
+/* Wi-Fi is on only while syncing: the network stack is started, the PSP joins its first saved
+   connection (System Settings > Network Settings) and waits for an address; ftp_net_exit()
+   turns it all off again. No connection dialog, so the background sync can use it too. */
+static int psp_net_start(void)
+{
+	if (!psp_modules_loaded) {   /* loaded once; they stay loaded */
+		sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
+		sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
+		psp_modules_loaded = 1;
+	}
+	if (sceNetInit(128 * 1024, 42, 4 * 1024, 42, 4 * 1024) < 0) return -1;
+	if (sceNetInetInit() < 0) {
+		sceNetTerm();
+		return -1;
+	}
+	if (sceNetResolverInit() < 0 || sceNetApctlInit(0x8000, 48) < 0) {
+		sceNetResolverTerm();
+		sceNetInetTerm();
+		sceNetTerm();
+		return -1;
+	}
+	psp_net_up = 1;
+	if (sceNetApctlConnect(1) < 0) return -1;
+	int joining = 0;
+	for (int waited = 0; waited < PSP_JOIN_SECONDS * 10; ++waited) {
+		int state = PSP_NET_APCTL_STATE_DISCONNECTED;
+		if (sceNetApctlGetState(&state) < 0) return -1;
+		if (state == PSP_NET_APCTL_STATE_GOT_IP) return 0;
+		if (state != PSP_NET_APCTL_STATE_DISCONNECTED) joining = 1;
+		else if (joining) return -1;   /* tried and gave up (wrong key, out of range) */
+		sceKernelDelayThread(100 * 1000);
+	}
+	return -1;
+}
+
+static void psp_net_stop(void)
+{
+	if (!psp_net_up) return;
+	sceNetApctlDisconnect();
+	sceNetApctlTerm();
+	sceNetResolverTerm();
+	sceNetInetTerm();
+	sceNetTerm();
+	psp_net_up = 0;
+}
+#endif
+
 int ftp_net_init(void)
 {
 #ifdef __3DS__
@@ -34,6 +92,13 @@ int ftp_net_init(void)
 	if (R_FAILED(socInit(soc_buffer, 0x100000))) {
 		free(soc_buffer);
 		soc_buffer = NULL;
+		return -1;
+	}
+#endif
+#ifdef __PSP__
+	if (psp_net_up) return 0;
+	if (psp_net_start() != 0) {
+		psp_net_stop();
 		return -1;
 	}
 #endif
@@ -48,6 +113,9 @@ void ftp_net_exit(void)
 		free(soc_buffer);
 		soc_buffer = NULL;
 	}
+#endif
+#ifdef __PSP__
+	psp_net_stop();
 #endif
 }
 

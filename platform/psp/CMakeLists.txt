@@ -19,7 +19,7 @@ target_compile_definitions(3dvn PRIVATE VN_SDL VN_TREMOR VN_AUDIO_THREAD START_O
 target_compile_options(3dvn PRIVATE -O2 -G0 -Wall)
 # SDL2_ttf by name: pspdev's SDL2_ttf CMake package names FreeType at /usr/local/pspdev.
 target_link_libraries(3dvn PRIVATE SDL2::SDL2main SDL2_ttf harfbuzz freetype png z bz2 SDL2::SDL2 tremor m
-	psppower pspctrl psputility pspnet pspnet_inet pspnet_apctl)
+	psppower pspctrl psputility pspnet pspnet_inet pspnet_apctl pspnet_resolver)
 
 create_pbp_file(
 	TARGET 3dvn

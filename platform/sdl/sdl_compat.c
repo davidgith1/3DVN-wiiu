@@ -921,6 +921,18 @@ static TextCache *render_text(int output, C2D_Font font, const char *str, int pi
 		: wrap > 0 ? TTF_RenderUTF8_Blended_Wrapped(ttf, str, white, (Uint32)wrap)
 		: TTF_RenderUTF8_Blended(ttf, str, white);
 	if (surface == NULL) return NULL;
+#ifdef __PSP__
+	if (surface->w < 8) {   /* the PSP draws nothing from a texture under 8 pixels wide (".") */
+		SDL_Surface *wide = SDL_CreateRGBSurfaceWithFormat(0, 8, surface->h, 32, SDL_PIXELFORMAT_RGBA32);
+		if (wide != NULL) {
+			SDL_FillRect(wide, NULL, 0);
+			SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
+			SDL_BlitSurface(surface, NULL, wide, NULL);
+			SDL_FreeSurface(surface);
+			surface = wide;
+		}
+	}
+#endif
 	slot->texture = SDL_CreateTextureFromSurface(outputs[output].renderer, surface);
 	slot->w = surface->w;
 	slot->h = surface->h;

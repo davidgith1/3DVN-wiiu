@@ -10,9 +10,13 @@
 
 /* Ogg Vorbis: music and voices can be .ogg (much smaller than .wav); decoded while
    streaming with stb_vorbis (public domain, pull API on a FILE*). */
+#ifdef VN_TREMOR   /* PSP: the integer-only Tremor decoder behind the same calls */
+#include "vorbis_tremor.h"
+#else
 #define STB_VORBIS_NO_PUSHDATA_API
 #define STB_VORBIS_MAX_CHANNELS 2
 #include "stb_vorbis.h"
+#endif
 
 #define MUSIC_CHANNEL 0
 #define SFX_FIRST 1

@@ -1,0 +1,28 @@
+# PSP audio benchmark (music and voice at the same time). Build with pspdev:
+#   psp-cmake -S tests/psp -B build-psp-bench && cmake --build build-psp-bench
+# then copy build-psp-bench/EBOOT.PBP and the files from tools/psp_bench_assets.sh to
+# ms0:/PSP/GAME/3DVNBENCH/ (or PPSSPP's memstick folder) and run it. Results: bench.txt.
+cmake_minimum_required(VERSION 3.10)
+project(3dvn_psp_audio_bench C)
+
+set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../../source)
+find_package(SDL2 REQUIRED)
+
+add_library(dec_stb OBJECT dec_impl.c)
+target_include_directories(dec_stb PRIVATE ${SRC} .)
+add_library(dec_tremor OBJECT dec_impl.c)
+target_include_directories(dec_tremor PRIVATE ${SRC} .)
+target_compile_definitions(dec_tremor PRIVATE IMPL_TREMOR)
+
+add_executable(audio_bench audio_bench.c ${SRC}/wav.c $<TARGET_OBJECTS:dec_stb> $<TARGET_OBJECTS:dec_tremor>)
+target_include_directories(audio_bench PRIVATE ${SRC} .)
+target_compile_options(audio_bench PRIVATE -O2 -G0 -Wall)
+target_compile_options(dec_stb PRIVATE -O2 -G0)
+target_compile_options(dec_tremor PRIVATE -O2 -G0)
+target_link_libraries(audio_bench PRIVATE SDL2::SDL2main SDL2::SDL2 vorbisidec ogg m pspdebug psppower)
+
+create_pbp_file(
+	TARGET audio_bench
+	TITLE "3DVN audio benchmark"
+	BUILD_PRX
+)

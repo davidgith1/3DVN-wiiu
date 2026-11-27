@@ -945,6 +945,9 @@ static TextCache *render_text(int output, C2D_Font font, const char *str, int pi
 	SDL_FreeSurface(surface);
 	if (slot->texture == NULL) return NULL;
 	SDL_SetTextureBlendMode(slot->texture, SDL_BLENDMODE_BLEND);
+	/* text is drawn at its own size on whole pixels (see replay): no filtering, so the
+	   anti-aliased glyphs stay sharp instead of being blended across two pixels */
+	SDL_SetTextureScaleMode(slot->texture, SDL_ScaleModeNearest);
 	slot->text = strdup(str);
 	slot->font = font;
 	slot->pixels = pixels;
@@ -1008,7 +1011,8 @@ static void replay(C3D_RenderTarget *t)
 				/* Center the TTF line box in the 3DS-style line height. */
 				float line = LINE_UNITS * cmd->scale * s;
 				float pad = (line - (float)TTF_FontLineSkip(font_at(cmd->font, pixels))) / 2.0f;
-				SDL_FRect dst = {cmd->x * s, cmd->y * s + pad, (float)rendered->w, (float)rendered->h};
+				float text_x = roundf(cmd->x * s);   /* whole pixels: sharp text */
+				SDL_FRect dst = {text_x, roundf(cmd->y * s + pad), (float)rendered->w, (float)rendered->h};
 				if (cmd->clip > 0.0f && cmd->clip * s < (float)rendered->w) {
 					/* reveal: the visible part only, with a soft right edge */
 					float visible = cmd->clip * s;
@@ -1025,7 +1029,7 @@ static void replay(C3D_RenderTarget *t)
 						if (strength <= 0.0f) break;
 						if (strength > 1.0f) strength = 1.0f;
 						SDL_Rect part = {x0, 0, x1 - x0, rendered->h};
-						SDL_FRect at = {cmd->x * s + (float)x0, dst.y, (float)(x1 - x0), (float)rendered->h};
+						SDL_FRect at = {text_x + (float)x0, dst.y, (float)(x1 - x0), (float)rendered->h};
 						SDL_SetTextureAlphaMod(rendered->texture, (Uint8)((float)(k >> 24 & 255) * strength * 0.5f));
 						SDL_RenderCopyF(r, rendered->texture, &part, &at);
 					}

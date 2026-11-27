@@ -6959,7 +6959,7 @@ int main(int argc, char **argv)
 		/* no touch screen or mouse (PSP): the menus, slots, options, choices... drawn on the
 		   scene are enough; the overlay only where its controls exist nowhere else */
 		if (!(mode == MODE_PLAY && touch_layout_active())) {
-			lower_screen_shown = mode == MODE_SELECT
+			lower_screen_shown = mode == MODE_SELECT || panel == PANEL_GUIDE   /* the guide's text is there */
 				|| (panel == PANEL_SYNC && (sync_step == SYNC_ADDRESS || sync_step == SYNC_REVIEW));
 		}
 #endif

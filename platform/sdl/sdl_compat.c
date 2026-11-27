@@ -22,6 +22,20 @@
 #include <coreinit/memory.h>
 #endif
 
+#ifdef __PSP__
+/* PSP: one 480x272 screen. The scene is drawn in the wide layout (427x240) at 1.125x, which
+   is 480x270, pixel for pixel; menus, choices, the title and the game list appear as an
+   overlay (the PC desktop mode), drawn at the same scale. Buttons are read directly. */
+#include <pspkernel.h>
+#include <pspctrl.h>
+#include <pspdisplay.h>
+#include <psppower.h>
+#include <psputility.h>
+PSP_HEAP_SIZE_KB(-1024);   /* all memory but 1 MB, as ONScripter's PSP build does */
+#define PSP_SCALE 1.125f
+static int psp_enter_cross = 1;   /* the system's confirm button: X (1) or O (0) */
+#endif
+
 #define TOP_W 400
 #define TOP_H 240
 #ifdef VN_BOTTOM_W
@@ -88,9 +102,16 @@ static void place_targets(void)
 		SDL_GetRendererOutputSize(out->renderer, &out->width, &out->height);
 		float lw = (float)targets[GFX_TOP].logical_w, lh = TOP_H;
 		float fit = fminf(out->width / lw, out->height / lh);
+#ifdef __PSP__
+		fit = PSP_SCALE;   /* 480x270, the render target's own size */
+#endif
 		int w = (int)(lw * fit), h = (int)(lh * fit);
 		targets[GFX_TOP].place = (SDL_Rect){(out->width - w) / 2, (out->height - h) / 2, w, h};
+#ifdef __PSP__
+		int oh = h, ow = oh * BOTTOM_W / BOTTOM_H;   /* a small screen: the overlay at full height */
+#else
 		int oh = h * 3 / 4, ow = oh * BOTTOM_W / BOTTOM_H;
+#endif
 		targets[GFX_BOTTOM].place = overlay_visible
 			? (SDL_Rect){(out->width - ow) / 2, (out->height - oh) / 2, ow, oh} : (SDL_Rect){0, 0, 0, 0};
 		return;
@@ -154,6 +175,15 @@ void gfxInitDefault(void)
 	SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
 	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait");
 #endif
+#ifdef __PSP__
+	scePowerSetClockFrequency(333, 333, 166);   /* decoding and drawing both want it */
+	sceCtrlSetSamplingCycle(0);
+	sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+	{
+		int swap = 1;
+		if (sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_BUTTON_SWAP, &swap) == 0) psp_enter_cross = swap == 1;
+	}
+#endif
 	boot_log("3DVN SDL start, root %s", ROOT_DIR);
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
@@ -207,6 +237,9 @@ void gfxInitDefault(void)
 	desktop = 1;   /* phones and tablets: the single-screen layout, full screen */
 	SDL_DisableScreenSaver();   /* keep the screen on while reading */
 #endif
+#ifdef __PSP__
+	desktop = 1;
+#endif
 	int top_logical = getenv("VN_WIDE") != NULL || desktop ? 427 : TOP_W;   /* wide layout (as on a TV) */
 	int width = (int)(top_logical * TOP_SCALE), height = (int)((TOP_H + BOTTOM_H) * TOP_SCALE);
 	Uint32 window_flags = 0;
@@ -229,6 +262,13 @@ void gfxInitDefault(void)
 		fullscreen = 1;
 #endif
 		if (fullscreen) window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+#ifdef __PSP__
+		TOP_SCALE = BOTTOM_SCALE = PSP_SCALE;
+		width = 480;
+		height = 272;
+		window_flags = 0;
+		fullscreen = 0;
+#endif
 	}
 	outputs[0].window = SDL_CreateWindow("3DVN", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
 		width, height, window_flags);
@@ -260,7 +300,13 @@ void gfxInitDefault(void)
 		C3D_RenderTarget *t = &targets[i];
 		t->texture = SDL_CreateTexture(outputs[t->output].renderer, SDL_PIXELFORMAT_RGBA32,
 			SDL_TEXTUREACCESS_TARGET, (int)(t->logical_w * t->scale), (int)(t->logical_h * t->scale));
+#ifdef __PSP__
+		/* the PSP's GPU keeps the stencil in a render target's alpha bits, so drawing into it
+		   leaves alpha undefined (0 in PPSSPP): copy both screens opaque, they are anyway */
+		SDL_SetTextureBlendMode(t->texture, SDL_BLENDMODE_NONE);
+#else
 		SDL_SetTextureBlendMode(t->texture, SDL_BLENDMODE_BLEND);
+#endif
 	}
 	place_targets();
 	boot_log("targets ready: top %p, bottom %p", (void *)targets[0].texture, (void *)targets[1].texture);
@@ -1164,6 +1210,41 @@ static void save_screenshot(const char *name)
 		mkdir(folder, 0777);
 		dir = folder;
 	}
+#ifdef __PSP__
+	/* SDL's PSP renderer cannot read pixels back: copy the frame being shown from VRAM */
+	{
+		void *top = NULL;
+		int stride = 0, format = 0;
+		sceDisplayGetFrameBuf(&top, &stride, &format, PSP_DISPLAY_SETBUF_NEXTFRAME);
+		SDL_Surface *surface = top != NULL ? SDL_CreateRGBSurfaceWithFormat(0, 480, 272, 32, SDL_PIXELFORMAT_RGBA32) : NULL;
+		if (surface == NULL) return;
+		const u8 *vram = (const u8 *)((uintptr_t)top | 0x40000000u);   /* uncached */
+		for (int y = 0; y < 272; ++y) {
+			u8 *out = (u8 *)surface->pixels + (size_t)y * surface->pitch;
+			for (int x = 0; x < 480; ++x, out += 4) {
+				if (format == PSP_DISPLAY_PIXEL_FORMAT_8888) {
+					const u8 *p = vram + ((size_t)y * stride + x) * 4;
+					out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
+				} else {
+					u16 v = ((const u16 *)vram)[(size_t)y * stride + x];
+					if (format == PSP_DISPLAY_PIXEL_FORMAT_565) {
+						out[0] = (u8)((v & 31) << 3); out[1] = (u8)(((v >> 5) & 63) << 2); out[2] = (u8)(((v >> 11) & 31) << 3);
+					} else if (format == PSP_DISPLAY_PIXEL_FORMAT_5551) {
+						out[0] = (u8)((v & 31) << 3); out[1] = (u8)(((v >> 5) & 31) << 3); out[2] = (u8)(((v >> 10) & 31) << 3);
+					} else {
+						out[0] = (u8)((v & 15) << 4); out[1] = (u8)(((v >> 4) & 15) << 4); out[2] = (u8)(((v >> 8) & 15) << 4);
+					}
+				}
+				out[3] = 255;
+			}
+		}
+		char path[512];
+		snprintf(path, sizeof(path), "%s/%s.bmp", dir, name);
+		SDL_SaveBMP(surface, path);
+		SDL_FreeSurface(surface);
+		return;
+	}
+#endif
 	for (int o = 0; o < output_count; ++o) {
 		SDL_Renderer *r = outputs[o].renderer;
 		int w = outputs[o].width, h = outputs[o].height;
@@ -1416,6 +1497,30 @@ bool aptMainLoop(void)
 static u32 read_keys(void)
 {
 	u32 keys = 0;
+#ifdef __PSP__
+	/* The system's confirm button (X, or O in Japan) is A, the other one B; triangle = X
+	   (menu), square = Y (auto), L = backlog, R = fast-forward, START = menu (main.c,
+	   START_OPENS_MENU), SELECT = quit panel; the D-pad or the analog stick move. */
+	SceCtrlData pad;
+	if (sceCtrlPeekBufferPositive(&pad, 1) > 0) {
+		unsigned b = pad.Buttons;
+		unsigned enter = psp_enter_cross ? PSP_CTRL_CROSS : PSP_CTRL_CIRCLE;
+		unsigned back = psp_enter_cross ? PSP_CTRL_CIRCLE : PSP_CTRL_CROSS;
+		if (b & enter) keys |= KEY_A;
+		if (b & back) keys |= KEY_B;
+		if (b & PSP_CTRL_TRIANGLE) keys |= KEY_X;
+		if (b & PSP_CTRL_SQUARE) keys |= KEY_Y;
+		if (b & PSP_CTRL_LTRIGGER) keys |= KEY_L;
+		if (b & PSP_CTRL_RTRIGGER) keys |= KEY_R;
+		if (b & PSP_CTRL_START) keys |= KEY_START;
+		if (b & PSP_CTRL_SELECT) keys |= KEY_SELECT;
+		if ((b & PSP_CTRL_UP) || pad.Ly < 48) keys |= KEY_DUP;
+		if ((b & PSP_CTRL_DOWN) || pad.Ly > 208) keys |= KEY_DDOWN;
+		if ((b & PSP_CTRL_LEFT) || pad.Lx < 48) keys |= KEY_DLEFT;
+		if ((b & PSP_CTRL_RIGHT) || pad.Lx > 208) keys |= KEY_DRIGHT;
+	}
+	return keys;
+#endif
 	const Uint8 *k = SDL_GetKeyboardState(NULL);
 	/* PC keyboard: Z/Enter = A, X/Backspace = B, S = X, A = Y, Q = L, W/Tab = R,
 	   Esc = START, Shift = SELECT, arrows = D-pad. */

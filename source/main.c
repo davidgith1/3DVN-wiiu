@@ -6461,6 +6461,17 @@ int main(int argc, char **argv)
 			if (mode == MODE_PLAY && panel == PANEL_NONE) down |= KEY_A;   /* tap: next line */
 		}
 #endif
+#ifdef START_OPENS_MENU
+		/* PSP: HOME leaves the app (the system's own menu), so START is free: it opens the game
+		   menu while reading and backs out of an open panel. The game list's Exit button still
+		   sends START below. */
+		if (down & KEY_START) {
+			down &= ~KEY_START;
+			repeat &= ~KEY_START;
+			if (mode == MODE_PLAY && panel == PANEL_NONE) down |= KEY_X;
+			else if (panel != PANEL_NONE) down |= KEY_B;
+		}
+#endif
 		if (start_requested) {   /* e.g. the game list's Exit button */
 			start_requested = 0;
 			down |= KEY_START;

@@ -1,0 +1,30 @@
+# 3DVN for the PSP (pspdev):
+#   psp-cmake -S platform/psp -B build-psp && cmake --build build-psp   -> build-psp/EBOOT.PBP
+# Install: ms0:/PSP/GAME/3DVN/EBOOT.PBP, with font.ttf next to it and the games in
+# ms0:/PSP/GAME/3DVN/games/<name>/ or games/<name>.3vp (saves and settings go there too).
+cmake_minimum_required(VERSION 3.10)
+project(3dvn_psp C)
+
+set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+find_package(SDL2 REQUIRED)
+include(${ROOT}/third_party/tremor/tremor.cmake)   # target: tremor (Ogg Vorbis, integer)
+
+file(GLOB ENGINE ${ROOT}/source/*.c)
+add_executable(3dvn ${ENGINE} ${ROOT}/platform/sdl/sdl_compat.c)
+target_include_directories(3dvn PRIVATE ${ROOT}/platform/sdl/include ${ROOT}/platform/sdl ${ROOT}/source)
+# VN_TREMOR: Ogg through Tremor; VN_AUDIO_THREAD: decoding on a worker thread;
+# START_OPENS_MENU: HOME leaves the app, so START opens the game menu.
+target_compile_definitions(3dvn PRIVATE VN_SDL VN_TREMOR VN_AUDIO_THREAD START_OPENS_MENU _GNU_SOURCE
+	ROOT_DIR=".")
+target_compile_options(3dvn PRIVATE -O2 -G0 -Wall)
+# SDL2_ttf by name: pspdev's SDL2_ttf CMake package names FreeType at /usr/local/pspdev.
+target_link_libraries(3dvn PRIVATE SDL2::SDL2main SDL2_ttf harfbuzz freetype png z bz2 SDL2::SDL2 tremor m
+	psppower pspctrl psputility pspnet pspnet_inet pspnet_apctl)
+
+create_pbp_file(
+	TARGET 3dvn
+	TITLE "3DVN"
+	ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/ICON0.png
+	MEMSIZE 1
+	BUILD_PRX
+)

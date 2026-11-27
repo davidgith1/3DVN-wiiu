@@ -18,7 +18,6 @@
 #include "audio.h"
 #include "sdl_compat.h"
 
-PSP_HEAP_SIZE_KB(-1024);
 
 #ifdef VN_AUDIO_THREAD
 #define MODE "thread"

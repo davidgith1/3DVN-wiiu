@@ -12,6 +12,8 @@
 
 #if defined(__GLIBC__) || defined(__ANDROID__)
 typedef off64_t pack_off_t;
+#elif defined(__PSP__)
+typedef off_t pack_off_t;      /* pspdev's newlib: fopencookie seeks with off_t */
 #else
 typedef _off64_t pack_off_t;   /* newlib (3DS, Wii U) */
 #endif
@@ -24,6 +26,30 @@ typedef struct {
 } Entry;
 
 static FILE *archive;
+
+/* Every archived file is read through the one `archive` FILE (seek, then read). With the
+   audio decoding thread (VN_AUDIO_THREAD, PSP) music streams from it while the main
+   thread loads pictures, so each seek + read pair holds this lock. */
+#ifdef VN_AUDIO_THREAD
+#include <3ds.h>
+static LightLock archive_lock;
+static int archive_lock_ready;
+static void archive_enter(void)
+{
+	if (!archive_lock_ready) {
+		LightLock_Init(&archive_lock);
+		archive_lock_ready = 1;
+	}
+	LightLock_Lock(&archive_lock);
+}
+static void archive_leave(void)
+{
+	LightLock_Unlock(&archive_lock);
+}
+#else
+static void archive_enter(void) {}
+static void archive_leave(void) {}
+#endif
 static Entry *entries;
 static int entry_count;
 static char *names;      /* storage for all entry names */
@@ -132,8 +158,10 @@ static Entry *find(const char *path)
 	Entry *e = bsearch(&key, entries, (size_t)entry_count, sizeof(Entry), by_name);
 	if (e != NULL && e->data == 0) {
 		unsigned char local[30];
-		if (fseek(archive, (long)e->header, SEEK_SET) != 0 || fread(local, 1, 30, archive) != 30
-			|| le32(local) != 0x04034b50) return NULL;
+		archive_enter();
+		int ok = fseek(archive, (long)e->header, SEEK_SET) == 0 && fread(local, 1, 30, archive) == 30;
+		archive_leave();
+		if (!ok || le32(local) != 0x04034b50) return NULL;
 		e->data = e->header + 30u + le16(local + 26) + le16(local + 28);
 	}
 	return e;
@@ -143,15 +171,20 @@ typedef struct {
 	uint32_t base, size, pos;
 } Stream;
 
-/* All streams share the archive FILE: every read seeks first (the engine is single-threaded
-   around file access; the audio mixer only reads decoded memory). */
+/* All streams share the archive FILE: every read seeks first, under archive_enter() when
+   the audio decoding thread is built in (the mixer itself only reads decoded memory). */
 static ssize_t stream_read(void *cookie, char *out, size_t length)
 {
 	Stream *s = cookie;
 	if (s->pos >= s->size) return 0;
 	if (length > s->size - s->pos) length = s->size - s->pos;
-	if (fseek(archive, (long)(s->base + s->pos), SEEK_SET) != 0) return -1;
+	archive_enter();
+	if (fseek(archive, (long)(s->base + s->pos), SEEK_SET) != 0) {
+		archive_leave();
+		return -1;
+	}
 	size_t got = fread(out, 1, length, archive);
+	archive_leave();
 	s->pos += (uint32_t)got;
 	return (ssize_t)got;
 }
@@ -244,7 +277,10 @@ unsigned char *vn_read_whole(const char *path, size_t *size, int *handled)
 	*handled = 1;
 	unsigned char *data = malloc((size_t)e->size + 1);
 	if (data == NULL) return NULL;
-	if (fseek(archive, (long)e->data, SEEK_SET) != 0 || fread(data, 1, e->size, archive) != e->size) {
+	archive_enter();
+	int ok = fseek(archive, (long)e->data, SEEK_SET) == 0 && fread(data, 1, e->size, archive) == e->size;
+	archive_leave();
+	if (!ok) {
 		free(data);
 		return NULL;
 	}

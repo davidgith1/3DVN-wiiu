@@ -1507,6 +1507,12 @@ typedef struct {
 
 static Channel channels[CHANNELS];
 static SDL_AudioDeviceID audio_device;
+static int music_flowing, music_underruns;   /* channel 0 ran dry while playing (diagnostics) */
+
+int vn_audio_music_underruns(void)
+{
+	return music_underruns;
+}
 static int output_rate = 48000;
 
 static float sample_at(const ndspWaveBuf *buf, u16 format, u32 index, int right)
@@ -1528,7 +1534,8 @@ static void audio_callback(void *user, Uint8 *stream, int bytes)
 	for (int c = 0; c < CHANNELS; ++c) {
 		Channel *ch = &channels[c];
 		double step = ch->rate > 0 ? ch->rate / output_rate : 1.0;
-		for (int f = 0; f < frames && ch->head != NULL; ++f) {
+		int f;
+		for (f = 0; f < frames && ch->head != NULL; ++f) {
 			ndspWaveBuf *buf = ch->head;
 			buf->status = NDSP_WBUF_PLAYING;
 			u32 index = (u32)ch->pos;
@@ -1544,6 +1551,14 @@ static void audio_callback(void *user, Uint8 *stream, int bytes)
 			mix[f * 2 + 1] += sample_at(buf, ch->format, index, 1) * ch->right;
 			ch->pos += step;
 		}
+		if (c == 0) {
+			if (f < frames && music_flowing) {
+				++music_underruns;
+				music_flowing = 0;
+			} else if (f > 0) {
+				music_flowing = 1;
+			}
+		}
 	}
 	s16 *out = (s16 *)stream;
 	for (int i = 0; i < frames * 2; ++i) {
@@ -1556,7 +1571,11 @@ static void audio_callback(void *user, Uint8 *stream, int bytes)
 Result ndspInit(void)
 {
 	SDL_AudioSpec want = {0}, have;
+#ifdef __PSP__
+	want.freq = 44100;   /* the PSP's own output rate (ONScripter's PSP build uses it too) */
+#else
 	want.freq = 48000;
+#endif
 	want.format = AUDIO_S16SYS;
 	want.channels = 2;
 	want.samples = 1024;
@@ -1582,6 +1601,7 @@ void ndspChnReset(int channel)
 {
 	if (channel < 0 || channel >= CHANNELS) return;
 	SDL_LockAudioDevice(audio_device);
+	if (channel == 0) music_flowing = 0;   /* stopped on purpose: not an underrun */
 	for (ndspWaveBuf *buf = channels[channel].head; buf != NULL; buf = buf->next) buf->status = NDSP_WBUF_DONE;
 	memset(&channels[channel], 0, sizeof(Channel));
 	channels[channel].left = channels[channel].right = 1.0f;
@@ -1630,22 +1650,30 @@ struct VnThread {
 	SDL_Thread *thread;
 	ThreadFunc entry;
 	void *arg;
+	int prio;
 };
 
 static int thread_main(void *data)
 {
 	struct VnThread *t = data;
+#ifdef __PSP__
+	/* libctru priorities: larger is lower, the main thread is 0x30. The PSP does not share
+	   time between threads, so a background thread must be lower than the main one: it then
+	   runs whenever the main thread waits (for the next frame, for a file). */
+	if (t->prio > 0x30) SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
+#endif
 	t->entry(t->arg);
 	return 0;
 }
 
 Thread threadCreate(ThreadFunc entry, void *arg, size_t stack_size, int prio, int core_id, bool detached)
 {
-	(void)stack_size; (void)prio; (void)core_id; (void)detached;
+	(void)stack_size; (void)core_id; (void)detached;
 	struct VnThread *t = calloc(1, sizeof(*t));
 	if (t == NULL) return NULL;
 	t->entry = entry;
 	t->arg = arg;
+	t->prio = prio;
 	t->thread = SDL_CreateThread(thread_main, "3dvn-worker", t);
 	if (t->thread == NULL) {
 		free(t);
@@ -1667,4 +1695,27 @@ Result threadJoin(Thread thread, u64 timeout_ns)
 void threadFree(Thread thread)
 {
 	free(thread);
+}
+
+/* ---------------------------------------------------------------- locks */
+
+void LightLock_Init(LightLock *lock)
+{
+	*lock = SDL_CreateMutex();
+}
+
+void LightLock_Lock(LightLock *lock)
+{
+	if (*lock != NULL) SDL_LockMutex(*lock);
+}
+
+void LightLock_Unlock(LightLock *lock)
+{
+	if (*lock != NULL) SDL_UnlockMutex(*lock);
+}
+
+void svcSleepThread(s64 nanoseconds)
+{
+	Uint32 ms = (Uint32)(nanoseconds / 1000000);
+	SDL_Delay(ms > 0 ? ms : 1);
 }

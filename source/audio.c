@@ -27,6 +27,23 @@
 #define SFX_STREAM_BUFFERS 2
 #define SFX_STREAM_BYTES (16 * 1024)
 
+/* VN_AUDIO_THREAD (PSP): decoding runs on a low-priority worker thread instead of in
+   audio_update(), so it never delays a frame. Refilling a 32 KB music buffer in one go took
+   longer than a frame on the PSP (tests/psp/audio_bench.c), so the worker refills music in
+   MUSIC_STEP_BYTES pieces and lets the main thread in between. Every public function holds
+   audio_lock; the worker holds it for one step at a time. */
+#ifdef VN_AUDIO_THREAD
+#define MUSIC_STEP_BYTES (4 * 1024)
+static LightLock audio_lock;
+static Thread audio_thread;
+static volatile int audio_thread_run;
+#define AUDIO_LOCK() LightLock_Lock(&audio_lock)
+#define AUDIO_UNLOCK() LightLock_Unlock(&audio_lock)
+#else
+#define AUDIO_LOCK() ((void)0)
+#define AUDIO_UNLOCK() ((void)0)
+#endif
+
 typedef struct {
 	int active;
 	FILE *file;
@@ -40,6 +57,8 @@ typedef struct {
 	int decoded_frames, decoded_used;
 	float volume, target, rate;
 	int stopping;
+	int filling;                   /* 1 + the buffer being filled across calls, 0 for none */
+	size_t fill_bytes;             /* bytes already in it */
 } Music;
 
 typedef struct {
@@ -109,14 +128,17 @@ static float sfx_level(int voice)
 
 void audio_set_volumes(float master, float music_volume, float voice)
 {
+	AUDIO_LOCK();
 	master_gain = master;
 	music_gain = music_volume;
 	voice_gain = voice;
-	if (!ready) return;
-	if (music.active) set_volume(MUSIC_CHANNEL, music_level());
-	for (int index = 0; index < SFX_SLOTS; ++index) {
-		set_volume(SFX_FIRST + index, sfx_level(sfx[index].voice));
+	if (ready) {
+		if (music.active) set_volume(MUSIC_CHANNEL, music_level());
+		for (int index = 0; index < SFX_SLOTS; ++index) {
+			set_volume(SFX_FIRST + index, sfx_level(sfx[index].voice));
+		}
 	}
+	AUDIO_UNLOCK();
 }
 
 static int is_voice_path(const char *path)
@@ -124,12 +146,24 @@ static int is_voice_path(const char *path)
 	return strstr(path, "/audio/v/") != NULL || strncmp(path, "audio/v/", 8) == 0;
 }
 
+#ifdef VN_AUDIO_THREAD
+static void audio_worker(void *arg);
+#endif
+
 void audio_init(void)
 {
 	ready = R_SUCCEEDED(ndspInit());
 	if (ready) {
 		ndspSetOutputMode(NDSP_OUTPUT_STEREO);
 	}
+#ifdef VN_AUDIO_THREAD
+	if (ready) {
+		LightLock_Init(&audio_lock);
+		audio_thread_run = 1;
+		audio_thread = threadCreate(audio_worker, NULL, 64 * 1024, 0x31, -2, false);
+		if (audio_thread == NULL) audio_thread_run = 0;   /* then audio_update() decodes */
+	}
+#endif
 }
 
 int audio_available(void)
@@ -169,11 +203,8 @@ static void sfx_release(Sfx *slot)
 	memset(slot, 0, sizeof(*slot));
 }
 
-void audio_stop_sfx(void)
+static void stop_sfx(void)
 {
-	if (!ready) {
-		return;
-	}
 	for (int index = 0; index < SFX_SLOTS; ++index) {
 		ndspChnReset(SFX_FIRST + index);
 		sfx_release(&sfx[index]);
@@ -181,11 +212,18 @@ void audio_stop_sfx(void)
 	next_sfx = 0;
 }
 
-int audio_sfx_playing(void)
+void audio_stop_sfx(void)
 {
 	if (!ready) {
-		return 0;
+		return;
 	}
+	AUDIO_LOCK();
+	stop_sfx();
+	AUDIO_UNLOCK();
+}
+
+static int sfx_playing(void)
+{
 	for (int index = 0; index < SFX_SLOTS; ++index) {
 		/* The buffer is QUEUED as soon as it is added, before the DSP reports the channel as playing. */
 		const Sfx *slot = &sfx[index];
@@ -206,13 +244,32 @@ int audio_sfx_playing(void)
 	return 0;
 }
 
+int audio_sfx_playing(void)
+{
+	if (!ready) {
+		return 0;
+	}
+	AUDIO_LOCK();
+	int playing = sfx_playing();
+	AUDIO_UNLOCK();
+	return playing;
+}
+
 void audio_exit(void)
 {
 	if (!ready) {
 		return;
 	}
+#ifdef VN_AUDIO_THREAD
+	if (audio_thread != NULL) {
+		audio_thread_run = 0;
+		threadJoin(audio_thread, (u64)-1);
+		threadFree(audio_thread);
+		audio_thread = NULL;
+	}
+#endif
 	close_music();
-	audio_stop_sfx();
+	stop_sfx();
 	ndspExit();
 	ready = 0;
 }
@@ -224,21 +281,41 @@ static void say(char *err, int size, const char *text)
 	}
 }
 
-/* Fills any finished buffers, wrapping to the start of the data to loop. */
-static void feed_music(void)
+/* Fills finished buffers, wrapping to the start of the data to loop, decoding at most about
+   `budget` bytes (a buffer left part-filled is continued by the next call). Returns the
+   bytes decoded. */
+static size_t feed_music_some(size_t budget)
 {
-	for (int index = 0; index < STREAM_BUFFERS; ++index) {
-		ndspWaveBuf *buffer = &music.buffers[index];
-		if (buffer->status != NDSP_WBUF_DONE && buffer->status != NDSP_WBUF_FREE) {
-			continue;
+	size_t total = 0;
+	int queued = 0;   /* at most every buffer once a call, as before */
+	while (total < budget && queued < STREAM_BUFFERS) {
+		int index = music.filling - 1;
+		if (index < 0) {
+			for (int i = 0; i < STREAM_BUFFERS; ++i) {
+				u8 status = music.buffers[i].status;
+				if (status == NDSP_WBUF_DONE || status == NDSP_WBUF_FREE) {
+					index = i;
+					break;
+				}
+			}
+			if (index < 0) break;   /* every buffer is queued */
+			music.filling = index + 1;
+			music.fill_bytes = 0;
 		}
+		ndspWaveBuf *buffer = &music.buffers[index];
 		u8 *target = (u8 *)music.memory + (size_t)index * STREAM_BYTES;
-		size_t filled = 0;
-		size_t want = STREAM_BYTES - STREAM_BYTES % (size_t)music.info.frame_size;
-		while (music.vorbis != NULL && filled < want) {
+		size_t frame = (size_t)music.info.frame_size;
+		size_t want = STREAM_BYTES - STREAM_BYTES % frame;
+		size_t start = music.fill_bytes, filled = start;
+		size_t limit = want;   /* this call stops at limit; the buffer is queued at want */
+		if (budget - total < want - start) {
+			limit = start + (budget - total) - (budget - total) % frame;
+			if (limit == start) break;
+		}
+		while (music.vorbis != NULL && filled < limit) {
 			int channels = music.info.channels;
 			int frames = stb_vorbis_get_samples_short_interleaved(music.vorbis, channels,
-				(short *)(target + filled), (int)((want - filled) / 2));
+				(short *)(target + filled), (int)((limit - filled) / 2));
 			if (frames <= 0) {
 				if (filled == 0 && music.position == -1) break;   /* empty file: give up */
 				stb_vorbis_seek_start(music.vorbis);              /* loop */
@@ -249,7 +326,7 @@ static void feed_music(void)
 			filled += (size_t)frames * (size_t)music.info.frame_size;
 		}
 		int empty_blocks = 0;   /* guards against a file with no decodable block */
-		while (music.vorbis == NULL && music.info.adpcm && filled < want && empty_blocks < 4) {
+		while (music.vorbis == NULL && music.info.adpcm && filled < limit && empty_blocks < 4) {
 			if (music.decoded_used >= music.decoded_frames) {
 				if (music.position >= music.info.data_size) music.position = 0;   /* loop */
 				long left = music.info.data_size - music.position;
@@ -265,7 +342,7 @@ static void feed_music(void)
 				}
 				empty_blocks = 0;
 			}
-			size_t frames = (want - filled) / (size_t)music.info.frame_size;
+			size_t frames = (limit - filled) / (size_t)music.info.frame_size;
 			size_t have = (size_t)(music.decoded_frames - music.decoded_used);
 			if (frames > have) frames = have;
 			memcpy(target + filled, music.decoded + (size_t)music.decoded_used * music.info.channels,
@@ -273,13 +350,13 @@ static void feed_music(void)
 			music.decoded_used += (int)frames;
 			filled += frames * (size_t)music.info.frame_size;
 		}
-		while (music.vorbis == NULL && !music.info.adpcm && filled < want) {
+		while (music.vorbis == NULL && !music.info.adpcm && filled < limit) {
 			long left = music.info.data_size - music.position;
 			if (left <= 0) {
 				music.position = 0;
 				left = music.info.data_size;
 			}
-			size_t chunk = want - filled < (size_t)left ? want - filled : (size_t)left;
+			size_t chunk = limit - filled < (size_t)left ? limit - filled : (size_t)left;
 			fseek(music.file, music.info.data_offset + music.position, SEEK_SET);
 			size_t got = fread(target + filled, 1, chunk, music.file);
 			if (got == 0) {
@@ -289,22 +366,36 @@ static void feed_music(void)
 			filled += got;
 			music.position += (long)got;
 		}
-		if (filled == 0) {
-			continue;
-		}
+		total += filled - start;
 		if (music.info.bits == 8) {
-			for (size_t byte = 0; byte < filled; ++byte) {
+			for (size_t byte = start; byte < filled; ++byte) {
 				target[byte] = (u8)(target[byte] - 128);
 			}
 		} else if (music.vorbis == NULL && !music.info.adpcm) {
-			pcm16_to_native(target, filled);
+			pcm16_to_native(target + start, filled - start);
+		}
+		music.fill_bytes = filled;
+		if (filled == limit && filled < want) {
+			continue;   /* the budget ran out mid-buffer: the next call continues it */
+		}
+		music.filling = 0;   /* full, or the data gave out (an empty or broken file) */
+		if (filled == 0) {
+			break;
 		}
 		memset(buffer, 0, sizeof(*buffer));
 		buffer->data_vaddr = target;
 		buffer->nsamples = (u32)(filled / (size_t)music.info.frame_size);
 		DSP_FlushDataCache(target, filled);
 		ndspChnWaveBufAdd(MUSIC_CHANNEL, buffer);
+		++queued;
 	}
+	return total;
+}
+
+/* Fills every finished buffer completely (all platforms but VN_AUDIO_THREAD's worker). */
+static void feed_music(void)
+{
+	feed_music_some((size_t)-1);
 }
 
 /* If `file` is Ogg Vorbis, opens a decoder (which then owns the file) and fills `info` as
@@ -340,7 +431,7 @@ static int open_ogg(FILE *file, stb_vorbis **out, WavInfo *info, char *err, int 
 	return 1;
 }
 
-int audio_play_music(const char *path, float fade_seconds, char *err, int err_size)
+static int play_music(const char *path, float fade_seconds, char *err, int err_size)
 {
 	if (!ready) {
 		say(err, err_size, "no audio (dspfirm.cdc missing?)");
@@ -396,22 +487,34 @@ int audio_play_music(const char *path, float fade_seconds, char *err, int err_si
 	ndspChnSetRate(MUSIC_CHANNEL, (float)info.rate);
 	ndspChnSetFormat(MUSIC_CHANNEL, ndsp_format(&info));
 	set_volume(MUSIC_CHANNEL, music_level());
+#ifdef VN_AUDIO_THREAD
+	if (!audio_thread_run)   /* otherwise the worker fills the buffers, a piece at a time */
+#endif
 	feed_music();
 	return 1;
 }
 
+int audio_play_music(const char *path, float fade_seconds, char *err, int err_size)
+{
+	AUDIO_LOCK();
+	int ok = play_music(path, fade_seconds, err, err_size);
+	AUDIO_UNLOCK();
+	return ok;
+}
+
 void audio_stop_music(float fade_seconds)
 {
+	AUDIO_LOCK();
 	if (!music.active) {
-		return;
-	}
-	if (fade_seconds <= 0.0f) {
+		/* nothing playing */
+	} else if (fade_seconds <= 0.0f) {
 		close_music();
-		return;
+	} else {
+		music.target = 0.0f;
+		music.stopping = 1;
+		music.rate = music.volume > 0.0f ? music.volume / fade_seconds : 1.0f;
 	}
-	music.target = 0.0f;
-	music.stopping = 1;
-	music.rate = music.volume > 0.0f ? music.volume / fade_seconds : 1.0f;
+	AUDIO_UNLOCK();
 }
 
 /* Refills an Ogg sound effect's finished buffers; marks it finished at the end of the file. */
@@ -472,6 +575,15 @@ static void feed_sfx(Sfx *slot, int channel)
 	}
 }
 
+/* A new sound's first buffers: filled now, or by the worker thread when there is one. */
+static void feed_sfx_now(Sfx *slot, int channel)
+{
+#ifdef VN_AUDIO_THREAD
+	if (audio_thread_run) return;
+#endif
+	feed_sfx(slot, channel);
+}
+
 /* The next sound-effect slot, skipping slots held by a running loop (ambience keeps
    playing while voices and other sounds come and go), unless every slot loops. */
 static int take_sfx_slot(void)
@@ -493,7 +605,7 @@ int audio_play_sfx(const char *path, char *err, int err_size)
 	return audio_play_sfx_loop(path, 0, 0.0f, 0.0f, err, err_size);
 }
 
-int audio_play_sfx_loop(const char *path, int loop, float loop_start, float loop_end, char *err, int err_size)
+static int play_sfx(const char *path, int loop, float loop_start, float loop_end, char *err, int err_size)
 {
 	if (!ready) {
 		say(err, err_size, "no audio (dspfirm.cdc missing?)");
@@ -561,7 +673,7 @@ int audio_play_sfx_loop(const char *path, int loop, float loop_start, float loop
 		ndspChnSetRate(channel, (float)info.rate);
 		ndspChnSetFormat(channel, ndsp_format(&info));
 		set_volume(channel, sfx_level(slot->voice));
-		feed_sfx(slot, channel);
+		feed_sfx_now(slot, channel);
 		return 1;
 	}
 	char reason[64];
@@ -643,7 +755,7 @@ int audio_play_sfx_loop(const char *path, int loop, float loop_start, float loop
 		ndspChnSetRate(channel, (float)info.rate);
 		ndspChnSetFormat(channel, ndsp_format(&info));
 		set_volume(channel, sfx_level(slot->voice));
-		feed_sfx(slot, channel);
+		feed_sfx_now(slot, channel);
 		return 1;
 	}
 	slot->memory = memory;
@@ -659,16 +771,45 @@ int audio_play_sfx_loop(const char *path, int loop, float loop_start, float loop
 	return 1;
 }
 
-void audio_update(float dt)
+int audio_play_sfx_loop(const char *path, int loop, float loop_start, float loop_end, char *err, int err_size)
 {
-	if (!ready) {
-		return;
-	}
+	AUDIO_LOCK();
+	int ok = play_sfx(path, loop, loop_start, loop_end, err, err_size);
+	AUDIO_UNLOCK();
+	return ok;
+}
+
+static void feed_all_sfx(void)
+{
 	for (int index = 0; index < SFX_SLOTS; ++index) {
 		if ((sfx[index].vorbis != NULL || sfx[index].pcm != NULL) && !sfx[index].finished) {
 			feed_sfx(&sfx[index], SFX_FIRST + index);
 		}
 	}
+}
+
+#ifdef VN_AUDIO_THREAD
+/* Keeps the buffers full: a sound's buffers, or one MUSIC_STEP_BYTES piece of music, per
+   turn, then lets the main thread have the lock. Sleeps longer when there is nothing to do. */
+static void audio_worker(void *arg)
+{
+	(void)arg;
+	while (audio_thread_run) {
+		AUDIO_LOCK();
+		feed_all_sfx();
+		size_t done = music.active ? feed_music_some(MUSIC_STEP_BYTES) : 0;
+		AUDIO_UNLOCK();
+		svcSleepThread(done >= MUSIC_STEP_BYTES ? 1000000LL : 4000000LL);
+	}
+}
+#endif
+
+static void update(float dt)
+{
+#ifdef VN_AUDIO_THREAD
+	if (!audio_thread_run)
+#endif
+	feed_all_sfx();
 	if (!music.active) {
 		return;
 	}
@@ -685,5 +826,18 @@ void audio_update(float dt)
 		close_music();
 		return;
 	}
+#ifdef VN_AUDIO_THREAD
+	if (!audio_thread_run)
+#endif
 	feed_music();
+}
+
+void audio_update(float dt)
+{
+	if (!ready) {
+		return;
+	}
+	AUDIO_LOCK();
+	update(dt);
+	AUDIO_UNLOCK();
 }

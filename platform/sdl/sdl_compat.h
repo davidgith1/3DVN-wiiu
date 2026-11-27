@@ -25,6 +25,7 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 typedef int16_t s16;
 typedef int32_t s32;
+typedef int64_t s64;
 typedef int32_t Result;
 
 /* libctru threads (used for background save sync), on SDL threads */
@@ -39,6 +40,12 @@ void vn_desktop_overlay(int visible);
 Thread threadCreate(ThreadFunc entry, void *arg, size_t stack_size, int prio, int core_id, bool detached);
 Result threadJoin(Thread thread, u64 timeout_ns);
 void threadFree(Thread thread);
+/* libctru LightLock (a mutex) and svcSleepThread, on SDL (the audio decoding thread). */
+typedef void *LightLock;
+void LightLock_Init(LightLock *lock);
+void LightLock_Lock(LightLock *lock);
+void LightLock_Unlock(LightLock *lock);
+void svcSleepThread(s64 nanoseconds);
 #define R_SUCCEEDED(res) ((res) >= 0)
 #define R_FAILED(res) ((res) < 0)
 
@@ -199,5 +206,6 @@ void ndspChnSetFormat(int channel, u16 format);
 void ndspChnSetMix(int channel, float mix[12]);
 void ndspChnWaveBufAdd(int channel, ndspWaveBuf *buf);
 bool ndspChnIsPlaying(int channel);
+int vn_audio_music_underruns(void);   /* times the music channel ran dry while playing */
 
 #endif

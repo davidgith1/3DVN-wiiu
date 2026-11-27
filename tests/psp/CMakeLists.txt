@@ -26,5 +26,31 @@ target_link_libraries(audio_bench PRIVATE SDL2::SDL2main SDL2::SDL2 tremor m psp
 create_pbp_file(
 	TARGET audio_bench
 	TITLE "3DVN audio benchmark"
+	MEMSIZE 1
 	BUILD_PRX
 )
+
+# The engine's own audio.c on the SDL platform layer, with and without the decoding thread.
+# Each EBOOT goes in a folder of its own (with the same files as the benchmark).
+# SDL2_ttf by name: pspdev's SDL2_ttf CMake package names FreeType at /usr/local/pspdev.
+set(PLATFORM ${CMAKE_CURRENT_SOURCE_DIR}/../../platform/sdl)
+foreach(mode thread main)
+	add_executable(engine_audio_${mode} engine_audio.c ${SRC}/audio.c ${SRC}/wav.c ${SRC}/pack.c
+		${PLATFORM}/sdl_compat.c)
+	target_include_directories(engine_audio_${mode} PRIVATE ${SRC} ${PLATFORM}/include ${PLATFORM})
+	target_compile_definitions(engine_audio_${mode} PRIVATE VN_SDL VN_TREMOR _GNU_SOURCE)
+	if(mode STREQUAL "thread")
+		target_compile_definitions(engine_audio_${mode} PRIVATE VN_AUDIO_THREAD)
+	endif()
+	target_compile_options(engine_audio_${mode} PRIVATE -O2 -G0 -Wall)
+	target_link_libraries(engine_audio_${mode} PRIVATE SDL2::SDL2main SDL2_ttf harfbuzz freetype
+		png z bz2 SDL2::SDL2 tremor m pspdebug psppower)
+	file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/engine_${mode})
+	create_pbp_file(
+		TARGET engine_audio_${mode}
+		TITLE "3DVN engine audio ${mode}"
+		MEMSIZE 1
+		OUTPUT_DIR ${CMAKE_BINARY_DIR}/engine_${mode}
+		BUILD_PRX
+	)
+endforeach()

@@ -1,0 +1,179 @@
+/* Checks source/audio.c's music streaming on a PC: the samples it queues must be exactly the
+   file's samples, looping, with nothing dropped or repeated, both when audio_update() fills
+   the buffers (3DS, Wii U, PC) and with the PSP's worker thread (-DVN_AUDIO_THREAD), which
+   fills them a few KB at a time.
+   The libctru calls audio.c makes are stubbed here: queued buffers are recorded, and
+   "playback" hands them back one at a time.
+
+     cc -O1 -Wall -DVN_SDL [-DVN_AUDIO_THREAD] -Iplatform/sdl/include -Isource \
+        tests/test_audio_feed.c source/audio.c source/wav.c source/pack.c -lm -lpthread -o t
+     ./t MUSIC_FILE REFERENCE.s16 TOLERANCE
+   REFERENCE.s16: one pass of the file as 16-bit little-endian samples (ffmpeg -f s16le);
+   TOLERANCE: the largest sample difference allowed (0 for WAV; 2 for Ogg, whose decoders
+   round differently). tests/test_audio_feed.sh runs every case. */
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "audio.h"
+#include "sdl_compat.h"
+
+/* ---------------------------------------------------------------- libctru stubs */
+
+static pthread_mutex_t queue_lock = PTHREAD_MUTEX_INITIALIZER;
+static ndspWaveBuf *queue[64];
+static int queued, frame_bytes = 4;
+static unsigned char *recorded;
+static size_t recorded_size, recorded_cap;
+
+Result ndspInit(void) { return 0; }
+void ndspExit(void) {}
+void ndspSetOutputMode(int mode) { (void)mode; }
+void ndspChnSetInterp(int channel, int type) { (void)channel; (void)type; }
+void ndspChnSetRate(int channel, float rate) { (void)channel; (void)rate; }
+void ndspChnSetMix(int channel, float mix[12]) { (void)channel; (void)mix; }
+bool ndspChnIsPlaying(int channel) { (void)channel; return queued > 0; }
+
+void ndspChnSetFormat(int channel, u16 format)
+{
+	if (channel == 0) frame_bytes = format == NDSP_FORMAT_STEREO_PCM16 ? 4 : format == NDSP_FORMAT_MONO_PCM16 ? 2
+		: format == NDSP_FORMAT_STEREO_PCM8 ? 2 : 1;
+}
+
+void ndspChnReset(int channel)
+{
+	if (channel != 0) return;
+	pthread_mutex_lock(&queue_lock);
+	for (int i = 0; i < queued; ++i) queue[i]->status = NDSP_WBUF_DONE;
+	queued = 0;
+	pthread_mutex_unlock(&queue_lock);
+}
+
+void ndspChnWaveBufAdd(int channel, ndspWaveBuf *buf)
+{
+	if (channel != 0) {
+		buf->status = NDSP_WBUF_DONE;   /* sound effects: not checked here */
+		return;
+	}
+	pthread_mutex_lock(&queue_lock);
+	size_t bytes = (size_t)buf->nsamples * (size_t)frame_bytes;
+	if (recorded_size + bytes > recorded_cap) {
+		recorded_cap = (recorded_size + bytes) * 2;
+		recorded = realloc(recorded, recorded_cap);
+	}
+	memcpy(recorded + recorded_size, buf->data_vaddr, bytes);
+	recorded_size += bytes;
+	buf->status = NDSP_WBUF_QUEUED;
+	queue[queued++] = buf;
+	pthread_mutex_unlock(&queue_lock);
+}
+
+/* The oldest queued buffer has played. */
+static void play_one(void)
+{
+	pthread_mutex_lock(&queue_lock);
+	if (queued > 0) {
+		queue[0]->status = NDSP_WBUF_DONE;
+		memmove(queue, queue + 1, sizeof(queue[0]) * (size_t)--queued);
+	}
+	pthread_mutex_unlock(&queue_lock);
+}
+
+void *linearAlloc(size_t size) { return malloc(size); }
+void linearFree(void *mem) { free(mem); }
+
+struct VnThread { pthread_t thread; ThreadFunc entry; void *arg; };
+static void *thread_start(void *data)
+{
+	struct VnThread *t = data;
+	t->entry(t->arg);
+	return NULL;
+}
+Thread threadCreate(ThreadFunc entry, void *arg, size_t stack_size, int prio, int core_id, bool detached)
+{
+	(void)stack_size; (void)prio; (void)core_id; (void)detached;
+	struct VnThread *t = calloc(1, sizeof(*t));
+	t->entry = entry;
+	t->arg = arg;
+	pthread_create(&t->thread, NULL, thread_start, t);
+	return t;
+}
+Result threadJoin(Thread thread, u64 timeout_ns) { (void)timeout_ns; pthread_join(thread->thread, NULL); return 0; }
+void threadFree(Thread thread) { free(thread); }
+
+void LightLock_Init(LightLock *lock)
+{
+	pthread_mutex_t *m = malloc(sizeof(*m));
+	pthread_mutex_init(m, NULL);
+	*lock = m;
+}
+void LightLock_Lock(LightLock *lock) { pthread_mutex_lock(*lock); }
+void LightLock_Unlock(LightLock *lock) { pthread_mutex_unlock(*lock); }
+void svcSleepThread(s64 nanoseconds)
+{
+	struct timespec t = {0, (long)nanoseconds};
+	nanosleep(&t, NULL);
+}
+
+/* ---------------------------------------------------------------- test */
+
+static unsigned char *read_file(const char *path, size_t *size)
+{
+	FILE *f = fopen(path, "rb");
+	if (f == NULL) return NULL;
+	fseek(f, 0, SEEK_END);
+	*size = (size_t)ftell(f);
+	fseek(f, 0, SEEK_SET);
+	unsigned char *data = malloc(*size);
+	if (fread(data, 1, *size, f) != *size) *size = 0;
+	fclose(f);
+	return data;
+}
+
+int main(int argc, char **argv)
+{
+	if (argc != 4) {
+		fprintf(stderr, "usage: %s MUSIC REFERENCE.s16 TOLERANCE\n", argv[0]);
+		return 2;
+	}
+	size_t ref_size;
+	const short *ref = (const short *)read_file(argv[2], &ref_size);
+	int tolerance = atoi(argv[3]);
+	if (ref == NULL || ref_size == 0) {
+		fprintf(stderr, "cannot read %s\n", argv[2]);
+		return 2;
+	}
+	audio_init();
+	char err[64] = "";
+	if (!audio_play_music(argv[1], 0.0f, err, sizeof(err))) {
+		fprintf(stderr, "play: %s\n", err);
+		return 1;
+	}
+	size_t target = ref_size * 3 + 12345;   /* three loops and some */
+	for (int turn = 0; recorded_size < target && turn < 2000000; ++turn) {
+		play_one();
+#ifdef VN_AUDIO_THREAD
+		svcSleepThread(200000);
+#else
+		audio_update(1.0f / 60.0f);
+#endif
+	}
+	audio_stop_music(0.0f);
+	audio_exit();
+
+	size_t samples = recorded_size / 2, ref_samples = ref_size / 2, bad = 0, first_bad = 0;
+	int worst = 0;
+	const short *got = (const short *)recorded;
+	for (size_t i = 0; i < samples; ++i) {
+		int d = abs(got[i] - ref[i % ref_samples]);
+		if (d > worst) worst = d;
+		if (d > tolerance && bad++ == 0) first_bad = i;
+	}
+	int ok = samples >= ref_samples * 3 && bad == 0;
+	printf("%s %s: %zu samples (%.2f loops), worst difference %d%s",
+		ok ? "PASS" : "FAIL", argv[1], samples, (double)samples / (double)ref_samples, worst,
+		bad ? "" : "\n");
+	if (bad) printf(", %zu over %d, first at sample %zu\n", bad, tolerance, first_bad);
+	return ok ? 0 : 1;
+}

@@ -2046,8 +2046,18 @@ static void set_game_font(const char *name)
 	}
 	if (name[0] != '\0') {
 		char path[400];
+#ifdef VN_SDL
+		/* PC, Wii U, PSP, Android: a TrueType / OpenType font ui/<name>.ttf or .otf (the 3DS
+		   needs its own .bcfnt, which these also read) */
+		static const char *const types[] = {"ttf", "otf", "bcfnt"};
+		for (int t = 0; t < 3 && game_font == NULL; ++t) {
+			snprintf(path, sizeof(path), "%s/ui/%s.%s", game_dir, name, types[t]);
+			if (vn_exists(path)) game_font = C2D_FontLoad(path);
+		}
+#else
 		snprintf(path, sizeof(path), "%s/ui/%s.bcfnt", game_dir, name);
 		game_font = C2D_FontLoad(path);
+#endif
 		if (game_font == NULL) {
 			snprintf(notice, sizeof(notice), "font %.40s not found or invalid", name);
 		}

@@ -3238,6 +3238,10 @@ static void draw_textbox(void)
 				Z_BOX + 0.03f, &tint, scale, scale);
 			face_inset = fmaxf(face_inset, face_width + 12.0f);
 		}
+		/* a game with portraits keeps the text in the portrait's column for every line, so it
+		   does not jump sideways between speakers with and without one (portraits are at
+		   most 80 wide, see max_width above) */
+		face_inset = fmaxf(face_inset, fmaxf(1.0f, fminf(80.0f, bw - 28.0f)) + 12.0f);
 	}
 	if (named) {
 		Picture *plate = custom && !display_options.nvl ? ui_image(IMG_NAMEBOX) : NULL;

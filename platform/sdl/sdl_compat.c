@@ -50,7 +50,13 @@ void vn_psp_log_memory(const char *where)
 /* The back button's symbol (the one that is not confirm). */
 const char *vn_psp_back_button(void)
 {
-	return psp_enter_cross ? "\xE2\x97\x8B" : "\xE2\x9C\x95";   /* U+25CB circle, U+2715 cross */
+	return psp_enter_cross ? "\xE2\x97\x8B" : "\xC3\x97";   /* U+25CB circle, U+00D7 cross */
+}
+
+/* The confirm button's symbol. */
+const char *vn_psp_confirm_button(void)
+{
+	return psp_enter_cross ? "\xC3\x97" : "\xE2\x97\x8B";
 }
 #endif
 

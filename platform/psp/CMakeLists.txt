@@ -15,7 +15,7 @@ target_include_directories(3dvn PRIVATE ${ROOT}/platform/sdl/include ${ROOT}/pla
 # VN_TREMOR: Ogg through Tremor; VN_AUDIO_THREAD: decoding on a worker thread;
 # START_OPENS_MENU: HOME leaves the app, so START opens the game menu. VN_DPAD_EXTRA_BUTTON: the D-pad
 # reaches the lower screen's Back / Close buttons. VN_NO_TOUCH: that screen shows only where needed.
-target_compile_definitions(3dvn PRIVATE VN_SDL VN_TREMOR VN_AUDIO_THREAD START_OPENS_MENU VN_DPAD_EXTRA_BUTTON _GNU_SOURCE
+target_compile_definitions(3dvn PRIVATE VN_SDL VN_TREMOR VN_AUDIO_THREAD START_OPENS_MENU VN_DPAD_EXTRA_BUTTON VN_NO_TOUCH _GNU_SOURCE
 	ROOT_DIR=".")
 target_compile_options(3dvn PRIVATE -O2 -G0 -Wall)
 # SDL2_ttf by name: pspdev's SDL2_ttf CMake package names FreeType at /usr/local/pspdev.

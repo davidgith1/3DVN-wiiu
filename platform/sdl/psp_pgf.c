@@ -30,6 +30,10 @@ static intraFont *fonts[SIZES][STYLES];
 static float cap_height[SIZES];   /* pixels of 'H' at the font's own size */
 static int ascent[SIZES], descent[SIZES];
 static int ready = -1;
+/* For characters the Latin fonts lack (the PSP's button symbols, Japanese): the PSP's
+   Japanese font, scaled to the same capital height. */
+static intraFont *alt_font;
+static float alt_cap;
 
 static const char *const files[SIZES][STYLES] = {
 	{"ltn0.pgf", "ltn2.pgf"},    /* sans, sans italic */
@@ -38,13 +42,13 @@ static const char *const files[SIZES][STYLES] = {
 
 /* The PSP's own font, or one in pgf/ next to the app (other PGF fonts can go there; PPSSPP's
    headless runner also refuses the library's flash0: reads). */
-static intraFont *load_font(const char *name)
+static intraFont *load_font(const char *name, unsigned cache)
 {
 	static const char *const folders[] = {"flash0:/font/", "pgf/"};
 	for (int i = 0; i < 2; ++i) {
 		char path[64];
 		snprintf(path, sizeof(path), "%s%s", folders[i], name);
-		intraFont *font = intraFontLoad(path, INTRAFONT_CACHE_LARGE | INTRAFONT_STRING_UTF8);
+		intraFont *font = intraFontLoad(path, cache | INTRAFONT_STRING_UTF8);
 		if (font != NULL) return font;
 	}
 	return NULL;
@@ -59,6 +63,14 @@ static const Glyph *glyph_of(intraFont *font, unsigned code, unsigned short *id_
 	return &font->glyph[id];
 }
 
+typedef struct {
+	intraFont *font;
+	unsigned short id;
+	const Glyph *glyph;
+	float scale;
+} Resolved;
+static int resolve(unsigned code, int size, int italic, float scale, Resolved *out);
+
 int pgf_init(void)
 {
 	if (ready >= 0) return ready;
@@ -66,7 +78,7 @@ int pgf_init(void)
 	intraFontInit();
 	for (int size = 0; size < SIZES; ++size) {
 		for (int style = 0; style < STYLES; ++style) {
-			fonts[size][style] = load_font(files[size][style]);
+			fonts[size][style] = load_font(files[size][style], INTRAFONT_CACHE_LARGE);
 		}
 		if (fonts[size][STYLE_REGULAR] == NULL) {
 			vn_log("pgf: %s not found", files[size][STYLE_REGULAR]);
@@ -87,6 +99,10 @@ int pgf_init(void)
 			fonts[size][STYLE_REGULAR]->n_chars, cap_height[size], up, down,
 			fonts[size][STYLE_REGULAR]->texWidth, fonts[size][STYLE_REGULAR]->texHeight);
 	}
+	alt_font = load_font("jpn0.pgf", INTRAFONT_CACHE_MED);
+	const Glyph *h = alt_font != NULL ? glyph_of(alt_font, 'H', NULL) : NULL;
+	alt_cap = h != NULL ? (float)h->height : 0.0f;
+	vn_log("pgf: jpn0.pgf %s (H %.0f px)", alt_font != NULL ? "loaded" : "not found", alt_cap);
 	ready = cap_height[SIZE_LARGE] > 0.0f;
 	return ready;
 }
@@ -125,7 +141,8 @@ int pgf_supports(const char *text)
 	for (const char *p = text; *p;) {
 		unsigned c = next_code(&p);
 		if (c == '\n' || c == '\r' || c == VN_PGF_ITALIC_ON || c == VN_PGF_ITALIC_OFF) continue;
-		if (glyph_of(fonts[SIZE_LARGE][STYLE_REGULAR], c, NULL) == NULL) return 0;
+		Resolved r;
+		if (!resolve(c, SIZE_LARGE, 0, 1.0f, &r)) return 0;
 	}
 	return 1;
 }
@@ -134,6 +151,20 @@ static intraFont *font_for(int size, int italic)
 {
 	intraFont *font = fonts[size][italic ? STYLE_ITALIC : STYLE_REGULAR];
 	return font != NULL ? font : fonts[size][STYLE_REGULAR];
+}
+
+/* A character's glyph: from the Latin font, else from the Japanese one (scaled to match). */
+static int resolve(unsigned code, int size, int italic, float scale, Resolved *out)
+{
+	out->font = font_for(size, italic);
+	out->glyph = glyph_of(out->font, code, &out->id);
+	out->scale = scale;
+	if (out->glyph != NULL) return 1;
+	if (alt_font == NULL || alt_cap <= 0.0f) return 0;
+	out->font = alt_font;
+	out->glyph = glyph_of(alt_font, code, &out->id);
+	out->scale = scale * cap_height[size] / alt_cap;
+	return out->glyph != NULL;
 }
 
 /* Advance of text[0..length) in pixels (italic markers switch style, '\n' ends nothing). */
@@ -145,8 +176,8 @@ static float advance_of(const char *text, size_t length, int size, float scale, 
 		unsigned c = next_code(&p);
 		if (c == VN_PGF_ITALIC_ON) { *italic = 1; continue; }
 		if (c == VN_PGF_ITALIC_OFF) { *italic = 0; continue; }
-		const Glyph *g = glyph_of(font_for(size, *italic), c, NULL);
-		if (g != NULL) x += (float)g->advance * 0.25f * scale;
+		Resolved r;
+		if (resolve(c, size, *italic, scale, &r)) x += (float)r.glyph->advance * 0.25f * r.scale;
 	}
 	return x;
 }
@@ -289,12 +320,10 @@ SDL_Surface *pgf_render(const char *text, int pixels, int wrap)
 			unsigned c = next_code(&q);
 			if (c == VN_PGF_ITALIC_ON) { style = 1; continue; }
 			if (c == VN_PGF_ITALIC_OFF) { style = 0; continue; }
-			intraFont *font = font_for(size, style);
-			unsigned short id;
-			const Glyph *g = glyph_of(font, c, &id);
-			if (g == NULL) continue;
-			put_glyph(surface, font, id, x, baseline0 + line * skip, scale);
-			x += (float)g->advance * 0.25f * scale;
+			Resolved r;
+			if (!resolve(c, size, style, scale, &r)) continue;
+			put_glyph(surface, r.font, r.id, x, baseline0 + line * skip, r.scale);
+			x += (float)r.glyph->advance * 0.25f * r.scale;
 		}
 	}
 	SDL_UnlockSurface(surface);

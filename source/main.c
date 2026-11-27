@@ -232,6 +232,61 @@ static int choices_below_active(void)
 	return !bottom_text_active() && display_options.touch_choices && !off_tv;
 }
 
+/* Button hints. The 3DS names (A, B, X, Y) everywhere but the PSP, which shows its own
+   symbols (the confirm / back buttons follow the system's setting) and has no touch screen,
+   so touch wording goes. Only UI hints go through this, never story text. */
+#ifdef __PSP__
+#define HINT(text) psp_hint(text)
+static const char *psp_hint(const char *text)
+{
+	static const char *const reworded[][2] = {
+		{"Tap a choice, or D-pad + A", "D-pad choose   A confirm"},
+		{"Tap a choice", "D-pad choose   A confirm"},
+		{"Tap the top screen: next line", "A next line"},
+		{"Tap here or press A: next line", "A next line"},
+		{"Text hidden - tap or press A", "Text hidden - press A"},
+		{"Text hidden - tap to show it", "Text hidden - press A"},
+		{"Tap or press A to close", "A close"},
+		{"Swipe to scroll   Tap a line: voice   B close", "Up/Down scroll   B close"},
+		{"Swipe or D-pad to scroll   B back", "Up/Down scroll   B back"},
+		{"%d-%d of %d   D-pad / swipe to scroll", "%d-%d of %d   Up/Down to scroll"},
+		{"D-pad + A or touch   Y delete   B back", "D-pad + A   Y delete   B back"},
+		{"Options  (tap to change)", "Options"},
+		{"START exit app", "HOME exit app"},
+	};
+	for (size_t i = 0; i < sizeof(reworded) / sizeof(reworded[0]); ++i) {
+		if (!strcmp(text, reworded[i][0])) {
+			text = reworded[i][1];
+			break;
+		}
+	}
+	static char out[8][200];
+	static int next;
+	char *result = out[next];
+	next = (next + 1) % 8;
+	const char *names[4] = {vn_psp_confirm_button(), vn_psp_back_button(), "\xE2\x96\xB3", "\xE2\x96\xA1"};
+	size_t used = 0;
+	for (const char *c = text; *c && used + 4 < sizeof(out[0]); ++c) {
+		const char *letter = strchr("ABXY", *c);
+		int word_start = c == text || c[-1] == ' ' || c[-1] == '(' || c[-1] == '/';
+		int word_end = c[1] == '\0' || c[1] == ' ' || c[1] == ')' || c[1] == ':' || c[1] == ',';
+		if (*c != '\0' && letter != NULL && word_start && word_end) {
+			const char *name = names[letter - "ABXY"];
+			size_t n = strlen(name);
+			if (used + n + 1 >= sizeof(out[0])) break;
+			memcpy(result + used, name, n);
+			used += n;
+		} else {
+			result[used++] = *c;
+		}
+	}
+	result[used] = '\0';
+	return result;
+}
+#else
+#define HINT(text) (text)
+#endif
+
 /* Either touch layout: strip buttons, tappable choices, tap to advance. */
 static int touch_layout_active(void)
 {
@@ -3407,7 +3462,7 @@ static void draw_backlog(void)
 	char header[64];
 	snprintf(header, sizeof(header), "BACKLOG   %d / %d", backlog.count - backlog_view, backlog.count);
 	draw_line(header, 8, 1, 0.45f, theme_accent(), Z_HEADER_TEXT, 0.0f);
-	draw_line("Up/Down scroll   B close", 232, 2, 0.4f, C2D_Color32(150, 170, 165, 255),
+	draw_line(HINT("Up/Down scroll   B close"), 232, 2, 0.4f, C2D_Color32(150, 170, 165, 255),
 		Z_HEADER_TEXT, 0.0f);
 }
 
@@ -3477,7 +3532,7 @@ static void draw_backlog_touch(void)
 			draw_play_icon(BOTTOM_W - 46, y + 4, LOG_ROW_H - 12);
 		}
 	}
-	draw_line("Swipe to scroll   Tap a line: voice   B close", 14, 214, 0.38f, dim, Z_TEXT, BOTTOM_W - 28);
+	draw_line(HINT("Swipe to scroll   Tap a line: voice   B close"), 14, 214, 0.38f, dim, Z_TEXT, BOTTOM_W - 28);
 }
 
 static void backlog_touch_input(u32 down, u32 held)
@@ -3543,7 +3598,7 @@ static void draw_game_menu(void)
 		draw_line(config.labels[menu_items[index]], 82, y + (menu_count > 6 ? 2.0f : 5.0f), menu_count > 6 ? 0.5f : 0.55f,
 			selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(), Z_OVERLAY_TEXT, TOP_W - 164);
 	}
-	draw_line("D-pad choose   A confirm   B back", 70, 224, 0.4f, C2D_Color32(150, 170, 165, 255),
+	draw_line(HINT("D-pad choose   A confirm   B back"), 70, 224, 0.4f, C2D_Color32(150, 170, 165, 255),
 		Z_OVERLAY_TEXT, 0.0f);
 }
 
@@ -3622,8 +3677,8 @@ static void draw_options(void)
 	rect(ox + 364, 46, 3, track, C2D_Color32(255, 255, 255, 40), Z_OVERLAY);
 	rect(ox + 364, 46 + track * (float)first / OPTION_ROWS, 3, track * OPTION_VISIBLE / OPTION_ROWS,
 		theme_accent(), Z_OVERLAY + 0.001f);
-	draw_line(first + OPTION_VISIBLE < OPTION_ROWS ? "A / Left / Right change   B back   Down: more"
-		: "A / Left / Right change   B back", ox + 40, 213, 0.4f,
+	draw_line(first + OPTION_VISIBLE < OPTION_ROWS ? HINT("A / Left / Right change   B back   Down: more")
+		: HINT("A / Left / Right change   B back"), ox + 40, 213, 0.4f,
 		C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
 
@@ -3636,7 +3691,7 @@ static void draw_glossary(void)
 	draw_line(config.labels[LABEL_GLOSSARY], 14, 8, 0.5f, theme_accent(), Z_OVERLAY_TEXT, TOP_W - 28);
 	if (gloss_visible_count == 0) {
 		draw_line("No terms unlocked yet.", 40, 50, 0.5f, theme_text(), Z_OVERLAY_TEXT, TOP_W - 80);
-		draw_line("B back", 40, 224, 0.4f, theme_text(), Z_OVERLAY_TEXT, 0.0f);
+		draw_line(HINT("B back"), 40, 224, 0.4f, theme_text(), Z_OVERLAY_TEXT, 0.0f);
 		return;
 	}
 	if (!gloss_detail) {
@@ -3646,7 +3701,7 @@ static void draw_glossary(void)
 				glossary.terms[gloss_indices[index]].name, index == panel_cursor);
 		}
 		char footer[64];
-		snprintf(footer, sizeof(footer), "A open   B back   %d/%d", panel_cursor + 1, gloss_visible_count);
+		snprintf(footer, sizeof(footer), HINT("A open   B back   %d/%d"), panel_cursor + 1, gloss_visible_count);
 		draw_line(footer, 40, 224, 0.4f, C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 		return;
 	}
@@ -3667,7 +3722,7 @@ static void draw_glossary(void)
 		text[length] = '\0';
 		draw_line(text, 14, 52.0f + (float)(line - gloss_scroll) * 15.0f, 0.5f, theme_text(), Z_OVERLAY_TEXT, 0.0f);
 	}
-	draw_line("Up/Down scroll   B back", 14, 224, 0.4f,
+	draw_line(HINT("Up/Down scroll   B back"), 14, 224, 0.4f,
 		C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
 
@@ -3768,7 +3823,7 @@ static void draw_title_menu(void)
 		draw_list_row(first + (float)index * spacing,
 			title_item_label(title_items[index]), index == title_cursor);
 	}
-	draw_line("D-pad choose   A confirm   B game list", 40, 224, 0.4f,
+	draw_line(HINT("D-pad choose   A confirm   B game list"), 40, 224, 0.4f,
 		C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
 
@@ -3975,7 +4030,7 @@ static void draw_top(C3D_RenderTarget *target)
 		draw_line("THE END", 150, 100, 0.8f, C2D_Color32(255, 255, 255, 255), Z_TEXT, 0.0f);
 	}
 	if (ff_blocked && panel == PANEL_NONE && waiting == PLAY_TEXT) {
-		draw_line("UNREAD - press A", TOP_W - 128, 4, 0.45f, COLOR_ACCENT, Z_HEADER_TEXT, 0.0f);
+		draw_line(HINT("UNREAD - press A"), TOP_W - 128, 4, 0.45f, COLOR_ACCENT, Z_HEADER_TEXT, 0.0f);
 	} else if (fast_forward && panel == PANEL_NONE && waiting != PLAY_MENU && waiting != PLAY_END) {
 		draw_line(">> FAST FORWARD", TOP_W - 110, 4, 0.45f, COLOR_ACCENT, Z_HEADER_TEXT, 0.0f);
 	} else if (auto_mode && panel == PANEL_NONE && waiting != PLAY_END) {
@@ -4111,9 +4166,9 @@ static void draw_bottom_controls(void)
 		status_text(status, sizeof(status));
 		draw_line(status, 12, 106, 0.42f, theme_text(), Z_TEXT, 0.0f);
 	}
-	draw_line(ui_hidden ? "Text hidden - tap or press A" : "Tap here or press A: next line",
+	draw_line(ui_hidden ? HINT("Text hidden - tap or press A") : HINT("Tap here or press A: next line"),
 		12, 44, 0.45f, theme_text(), Z_TEXT, BOTTOM_W - 24);
-	draw_line("Hold R: fast-forward      Y: auto", 12, 66, 0.42f, dim, Z_TEXT, BOTTOM_W - 24);
+	draw_line(HINT("Hold R: fast-forward      Y: auto"), 12, 66, 0.42f, dim, Z_TEXT, BOTTOM_W - 24);
 	draw_line("Choices appear here as buttons", 12, 86, 0.42f, dim, Z_TEXT, BOTTOM_W - 24);
 	if (notice[0] != '\0') {
 		draw_line(notice, 12, bh - 24.0f, 0.42f, C2D_Color32(255, 200, 120, 255), Z_TEXT, BOTTOM_W - 24);
@@ -4133,7 +4188,7 @@ static void draw_bottom_dialogue(void)
 	rect(0, bh - 2.0f, bw, 2.0f, custom ? theme_accent() : COLOR_ACCENT, Z_BOX);
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
 	if (ui_hidden) {
-		draw_line("Text hidden - press B or A", 12, 12, 0.45f, dim, Z_TEXT, 0.0f);
+		draw_line(HINT("Text hidden - press B or A"), 12, 12, 0.45f, dim, Z_TEXT, 0.0f);
 		return;
 	}
 	if (waiting == PLAY_MENU) {
@@ -4252,7 +4307,7 @@ static void draw_slot_list(void)
 		draw_list_row(30.0f + (float)(slot - first) * 25.0f, label, slot == panel_cursor);
 	}
 	char footer[48];
-	snprintf(footer, sizeof(footer), "A select   B back   %d/%d", panel_cursor + 1, SAVE_SLOTS);
+	snprintf(footer, sizeof(footer), HINT("A select   B back   %d/%d"), panel_cursor + 1, SAVE_SLOTS);
 	draw_line(footer, 40, 224, 0.4f, C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
 
@@ -4270,7 +4325,7 @@ static void draw_quit_confirm(void)
 	for (int index = 0; index < count; ++index) {
 		draw_list_row(104.0f + (float)index * 30.0f, labels[index], index == panel_cursor);
 	}
-	draw_line("D-pad choose   A confirm   B keep playing", 40, 224, 0.4f, C2D_Color32(150, 170, 165, 255),
+	draw_line(HINT("D-pad choose   A confirm   B keep playing"), 40, 224, 0.4f, C2D_Color32(150, 170, 165, 255),
 		Z_OVERLAY_TEXT, 0.0f);
 }
 
@@ -4539,7 +4594,7 @@ static void draw_endings_list(float x, float width, int touch)
 	}
 	if (ending_count > ENDING_ROWS) {
 		char more[48];
-		snprintf(more, sizeof(more), "%d-%d of %d   D-pad / swipe to scroll", ending_top + 1,
+		snprintf(more, sizeof(more), HINT("%d-%d of %d   D-pad / swipe to scroll"), ending_top + 1,
 			ending_top + ENDING_ROWS < ending_count ? ending_top + ENDING_ROWS : ending_count, ending_count);
 		draw_line(more, x + 14, 36.0f + ENDING_ROWS * 20.0f + 2.0f, 0.38f, dim, Z_OVERLAY_TEXT, width - 28);
 	}
@@ -4591,7 +4646,7 @@ static void draw_guide(void)
 		float at = GUIDE_TOP + 2.0f + (track - thumb) * (max > 0.0f ? guide_scroll / max : 0.0f);
 		rect(BOTTOM_W - 6, at, 3, thumb, dim, Z_TEXT + 0.03f);
 	}
-	draw_line("Swipe or D-pad to scroll   B back", 14, GUIDE_BOTTOM + 12, 0.38f, dim, Z_TEXT + 0.04f, 0.0f);
+	draw_line(HINT("Swipe or D-pad to scroll   B back"), 14, GUIDE_BOTTOM + 12, 0.38f, dim, Z_TEXT + 0.04f, 0.0f);
 	draw_panel(IMG_ITEM, BOTTOM_W - 86, GUIDE_BOTTOM + 5, 72, 26, theme_item(), Z_TEXT + 0.03f);
 	draw_line("Back", BOTTOM_W - 72, GUIDE_BOTTOM + 9, 0.45f, theme_text(), Z_TEXT + 0.04f, 0.0f);
 }
@@ -5408,7 +5463,7 @@ static void draw_sync_top(void)
 			"Type its address on the touch screen; the port is 2121 unless you changed it.",
 			x, 76, 352.0f, 0.42f, dim, Z_OVERLAY_TEXT);
 		if (sync_message[0]) draw_wrapped(sync_message, x, 150, 352.0f, 0.44f, C2D_Color32(255, 170, 140, 255), Z_OVERLAY_TEXT);
-		draw_line("D-pad + A or touch   Y delete   B back", x, 222, 0.4f, dim, Z_OVERLAY_TEXT, 0.0f);
+		draw_line(HINT("D-pad + A or touch   Y delete   B back"), x, 222, 0.4f, dim, Z_OVERLAY_TEXT, 0.0f);
 		return;
 	}
 	if (sync_step == SYNC_REVIEW) {
@@ -5436,7 +5491,7 @@ static void draw_sync_top(void)
 		return;
 	}
 	draw_wrapped(sync_message, x, 60, 352.0f, 0.5f, theme_text(), Z_OVERLAY_TEXT);
-	if (sync_step == SYNC_DONE) draw_line("A / B close", x, 222, 0.4f, dim, Z_OVERLAY_TEXT, 0.0f);
+	if (sync_step == SYNC_DONE) draw_line(HINT("A / B close"), x, 222, 0.4f, dim, Z_OVERLAY_TEXT, 0.0f);
 }
 
 static void draw_sync_bottom(void)
@@ -5448,7 +5503,7 @@ static void draw_sync_bottom(void)
 		if (sync_message[0]) {
 			draw_wrapped(sync_message, 14, 2, BOTTOM_W - 28, 0.36f, C2D_Color32(255, 170, 140, 255), Z_TEXT);
 		} else {
-			draw_line("Server address   (D-pad + A, \xE2\x96\xA1 delete)", 14, 6, 0.5f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
+			draw_line(HINT("Server address   (D-pad + A, \xE2\x96\xA1 delete)"), 14, 6, 0.5f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
 		}
 #else
 		draw_line("Server address", 14, 6, 0.55f, theme_accent(), Z_TEXT, 0.0f);
@@ -5471,7 +5526,7 @@ static void draw_sync_bottom(void)
 	}
 	draw_line("Sync saves", 14, 6, 0.55f, theme_accent(), Z_TEXT, 0.0f);
 	draw_wrapped(sync_message, 14, 40, BOTTOM_W - 28, 0.45f, sync_step == SYNC_DONE ? theme_text() : dim, Z_TEXT);
-	if (sync_step == SYNC_DONE) draw_line("Tap or press A to close", 14, 216, 0.42f, dim, Z_TEXT, 0.0f);
+	if (sync_step == SYNC_DONE) draw_line(HINT("Tap or press A to close"), 14, 216, 0.42f, dim, Z_TEXT, 0.0f);
 }
 
 /* ---- Auto sync: in the background while playing ----
@@ -5906,7 +5961,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 	if (mode == MODE_ERROR) {
 		draw_line("Script error", 14, 6, 0.55f, C2D_Color32(255, 140, 120, 255), Z_TEXT, 0.0f);
 		draw_wrapped(message, 14, 34, BOTTOM_W - 28, 0.45f, white, Z_TEXT);
-		draw_line(extras_mode ? "B return to title" : "B back to list",
+		draw_line(extras_mode ? HINT("B return to title") : HINT("B back to list"),
 			14, 224, 0.4f, dim, Z_TEXT, 0.0f);
 		return;
 	}
@@ -5926,7 +5981,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		const char *labels[OPTION_ROWS];
 		int count = option_touch_labels(labels);
 		/* The header doubles as the place for "Options saved" etc., so nothing overlaps the rows. */
-		draw_touch_list(notice[0] != '\0' ? notice : "Options  (tap to change)", labels, count,
+		draw_touch_list(notice[0] != '\0' ? notice : HINT("Options  (tap to change)"), labels, count,
 			panel_cursor - option_first(), "Back");
 		draw_touch_scrollbar(option_first(), OPTION_VISIBLE, OPTION_ROWS);
 		return;
@@ -5956,7 +6011,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 	if (mode == MODE_TITLE) {
 		draw_line(config.title[0] != '\0' ? config.title : game_name,
 			14, 6, 0.55f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
-		draw_line(panel == PANEL_NONE ? "A select   D-pad choose   B game list"
+		draw_line(panel == PANEL_NONE ? HINT("A select   D-pad choose   B game list")
 			: "Title menu panel on the top screen",
 			14, 40, 0.45f, dim, Z_TEXT, BOTTOM_W - 28);
 		if (notice[0] != '\0') {
@@ -5977,9 +6032,9 @@ static void draw_bottom(C3D_RenderTarget *target)
 	}
 	if (waiting == PLAY_GALLERY) {
 		draw_line("CG Gallery", 14, 6, 0.55f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
-		draw_line(gallery_detail ? "Left/Right browse  A grid" : "D-pad choose  A preview",
+		draw_line(gallery_detail ? HINT("Left/Right browse  A grid") : HINT("D-pad choose  A preview"),
 			14, 40, 0.44f, dim, Z_TEXT, BOTTOM_W - 28);
-		draw_line("B back / exit", 14, 58, 0.44f, dim, Z_TEXT, BOTTOM_W - 28);
+		draw_line(HINT("B back / exit"), 14, 58, 0.44f, dim, Z_TEXT, BOTTOM_W - 28);
 		return;
 	}
 
@@ -6029,7 +6084,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		/* Choices (story choices, chapter select) also as touch buttons here, in sync
 		   with the list on the top screen. */
 		draw_choice_buttons();
-		draw_line("Tap a choice, or D-pad + A", 14, 216, 0.42f, dim, Z_TEXT, 0.0f);
+		draw_line(HINT("Tap a choice, or D-pad + A"), 14, 216, 0.42f, dim, Z_TEXT, 0.0f);
 		return;
 	}
 	draw_line(config.title[0] != '\0' ? config.title : game_name, 14, 6, 0.55f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
@@ -6044,13 +6099,13 @@ static void draw_bottom(C3D_RenderTarget *target)
 		draw_button_box(&buttons[index], index == PLAY_AUTO_BUTTON && auto_mode);
 	}
 #ifdef __ANDROID__
-	draw_line(waiting == PLAY_MENU ? "Tap a choice" : "Tap the top screen: next line",
+	draw_line(waiting == PLAY_MENU ? HINT("Tap a choice") : HINT("Tap the top screen: next line"),
 #else
-	draw_line(waiting == PLAY_MENU ? "D-pad choose   A confirm" : "A next   Y auto   Hold R fast-forward",
+	draw_line(waiting == PLAY_MENU ? HINT("D-pad choose   A confirm") : HINT("A next   Y auto   Hold R fast-forward"),
 #endif
 		14, 180, 0.42f, dim, Z_TEXT, 0.0f);
 #ifdef __ANDROID__
-	draw_line(ui_hidden ? "Text hidden - tap to show it" : START_HINT, 14, 194, 0.42f, dim, Z_TEXT, 0.0f);
+	draw_line(ui_hidden ? HINT("Text hidden - tap to show it") : HINT(START_HINT), 14, 194, 0.42f, dim, Z_TEXT, 0.0f);
 #else
 	draw_line(ui_hidden ? "Text hidden - press B or A" : START_HINT, 14, 194, 0.42f, dim, Z_TEXT, 0.0f);
 #endif

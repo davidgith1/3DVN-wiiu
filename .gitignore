@@ -42,3 +42,4 @@
 __pycache__/
 *.pyc
 /release/
+/build-psp*/

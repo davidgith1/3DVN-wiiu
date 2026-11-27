@@ -298,8 +298,17 @@ void gfxInitDefault(void)
 	}
 	for (int i = 0; i < 2; ++i) {
 		C3D_RenderTarget *t = &targets[i];
+#ifdef __PSP__
+		/* 16-bit: VRAM is 2 MB and the 16-bit screen takes 0.55 MB. Two 480x270 targets are
+		   512x512 textures, 1 MB each at 32 bits: they would not both fit, and SDL would copy
+		   one out to main memory with the CPU every frame (slow, and black in PPSSPP's
+		   hardware renderers, where the CPU does not see what the GPU drew). */
+		t->texture = SDL_CreateTexture(outputs[t->output].renderer, SDL_PIXELFORMAT_BGR565,
+			SDL_TEXTUREACCESS_TARGET, (int)(t->logical_w * t->scale), (int)(t->logical_h * t->scale));
+#else
 		t->texture = SDL_CreateTexture(outputs[t->output].renderer, SDL_PIXELFORMAT_RGBA32,
 			SDL_TEXTUREACCESS_TARGET, (int)(t->logical_w * t->scale), (int)(t->logical_h * t->scale));
+#endif
 #ifdef __PSP__
 		/* the PSP's GPU keeps the stencil in a render target's alpha bits, so drawing into it
 		   leaves alpha undefined (0 in PPSSPP): copy both screens opaque, they are anyway */
@@ -309,7 +318,8 @@ void gfxInitDefault(void)
 #endif
 	}
 	place_targets();
-	boot_log("targets ready: top %p, bottom %p", (void *)targets[0].texture, (void *)targets[1].texture);
+	boot_log("targets ready: top %p, bottom %p, window %s", (void *)targets[0].texture, (void *)targets[1].texture,
+		SDL_GetPixelFormatName(SDL_GetWindowPixelFormat(outputs[0].window)));
 	for (int i = 0; i < SDL_NumJoysticks(); ++i) {
 		if (SDL_IsGameController(i)) SDL_GameControllerOpen(i);
 	}

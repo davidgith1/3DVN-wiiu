@@ -4210,6 +4210,51 @@ static void draw_quit_confirm(void)
 /* Menus as touch buttons on the bottom screen (title menu, in-game menu): `count` item
    rows under a header, plus one `extra` button (Game list / Close) at the bottom edge. */
 #define LIST_EXTRA_Y 204.0f
+
+/* With VN_DPAD_EXTRA_BUTTON (PSP: no touch screen) the D-pad also stops on a list's bottom
+   button (Back, Close, Game list, Exit) and A presses it. A flag rather than a cursor value,
+   so the cursor stays a valid slot / option / item index. */
+static int list_extra_focus;
+
+static void list_nav(int *cursor, int count, u32 keys)
+{
+	if (count <= 0) return;
+#ifdef VN_DPAD_EXTRA_BUTTON
+	if (keys & KEY_DDOWN) {
+		if (list_extra_focus) {
+			list_extra_focus = 0;
+			*cursor = 0;
+		} else if (*cursor >= count - 1) {
+			list_extra_focus = 1;
+		} else {
+			++*cursor;
+		}
+	}
+	if (keys & KEY_DUP) {
+		if (list_extra_focus) {
+			list_extra_focus = 0;
+			*cursor = count - 1;
+		} else if (*cursor <= 0) {
+			list_extra_focus = 1;
+		} else {
+			--*cursor;
+		}
+	}
+#else
+	if (keys & KEY_DDOWN) *cursor = (*cursor + 1) % count;
+	if (keys & KEY_DUP) *cursor = (*cursor + count - 1) % count;
+#endif
+}
+
+/* A pressed with the bottom button selected (clears the selection). */
+static int list_extra_chosen(u32 down)
+{
+	if (list_extra_focus && (down & KEY_A)) {
+		list_extra_focus = 0;
+		return 1;
+	}
+	return 0;
+}
 static int touch_list_buttons(Button *out, const char *const *labels, int count, const char *extra)
 {
 	const float top = 34.0f, bottom = LIST_EXTRA_Y - 8.0f, gap = 5.0f;
@@ -4230,6 +4275,7 @@ static void draw_touch_list(const char *header, const char *const *labels, int c
 {
 	Button buttons[LABEL_COUNT + 2];
 	int total = touch_list_buttons(buttons, labels, count, extra);
+	if (list_extra_focus) cursor = count;
 	draw_line(header, 20, 6, 0.6f, theme_accent(), Z_TEXT, BOTTOM_W - 40);
 	for (int index = 0; index < total; ++index) {
 		const Button *b = &buttons[index];
@@ -5614,16 +5660,19 @@ static void draw_bottom(C3D_RenderTarget *target)
 		}
 		int first = select_cursor >= SELECT_ROWS ? select_cursor - SELECT_ROWS + 1 : 0;
 		for (int index = first; index < game_count && index < first + SELECT_ROWS; ++index) {
+			int selected = index == select_cursor && !list_extra_focus;
 			rect(14, 30.0f + (float)(index - first) * 28.0f, BOTTOM_W - 28, 24,
-				index == select_cursor ? COLOR_ACCENT : C2D_Color32(40, 62, 66, 255), Z_BOX);
+				selected ? COLOR_ACCENT : C2D_Color32(40, 62, 66, 255), Z_BOX);
 			draw_line(game_titles[index][0] ? game_titles[index] : game_names[index], 22,
 				33.0f + (float)(index - first) * 28.0f, 0.45f,
-				index == select_cursor ? C2D_Color32(10, 16, 18, 255) : C2D_Color32(220, 230, 225, 255),
+				selected ? C2D_Color32(10, 16, 18, 255) : C2D_Color32(220, 230, 225, 255),
 				Z_TEXT, BOTTOM_W - 44);
 		}
 		/* A tappable Exit button (the same as START) */
-		draw_panel(IMG_ITEM, 14, SELECT_EXIT_Y, BOTTOM_W - 28, 30, C2D_Color32(40, 62, 66, 255), Z_BOX);
-		draw_line("Exit", 26, SELECT_EXIT_Y + 6, 0.5f, C2D_Color32(220, 230, 225, 255), Z_TEXT, 0.0f);
+		draw_panel(IMG_ITEM, 14, SELECT_EXIT_Y, BOTTOM_W - 28, 30,
+			list_extra_focus ? COLOR_ACCENT : C2D_Color32(40, 62, 66, 255), Z_BOX);
+		draw_line("Exit", 26, SELECT_EXIT_Y + 6, 0.5f,
+			list_extra_focus ? C2D_Color32(10, 16, 18, 255) : C2D_Color32(220, 230, 225, 255), Z_TEXT, 0.0f);
 		return;
 	}
 	if (mode == MODE_ERROR) {
@@ -5926,12 +5975,11 @@ static void handle_title_input(u32 down, u32 repeat)
 		leave_game();
 		return;
 	}
-	if (repeat & KEY_DDOWN) {
-		title_cursor = (title_cursor + 1) % title_count;
+	if (list_extra_chosen(down)) {
+		leave_game();   /* Game list */
+		return;
 	}
-	if (repeat & KEY_DUP) {
-		title_cursor = (title_cursor + title_count - 1) % title_count;
-	}
+	list_nav(&title_cursor, title_count, repeat);
 	if (down & KEY_A) {
 		choose_title_item();
 		return;
@@ -5990,12 +6038,11 @@ static void handle_panel_input(u32 down, u32 repeat)
 {
 	switch (panel) {
 	case PANEL_MENU: {
-		if (repeat & KEY_DDOWN) {
-			menu_cursor_item = (menu_cursor_item + 1) % menu_count;
+		if (list_extra_chosen(down)) {
+			close_panel();
+			break;
 		}
-		if (repeat & KEY_DUP) {
-			menu_cursor_item = (menu_cursor_item + menu_count - 1) % menu_count;
-		}
+		list_nav(&menu_cursor_item, menu_count, repeat);
 		if (down & KEY_A) {
 			choose_menu_item(menu_cursor_item);
 		} else if (down & (KEY_B | KEY_X)) {
@@ -6063,14 +6110,16 @@ static void handle_panel_input(u32 down, u32 repeat)
 			close_panel();
 			break;
 		}
-		if (repeat & KEY_DDOWN) {
-			panel_cursor = (panel_cursor + 1) % OPTION_ROWS;
+		if (list_extra_chosen(down)) {
+			close_panel();
+			break;
 		}
-		if (repeat & KEY_DUP) {
-			panel_cursor = (panel_cursor + OPTION_ROWS - 1) % OPTION_ROWS;
-		}
+		list_nav(&panel_cursor, OPTION_ROWS, repeat);
 		int is_volume = volume_field(&display_options, panel_cursor) != NULL;
 		u32 sideways = is_volume ? repeat : down;   /* hold Left/Right to slide a volume */
+		if (list_extra_focus) {
+			sideways &= ~(u32)(KEY_DLEFT | KEY_DRIGHT);   /* on the Back button */
+		}
 		if (down & KEY_A) {
 			toggle_display_option(1);
 		} else if (sideways & KEY_DRIGHT) {
@@ -6123,12 +6172,11 @@ static void handle_panel_input(u32 down, u32 repeat)
 			close_panel();
 			break;
 		}
-		if (repeat & KEY_DDOWN) {
-			panel_cursor = (panel_cursor + 1) % SAVE_SLOTS;
+		if (list_extra_chosen(down)) {
+			close_panel();
+			break;
 		}
-		if (repeat & KEY_DUP) {
-			panel_cursor = (panel_cursor + SAVE_SLOTS - 1) % SAVE_SLOTS;
-		}
+		list_nav(&panel_cursor, SAVE_SLOTS, repeat);
 		if (down & KEY_A) {
 			confirm_slot();
 		} else if (down & KEY_TOUCH) {
@@ -6152,8 +6200,11 @@ static void handle_panel_input(u32 down, u32 repeat)
 		int actions[4];
 		int count = quit_choices(labels, actions);
 		if (panel_cursor < 0 || panel_cursor >= count) panel_cursor = 0;
-		if (repeat & KEY_DDOWN) panel_cursor = (panel_cursor + 1) % count;
-		if (repeat & KEY_DUP) panel_cursor = (panel_cursor + count - 1) % count;
+		if (list_extra_chosen(down)) {
+			close_panel();   /* No, keep playing */
+			break;
+		}
+		list_nav(&panel_cursor, count, repeat);
 		if (down & KEY_A) {
 			choose_quit(actions[panel_cursor]);
 		} else if (down & KEY_B) {
@@ -6525,7 +6576,17 @@ int main(int argc, char **argv)
 		}
 #endif
 
+		{   /* the D-pad's stop on a bottom button belongs to one screen */
+			static int focus_mode = -1, focus_panel = -1;
+			if ((int)mode != focus_mode || (int)panel != focus_panel || (down & KEY_TOUCH)) list_extra_focus = 0;
+			focus_mode = (int)mode;
+			focus_panel = (int)panel;
+		}
 		if (mode == MODE_SELECT) {
+			if (list_extra_chosen(down)) {
+				start_requested = 1;   /* the Exit button */
+				down &= ~(u32)KEY_A;
+			}
 			if (down & KEY_TOUCH) {
 				touchPosition touch;
 				hidTouchRead(&touch);
@@ -6535,12 +6596,7 @@ int main(int argc, char **argv)
 				}
 			}
 			if (game_count > 0) {
-				if (down & KEY_DDOWN) {
-					select_cursor = (select_cursor + 1) % game_count;
-				}
-				if (down & KEY_DUP) {
-					select_cursor = (select_cursor + game_count - 1) % game_count;
-				}
+				list_nav(&select_cursor, game_count, down);
 				if (down & KEY_TOUCH) {
 					touchPosition touch;
 					hidTouchRead(&touch);

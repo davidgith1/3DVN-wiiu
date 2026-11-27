@@ -13,8 +13,8 @@ file(GLOB ENGINE ${ROOT}/source/*.c)
 add_executable(3dvn ${ENGINE} ${ROOT}/platform/sdl/sdl_compat.c)
 target_include_directories(3dvn PRIVATE ${ROOT}/platform/sdl/include ${ROOT}/platform/sdl ${ROOT}/source)
 # VN_TREMOR: Ogg through Tremor; VN_AUDIO_THREAD: decoding on a worker thread;
-# START_OPENS_MENU: HOME leaves the app, so START opens the game menu.
-target_compile_definitions(3dvn PRIVATE VN_SDL VN_TREMOR VN_AUDIO_THREAD START_OPENS_MENU _GNU_SOURCE
+# START_OPENS_MENU VN_DPAD_EXTRA_BUTTON: HOME leaves the app, so START opens the game menu.
+target_compile_definitions(3dvn PRIVATE VN_SDL VN_TREMOR VN_AUDIO_THREAD START_OPENS_MENU VN_DPAD_EXTRA_BUTTON _GNU_SOURCE
 	ROOT_DIR=".")
 target_compile_options(3dvn PRIVATE -O2 -G0 -Wall)
 # SDL2_ttf by name: pspdev's SDL2_ttf CMake package names FreeType at /usr/local/pspdev.

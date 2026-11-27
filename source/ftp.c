@@ -171,6 +171,13 @@ static int fail(FtpConn *ftp, const char *format, ...)
 
 static int wait_socket(int sock, int writing)
 {
+#ifdef __PSP__
+	/* the PSP's sockets stay blocking, with receive / send timeouts (see open_socket):
+	   its select() reported a socket ready before the connection was up */
+	(void)sock;
+	(void)writing;
+	return 1;
+#endif
 	fd_set set;
 	FD_ZERO(&set);
 	FD_SET(sock, &set);
@@ -183,6 +190,26 @@ static int open_socket(FtpConn *ftp, unsigned host, int port)
 {
 	int sock = socket(AF_INET, SOCK_STREAM, 0);
 	if (sock < 0) return fail(ftp, "no network (socket)");
+#ifdef __PSP__
+	{   /* blocking connect, then reads and writes that give up after TIMEOUT_SECONDS */
+		unsigned timeout_us = TIMEOUT_SECONDS * 1000000u;
+		int r1 = setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout_us, sizeof(timeout_us));
+		int r2 = setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout_us, sizeof(timeout_us));
+		struct sockaddr_in to;
+		memset(&to, 0, sizeof(to));
+		to.sin_family = AF_INET;
+		to.sin_port = htons((unsigned short)port);
+		to.sin_addr.s_addr = host;
+		NET_TRACE("net: socket %d timeouts %d %d, connecting to port %d", sock, r1, r2, port);
+		int result = connect(sock, (struct sockaddr *)&to, sizeof(to));
+		NET_TRACE("net: connect() %d errno %d", result, result < 0 ? errno : 0);
+		if (result < 0) {
+			close(sock);
+			return fail(ftp, "can't connect (port %d, error %d)", port, errno);
+		}
+		return sock;
+	}
+#endif
 	int flags = fcntl(sock, F_GETFL, 0);
 	int set = fcntl(sock, F_SETFL, flags | O_NONBLOCK);
 	NET_TRACE("net: socket %d flags %x, non-blocking %d (now %x)", sock, flags, set, fcntl(sock, F_GETFL, 0));
@@ -245,8 +272,13 @@ static int reply(FtpConn *ftp, char *text, size_t size)
 		}
 		ssize_t got = recv(ftp->control, &c, 1, 0);
 		if (got != 1) {
-			NET_TRACE("net: recv() %d errno %d", (int)got, got < 0 ? errno : 0);
-			return fail(ftp, "the server closed the connection");
+			int error = got < 0 ? errno : 0;
+			NET_TRACE("net: recv() %d errno %d", (int)got, error);
+			if (error == EAGAIN || error == EWOULDBLOCK || error == ETIMEDOUT) {
+				return fail(ftp, "the server stopped answering");
+			}
+			if (got == 0) return fail(ftp, "the server closed the connection");
+			return fail(ftp, "lost the connection (error %d)", error);
 		}
 		if (c != '\n') {
 			if (used + 1 < sizeof(line) && c != '\r') line[used++] = c;

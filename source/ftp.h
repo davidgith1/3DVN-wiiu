@@ -15,6 +15,8 @@ typedef struct {
 /* Starts / stops the console's network stack (3DS: the soc service); harmless elsewhere. */
 int ftp_net_init(void);
 void ftp_net_exit(void);
+/* The last ftp_net_init() failed because the console's Wi-Fi switch is off (PSP). */
+int ftp_net_switch_off(void);
 
 /* host: an IPv4 address or name; user NULL or "" logs in anonymously. 0 on success. */
 int ftp_connect(FtpConn *ftp, const char *host, int port, const char *user, const char *password);

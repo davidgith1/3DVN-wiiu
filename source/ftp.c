@@ -33,16 +33,21 @@ static u32 *soc_buffer;
 #include <pspnet_resolver.h>
 #include <psputility.h>
 #include <psputility_netmodules.h>
+#include <pspwlan.h>
 #define PSP_JOIN_SECONDS 15
 void vn_log(const char *format, ...);   /* boot.log (platform/sdl) */
 #define NET_TRACE(...) vn_log(__VA_ARGS__)   /* scanning, joining and DHCP take a few seconds on a PSP */
 static int psp_modules_loaded, psp_net_up;
+static int psp_switch_off;   /* the last start failed because the WLAN switch is off */
 
 /* Wi-Fi is on only while syncing: the network stack is started, the PSP joins its first saved
    connection (System Settings > Network Settings) and waits for an address; ftp_net_exit()
    turns it all off again. No connection dialog, so the background sync can use it too. */
 static int psp_net_start(void)
 {
+	psp_switch_off = sceWlanGetSwitchState() == 0;
+	NET_TRACE("net: wlan switch %s", psp_switch_off ? "off" : "on");
+	if (psp_switch_off) return -1;   /* checked first: with it off, starting Wi-Fi only waits */
 	if (!psp_modules_loaded) {   /* loaded once; they stay loaded */
 		int common = sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
 		int inet = sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
@@ -115,6 +120,15 @@ int ftp_net_init(void)
 	}
 #endif
 	return 0;
+}
+
+int ftp_net_switch_off(void)
+{
+#ifdef __PSP__
+	return psp_switch_off;
+#else
+	return 0;
+#endif
 }
 
 void ftp_net_exit(void)

@@ -4902,8 +4902,12 @@ static int sync_connect_to(FtpConn *ftp, const char *address, const char *user, 
 	}
 	if (ftp_net_init() != 0) {
 #ifdef __PSP__
-		snprintf(message, message_size,
-			"Couldn't join Wi-Fi. Is the WLAN switch on, with a connection saved in Network Settings?");
+		if (ftp_net_switch_off()) {
+			snprintf(message, message_size, "The WLAN switch is off. Slide it on and try again.");
+		} else {
+			snprintf(message, message_size,
+				"Couldn't join Wi-Fi. Is a connection saved in Network Settings, and in range?");
+		}
 #else
 		snprintf(message, message_size, "Couldn't start the network. Is Wi-Fi on?");
 #endif

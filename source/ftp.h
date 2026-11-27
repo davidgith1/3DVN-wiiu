@@ -17,6 +17,10 @@ int ftp_net_init(void);
 void ftp_net_exit(void);
 /* The last ftp_net_init() failed because the console's Wi-Fi switch is off (PSP). */
 int ftp_net_switch_off(void);
+#ifdef __PSP__
+/* Loads the PSP's Wi-Fi modules (once); call on the main thread before ftp_net_init(). */
+int ftp_net_load_modules(void);
+#endif
 
 /* host: an IPv4 address or name; user NULL or "" logs in anonymously. 0 on success. */
 int ftp_connect(FtpConn *ftp, const char *host, int port, const char *user, const char *password);

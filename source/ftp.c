@@ -33,6 +33,7 @@ static u32 *soc_buffer;
 #include <pspnet_resolver.h>
 #include <psputility.h>
 #include <psputility_netmodules.h>
+#include <psputility_modules.h>
 #include <pspwlan.h>
 #define PSP_JOIN_SECONDS 15
 void vn_log(const char *format, ...);   /* boot.log (platform/sdl) */
@@ -43,17 +44,31 @@ static int psp_switch_off;   /* the last start failed because the WLAN switch is
 /* Wi-Fi is on only while syncing: the network stack is started, the PSP joins its first saved
    connection (System Settings > Network Settings) and waits for an address; ftp_net_exit()
    turns it all off again. No connection dialog, so the background sync can use it too. */
+/* The Wi-Fi system modules, loaded once and kept. Called on the main thread before the
+   connecting thread starts (a real PSP froze loading them from a worker). Firmware 3+ API
+   first, the 2.x one if that fails. */
+int ftp_net_load_modules(void)
+{
+	if (psp_modules_loaded) return 0;
+	int common = sceUtilityLoadModule(PSP_MODULE_NET_COMMON);
+	NET_TRACE("net: load common %08x", (unsigned)common);
+	int inet = sceUtilityLoadModule(PSP_MODULE_NET_INET);
+	NET_TRACE("net: load inet %08x", (unsigned)inet);
+	if (common < 0 || inet < 0) {   /* 0x80111102: already loaded, fine */
+		int old_common = sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
+		int old_inet = sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
+		NET_TRACE("net: load (2.x) %08x %08x", (unsigned)old_common, (unsigned)old_inet);
+	}
+	psp_modules_loaded = 1;
+	return 0;
+}
+
 static int psp_net_start(void)
 {
 	psp_switch_off = sceWlanGetSwitchState() == 0;
 	NET_TRACE("net: wlan switch %s", psp_switch_off ? "off" : "on");
 	if (psp_switch_off) return -1;   /* checked first: with it off, starting Wi-Fi only waits */
-	if (!psp_modules_loaded) {   /* loaded once; they stay loaded */
-		int common = sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
-		int inet = sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
-		NET_TRACE("net: modules %08x %08x", (unsigned)common, (unsigned)inet);
-		psp_modules_loaded = 1;
-	}
+	ftp_net_load_modules();   /* normally done already, on the main thread */
 	int result = sceNetInit(128 * 1024, 42, 4 * 1024, 42, 4 * 1024);
 	NET_TRACE("net: sceNetInit %08x", (unsigned)result);
 	if (result < 0) return -1;

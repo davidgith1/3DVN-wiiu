@@ -4961,6 +4961,8 @@ static int sync_connect_start(int work)
 	if (connect_job != NULL) return 0;   /* a cancelled attempt is still giving up */
 #ifdef __PSP__
 	vn_psp_log_memory("sync: starting");
+	ftp_net_load_modules();
+	vn_psp_log_memory("sync: modules loaded");
 #endif
 	SyncConnectJob *job = calloc(1, sizeof(*job));
 	if (job == NULL) return 0;

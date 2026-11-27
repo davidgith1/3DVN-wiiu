@@ -33,7 +33,9 @@ static u32 *soc_buffer;
 #include <pspnet_resolver.h>
 #include <psputility.h>
 #include <psputility_netmodules.h>
-#define PSP_JOIN_SECONDS 15   /* scanning, joining and DHCP take a few seconds on a PSP */
+#define PSP_JOIN_SECONDS 15
+void vn_log(const char *format, ...);   /* boot.log (platform/sdl) */
+#define NET_TRACE(...) vn_log(__VA_ARGS__)   /* scanning, joining and DHCP take a few seconds on a PSP */
 static int psp_modules_loaded, psp_net_up;
 
 /* Wi-Fi is on only while syncing: the network stack is started, the PSP joins its first saved
@@ -42,11 +44,14 @@ static int psp_modules_loaded, psp_net_up;
 static int psp_net_start(void)
 {
 	if (!psp_modules_loaded) {   /* loaded once; they stay loaded */
-		sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
-		sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
+		int common = sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
+		int inet = sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
+		NET_TRACE("net: modules %08x %08x", (unsigned)common, (unsigned)inet);
 		psp_modules_loaded = 1;
 	}
-	if (sceNetInit(128 * 1024, 42, 4 * 1024, 42, 4 * 1024) < 0) return -1;
+	int result = sceNetInit(128 * 1024, 42, 4 * 1024, 42, 4 * 1024);
+	NET_TRACE("net: sceNetInit %08x", (unsigned)result);
+	if (result < 0) return -1;
 	if (sceNetInetInit() < 0) {
 		sceNetTerm();
 		return -1;
@@ -58,11 +63,15 @@ static int psp_net_start(void)
 		return -1;
 	}
 	psp_net_up = 1;
-	if (sceNetApctlConnect(1) < 0) return -1;
-	int joining = 0;
+	result = sceNetApctlConnect(1);
+	NET_TRACE("net: apctl connect %08x", (unsigned)result);
+	if (result < 0) return -1;
+	int joining = 0, last_state = -1;
 	for (int waited = 0; waited < PSP_JOIN_SECONDS * 10; ++waited) {
 		int state = PSP_NET_APCTL_STATE_DISCONNECTED;
 		if (sceNetApctlGetState(&state) < 0) return -1;
+		if (state != last_state) NET_TRACE("net: wifi state %d", state);
+		last_state = state;
 		if (state == PSP_NET_APCTL_STATE_GOT_IP) return 0;
 		if (state != PSP_NET_APCTL_STATE_DISCONNECTED) joining = 1;
 		else if (joining) return -1;   /* tried and gave up (wrong key, out of range) */
@@ -80,7 +89,10 @@ static void psp_net_stop(void)
 	sceNetInetTerm();
 	sceNetTerm();
 	psp_net_up = 0;
+	NET_TRACE("net: stopped");
 }
+#else
+#define NET_TRACE(...) ((void)0)
 #endif
 
 int ftp_net_init(void)
@@ -149,7 +161,9 @@ static int open_socket(FtpConn *ftp, unsigned host, int port)
 	address.sin_family = AF_INET;
 	address.sin_port = htons((unsigned short)port);
 	address.sin_addr.s_addr = host;
+	NET_TRACE("net: connecting to port %d", port);
 	int result = connect(sock, (struct sockaddr *)&address, sizeof(address));
+	NET_TRACE("net: connect() %d errno %d", result, result < 0 ? errno : 0);
 	if (result < 0 && errno != EINPROGRESS && errno != EWOULDBLOCK && errno != EAGAIN) {
 		close(sock);
 		return fail(ftp, "can't connect (port %d)", port);

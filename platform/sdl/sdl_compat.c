@@ -1801,13 +1801,15 @@ static int thread_main(void *data)
 
 Thread threadCreate(ThreadFunc entry, void *arg, size_t stack_size, int prio, int core_id, bool detached)
 {
-	(void)stack_size; (void)core_id; (void)detached;
+	(void)core_id; (void)detached;
 	struct VnThread *t = calloc(1, sizeof(*t));
 	if (t == NULL) return NULL;
 	t->entry = entry;
 	t->arg = arg;
 	t->prio = prio;
-	t->thread = SDL_CreateThread(thread_main, "3dvn-worker", t);
+	/* the size asked for: SDL's default is only 32 KB on the PSP, where the network
+	   library runs on the calling thread's stack */
+	t->thread = SDL_CreateThreadWithStackSize(thread_main, "3dvn-worker", stack_size, t);
 	if (t->thread == NULL) {
 		free(t);
 		return NULL;

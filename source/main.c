@@ -4935,8 +4935,10 @@ static Thread connect_thread;
 static void sync_connect_worker(void *arg)
 {
 	SyncConnectJob *job = arg;
+	vn_log("sync: connecting to %s", job->address);
 	job->ok = sync_connect_to(&job->ftp, job->address, job->user, job->password, job->message,
 		sizeof(job->message)) == 0;
+	vn_log("sync: connect %s %s", job->ok ? "ok" : "failed:", job->ok ? "" : job->message);
 	__atomic_store_n(&job->finished, 1, __ATOMIC_RELEASE);
 }
 
@@ -5150,6 +5152,7 @@ static void sync_connect_poll(void)
 	threadFree(connect_thread);
 	connect_thread = NULL;
 	connect_job = NULL;
+	vn_log("sync: connect thread done%s", job->cancelled ? " (cancelled)" : "");
 	if (job->cancelled) {
 		if (job->ok) {
 			ftp_close(&job->ftp);
@@ -5233,6 +5236,7 @@ static void sync_input(u32 down, u32 repeat)
 	if (sync_step == SYNC_WORKING) {
 		int connecting = connect_job != NULL && !connect_job->cancelled;
 		if (down & KEY_B) {   /* cancel: only while connecting (never halfway through writing saves) */
+			vn_log("sync: cancel pressed (connecting %d)", connecting);
 			if (connecting) {
 				connect_job->cancelled = 1;
 			} else if (sync_work == WORK_NONE) {

@@ -158,10 +158,13 @@ static void boot_log(const char *format, ...)
 {
 	static FILE *file;
 	static int tried;
+	static SDL_mutex *lock;   /* worker threads log too; the first line comes from the main thread */
 	if (!tried) {
 		tried = 1;
 		file = fopen(ROOT_DIR "/boot.log", "w");
+		lock = SDL_CreateMutex();
 	}
+	if (lock != NULL) SDL_LockMutex(lock);
 	va_list args;
 #ifdef __WIIU__
 	char line[256];
@@ -170,12 +173,22 @@ static void boot_log(const char *format, ...)
 	va_end(args);
 	OSReport("3DVN: %s\n", line);
 #endif
-	if (file == NULL) return;
+	if (file == NULL) {
+		if (lock != NULL) SDL_UnlockMutex(lock);
+		return;
+	}
 	va_start(args, format);
 	vfprintf(file, format, args);
 	va_end(args);
 	fputc('\n', file);
 	fflush(file);
+#ifdef __PSP__
+	/* the memory stick's directory entry (the file's size) is written on close: reopen so
+	   the lines before a hang survive holding the power switch */
+	fclose(file);
+	file = fopen(ROOT_DIR "/boot.log", "a");
+#endif
+	if (lock != NULL) SDL_UnlockMutex(lock);
 }
 
 void gfxInitDefault(void)

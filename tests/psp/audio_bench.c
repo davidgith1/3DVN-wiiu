@@ -257,6 +257,13 @@ static void compare_decoders(const char *path)
 			if (n <= 0) break;
 			nb += n;
 		}
+		if (frames_a <= 44100 && frames_a + na > 44100 && nb >= 8) {   /* show samples 1 s in */
+			say("    stb:   ");
+			for (int i = 0; i < 8; ++i) say(" %6d", x[i]);
+			say("\n    tremor:");
+			for (int i = 0; i < 8; ++i) say(" %6d", y[i]);
+			say("\n");
+		}
 		frames_a += na;
 		frames_b += nb;
 		for (int i = 0; i < nb * a.channels; ++i) {

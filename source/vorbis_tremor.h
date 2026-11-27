@@ -7,8 +7,8 @@
  *
  * Covered: stb_vorbis_open_file, stb_vorbis_open_memory, stb_vorbis_get_info,
  * stb_vorbis_get_samples_short_interleaved, stb_vorbis_seek, stb_vorbis_seek_start,
- * stb_vorbis_close. Unlike stb_vorbis, a failed stb_vorbis_open_file leaves the FILE open
- * (audio.c closes it).
+ * stb_vorbis_close. As with stb_vorbis, a failed stb_vorbis_open_file with close_on_free
+ * closes the FILE.
  */
 #ifndef VORBIS_TREMOR_H
 #define VORBIS_TREMOR_H
@@ -83,6 +83,7 @@ static stb_vorbis *vt_open(stb_vorbis *v, ov_callbacks callbacks, int *error)
 {
 	if (ov_open_callbacks(v, &v->vf, NULL, 0, callbacks) != 0) {
 		if (error) *error = 1;
+		if (v->file != NULL && v->close_file) fclose(v->file);
 		free(v);
 		return NULL;
 	}

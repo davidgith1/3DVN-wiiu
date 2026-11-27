@@ -447,8 +447,7 @@ static int open_ogg(FILE *file, stb_vorbis **out, WavInfo *info, char *err, int 
 	fseek(file, 0, SEEK_SET);
 	int error = 0;
 	stb_vorbis *vorbis = stb_vorbis_open_file(file, 1, &error, NULL);
-	if (vorbis == NULL) {
-		fclose(file);
+	if (vorbis == NULL) {   /* the decoder has closed the file (close_on_free) */
 		say(err, err_size, "bad Ogg Vorbis file");
 		return -1;
 	}

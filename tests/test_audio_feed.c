@@ -211,6 +211,25 @@ int main(int argc, char **argv)
 		sfx_ok = 0;
 	}
 #endif
+	/* a damaged Ogg file: refused, closed once (built with AddressSanitizer, a second fclose
+	   of the same FILE is reported) */
+	FILE *damaged = fopen("damaged-test.ogg", "wb");
+	fputs("OggS this is not really an Ogg Vorbis stream", damaged);
+	fclose(damaged);
+	err[0] = '\0';
+	if (audio_play_music("damaged-test.ogg", 0.0f, err, sizeof(err)) || strcmp(err, "bad Ogg Vorbis file") != 0) {
+		printf("FAIL damaged Ogg as music: %s\n", err);
+		sfx_ok = 0;
+	}
+	audio_stop_sfx();
+	audio_play_sfx("damaged-test.ogg", err, sizeof(err));   /* the worker refuses it later */
+	for (int wait = 0; audio_sfx_playing() && wait < 2000; ++wait) svcSleepThread(1000000);
+	if (audio_sfx_playing()) {
+		printf("FAIL damaged Ogg as a sound: still \"playing\"\n");
+		sfx_ok = 0;
+	}
+	remove("damaged-test.ogg");
+
 	audio_stop_sfx();
 	audio_exit();
 

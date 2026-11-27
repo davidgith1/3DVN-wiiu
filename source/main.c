@@ -4320,6 +4320,39 @@ static void list_nav(int *cursor, int count, u32 keys)
 #endif
 }
 
+/* The same for a list the lower screen draws as a grid (touch_list_buttons: two columns
+   past 6 items, filled row by row): Left / Right change column, Up / Down change row. */
+static void list_nav_grid(int *cursor, int count, u32 keys)
+{
+#if defined(VN_SDL) && !defined(__WIIU__)
+	int columns = lower_screen_shown && count > 6 ? 2 : 1;   /* PC / PSP: the grid is what is seen */
+#else
+	int columns = 1;   /* 3DS, Wii U: the main screen shows these as a vertical list */
+#endif
+	if (columns == 1 || list_extra_focus || count <= 0) {
+		list_nav(cursor, count, keys);
+		return;
+	}
+	if ((keys & KEY_DRIGHT) && *cursor % columns < columns - 1 && *cursor + 1 < count) ++*cursor;
+	if ((keys & KEY_DLEFT) && *cursor % columns > 0) --*cursor;
+	if (keys & KEY_DDOWN) {
+		if (*cursor + columns < count) {
+			*cursor += columns;
+		} else {   /* past the last row: as from the list's end (bottom button, or the top) */
+			*cursor = count - 1;
+			list_nav(cursor, count, KEY_DDOWN);
+		}
+	}
+	if (keys & KEY_DUP) {
+		if (*cursor - columns >= 0) {
+			*cursor -= columns;
+		} else {
+			*cursor = 0;
+			list_nav(cursor, count, KEY_DUP);
+		}
+	}
+}
+
 /* A pressed with the bottom button selected (clears the selection). */
 static int list_extra_chosen(u32 down)
 {
@@ -6174,7 +6207,7 @@ static void handle_title_input(u32 down, u32 repeat)
 		leave_game();   /* Game list */
 		return;
 	}
-	list_nav(&title_cursor, title_count, repeat);
+	list_nav_grid(&title_cursor, title_count, repeat);
 	if (down & KEY_A) {
 		choose_title_item();
 		return;
@@ -6237,7 +6270,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 			close_panel();
 			break;
 		}
-		list_nav(&menu_cursor_item, menu_count, repeat);
+		list_nav_grid(&menu_cursor_item, menu_count, repeat);
 		if (down & KEY_A) {
 			choose_menu_item(menu_cursor_item);
 		} else if (down & (KEY_B | KEY_X)) {

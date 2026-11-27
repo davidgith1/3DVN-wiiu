@@ -10,7 +10,10 @@
      ./t MUSIC_FILE REFERENCE.s16 TOLERANCE
    REFERENCE.s16: one pass of the file as 16-bit little-endian samples (ffmpeg -f s16le);
    TOLERANCE: the largest sample difference allowed (0 for WAV; 2 for Ogg, whose decoders
-   round differently). tests/test_audio_feed.sh runs every case. */
+   round differently). tests/test_audio_feed.sh runs every case.
+   Then, with the same file as a sound effect: it reports playing at once, it starts, a
+   missing file is refused, and (with the worker) a sound stopped before it loaded never
+   starts. */
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +27,9 @@
 static pthread_mutex_t queue_lock = PTHREAD_MUTEX_INITIALIZER;
 static ndspWaveBuf *queue[64];
 static int queued, frame_bytes = 4;
+static volatile int sfx_adds;   /* buffers queued on the sound-effect channels */
+static ndspWaveBuf *sfx_queue[64];
+static int sfx_queued;
 static unsigned char *recorded;
 static size_t recorded_size, recorded_cap;
 
@@ -43,8 +49,13 @@ void ndspChnSetFormat(int channel, u16 format)
 
 void ndspChnReset(int channel)
 {
-	if (channel != 0) return;
 	pthread_mutex_lock(&queue_lock);
+	if (channel != 0) {   /* a sound-effect channel: its buffers are done */
+		for (int i = 0; i < sfx_queued; ++i) sfx_queue[i]->status = NDSP_WBUF_DONE;
+		sfx_queued = 0;
+		pthread_mutex_unlock(&queue_lock);
+		return;
+	}
 	for (int i = 0; i < queued; ++i) queue[i]->status = NDSP_WBUF_DONE;
 	queued = 0;
 	pthread_mutex_unlock(&queue_lock);
@@ -53,7 +64,11 @@ void ndspChnReset(int channel)
 void ndspChnWaveBufAdd(int channel, ndspWaveBuf *buf)
 {
 	if (channel != 0) {
-		buf->status = NDSP_WBUF_DONE;   /* sound effects: not checked here */
+		pthread_mutex_lock(&queue_lock);   /* sound effects: counted, played by play_one() */
+		buf->status = NDSP_WBUF_QUEUED;
+		if (sfx_queued < 64) sfx_queue[sfx_queued++] = buf;
+		++sfx_adds;
+		pthread_mutex_unlock(&queue_lock);
 		return;
 	}
 	pthread_mutex_lock(&queue_lock);
@@ -77,10 +92,13 @@ static void play_one(void)
 		queue[0]->status = NDSP_WBUF_DONE;
 		memmove(queue, queue + 1, sizeof(queue[0]) * (size_t)--queued);
 	}
+	for (int i = 0; i < sfx_queued; ++i) sfx_queue[i]->status = NDSP_WBUF_DONE;
+	sfx_queued = 0;
 	pthread_mutex_unlock(&queue_lock);
 }
 
 void *linearAlloc(size_t size) { return malloc(size); }
+void vn_log(const char *format, ...) { (void)format; }
 void linearFree(void *mem) { free(mem); }
 
 struct VnThread { pthread_t thread; ThreadFunc entry; void *arg; };
@@ -160,6 +178,40 @@ int main(int argc, char **argv)
 #endif
 	}
 	audio_stop_music(0.0f);
+
+	int sfx_ok = 1;
+	if (!audio_play_sfx(argv[1], err, sizeof(err)) || !audio_sfx_playing()) {
+		printf("FAIL sound: not playing straight after audio_play_sfx (%s)\n", err);
+		sfx_ok = 0;
+	}
+	for (int wait = 0; sfx_adds == 0 && wait < 2000; ++wait) {
+		svcSleepThread(1000000);
+#ifndef VN_AUDIO_THREAD
+		audio_update(1.0f / 60.0f);
+#endif
+	}
+	if (sfx_adds == 0) {
+		printf("FAIL sound: never started\n");
+		sfx_ok = 0;
+	}
+	err[0] = '\0';
+	if (audio_play_sfx("no/such/file.ogg", err, sizeof(err)) || strcmp(err, "audio file not found") != 0) {
+		printf("FAIL sound: missing file not refused (%s)\n", err);
+		sfx_ok = 0;
+	}
+#ifdef VN_AUDIO_THREAD
+	audio_stop_sfx();
+	svcSleepThread(50000000);
+	int before = sfx_adds;
+	audio_play_sfx(argv[1], err, sizeof(err));
+	audio_stop_sfx();   /* the next line, before the voice loaded */
+	svcSleepThread(300000000);
+	if (sfx_adds != before || audio_sfx_playing()) {
+		printf("FAIL sound: stopped before it loaded, but started anyway\n");
+		sfx_ok = 0;
+	}
+#endif
+	audio_stop_sfx();
 	audio_exit();
 
 	size_t samples = recorded_size / 2, ref_samples = ref_size / 2, bad = 0, first_bad = 0;
@@ -170,7 +222,7 @@ int main(int argc, char **argv)
 		if (d > worst) worst = d;
 		if (d > tolerance && bad++ == 0) first_bad = i;
 	}
-	int ok = samples >= ref_samples * 3 && bad == 0;
+	int ok = samples >= ref_samples * 3 && bad == 0 && sfx_ok;
 	printf("%s %s: %zu samples (%.2f loops), worst difference %d%s",
 		ok ? "PASS" : "FAIL", argv[1], samples, (double)samples / (double)ref_samples, worst,
 		bad ? "" : "\n");

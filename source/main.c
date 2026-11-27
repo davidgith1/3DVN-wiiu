@@ -3107,6 +3107,54 @@ static size_t paragraph_before(const char **start)
 	return end - begin;
 }
 
+/* Where the text box's page starts within the paragraph's earlier pieces (`before`, from
+   paragraph_before): pieces are packed into pages from the paragraph's start, and a piece
+   that would not fit at full size with the page's earlier ones starts a new page (the box
+   clears), so a long paragraph is read as pages instead of shrinking ever smaller. The same
+   pieces always give the same pages. Returns the bytes of `before` to leave out. */
+static size_t paragraph_page_start(const char *before, size_t before_length, const char *current,
+	float width, float height, float scale)
+{
+	static size_t cached_begin = (size_t)-1, cached_length, cached_current_length, cached_result;
+	static float cached_width, cached_height, cached_scale;
+	size_t begin = (size_t)(before - nvl_page.text), current_length = strlen(current);
+	if (begin == cached_begin && before_length == cached_length && current_length == cached_current_length
+		&& width == cached_width && height == cached_height && scale == cached_scale) {
+		return cached_result;
+	}
+	static char piece_text[2 * GS_TEXT_LEN];
+	size_t page = 0;
+	for (size_t at = 1; at <= before_length; ++at) {
+		size_t o = begin + at;
+		int starts = at == before_length || (nvl_page.event_starts[o / 8u] & (1u << (o % 8u)));
+		if (!starts) continue;
+		/* the page so far plus the piece starting at `at` (the current one at the end) */
+		size_t end = at;
+		if (at < before_length) {
+			while (end < before_length) {
+				size_t e = begin + ++end;
+				if (end == before_length || (nvl_page.event_starts[e / 8u] & (1u << (e % 8u)))) break;
+			}
+		}
+		size_t length = end - page;
+		if (length > GS_TEXT_LEN) length = GS_TEXT_LEN;
+		snprintf(piece_text, sizeof(piece_text), "%.*s%s", (int)length, before + page,
+			at == before_length ? current : "");
+		if (fit_text_scale(piece_text, width, height, scale) < scale) {
+			page = at;
+			while (page < before_length && before[page] == ' ') ++page;
+		}
+	}
+	cached_begin = begin;
+	cached_length = before_length;
+	cached_current_length = current_length;
+	cached_width = width;
+	cached_height = height;
+	cached_scale = scale;
+	cached_result = page;
+	return page;
+}
+
 static void draw_auto_indicator(void)
 {
 	float x = TOP_W - 16.0f, y = 6.0f;
@@ -3228,6 +3276,11 @@ static void draw_textbox(void)
 		}
 	}
 	char whole[2 * GS_TEXT_LEN];
+	if (before_length > 0 && !display_options.nvl) {   /* a long paragraph: only this page's pieces */
+		size_t skip = paragraph_page_start(before, before_length, full, width, bh - text_y - 4.0f, scale);
+		before += skip;
+		before_length -= skip;
+	}
 	if (before_length > 0) {   /* earlier pieces (shown) + this one (typing) */
 		if (before_length > GS_TEXT_LEN) {   /* keep the end of a very long paragraph */
 			before += before_length - GS_TEXT_LEN;

@@ -32,6 +32,13 @@ licenses. No game content is included anywhere in this repository or its release
   Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org).
   All rights reserved.
 
+## PSP build (in progress, `psp-port` branch)
+
+- **Tremor** (`third_party/tremor/`, Xiph.Org's integer Ogg Vorbis decoder): BSD license,
+  Copyright (c) 2002, Xiph.org Foundation. Full text in `third_party/tremor/COPYING`.
+- **libogg** (pspdev, linked): BSD license, Copyright (c) 2002, Xiph.org Foundation.
+- **SDL2** (pspdev): zlib license.
+
 ## Tools
 
 - `ever17-tools/`: GPLv2, ported from Ever17Converter (see that folder).

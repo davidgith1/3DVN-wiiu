@@ -31,6 +31,7 @@
 #include <pspdisplay.h>
 #include <psppower.h>
 #include <psputility.h>
+#include "psp_pgf.h"
 int ftp_net_load_modules(void);   /* source/ftp.c */
 PSP_HEAP_SIZE_KB(-1024);
 /* memory kept outside the heap: thread stacks and the Wi-Fi modules (Sync) come from it;
@@ -495,6 +496,7 @@ struct C2D_Font_s {
 	void *data;            /* font file in memory (kept alive for SDL_ttf) */
 	size_t size;
 	TTF_Font *sized[64];   /* by pixel size */
+	int system;            /* the system font (PSP: drawn with the PSP's own fonts, psp_pgf.c) */
 };
 
 /* Logical metrics like the 3DS system font: a line is 30 units tall at scale 1. */
@@ -565,7 +567,10 @@ C2D_Font C2D_FontLoadSystem(CFG_Region region)
 	for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
 		if (candidates[i] == NULL) continue;
 		C2D_Font font = C2D_FontLoad(candidates[i]);
-		if (font != NULL) return font;
+		if (font != NULL) {
+			font->system = 1;
+			return font;
+		}
 	}
 	fprintf(stderr, "No font found: set VN_FONT to a .ttf file\n");
 	exit(1);
@@ -644,10 +649,29 @@ const char *C2D_TextFontParse(C2D_Text *text, C2D_Font font, C2D_TextBuf buf, co
 	return str + strlen(str);
 }
 
+#ifdef __PSP__
+/* System-font text the PSP's own fonts can show: drawn and measured with them. */
+static int use_pgf(C2D_Font font, const char *text)
+{
+	return (font == NULL || font->system) && pgf_supports(text);
+}
+#endif
+
 /* Width of a single line in logical units. Measured at 4x for sub-pixel accuracy. */
 static float measure_line(C2D_Font font, const char *line, size_t length, float scale)
 {
 	if (length == 0) return 0.0f;
+#ifdef __PSP__
+	{   /* measured at the size it is drawn (targets are PSP_SCALE): the same glyphs */
+		char text[1024];
+		size_t n = length < sizeof(text) - 1 ? length : sizeof(text) - 1;
+		memcpy(text, line, n);
+		text[n] = '\0';
+		if (use_pgf(font, text)) {
+			return pgf_measure(text, n, (int)lroundf(FONT_UNITS * scale * PSP_SCALE)) / PSP_SCALE;
+		}
+	}
+#endif
 	char stack[1024];
 	char *copy = length < sizeof(stack) ? stack : malloc(length + 1);
 	size_t kept = 0;
@@ -955,10 +979,15 @@ static TextCache *render_text(int output, C2D_Font font, const char *str, int pi
 	if (slot->texture != NULL) SDL_DestroyTexture(slot->texture);
 	free(slot->text);
 	memset(slot, 0, sizeof(*slot));
-	TTF_Font *ttf = font_at(font, pixels);
-	if (ttf == NULL || str[0] == '\0') return NULL;
+	if (str[0] == '\0') return NULL;
+	SDL_Surface *surface = NULL;
+#ifdef __PSP__
+	if (use_pgf(font, str)) surface = pgf_render(str, pixels, wrap);
+#endif
+	TTF_Font *ttf = surface == NULL ? font_at(font, pixels) : NULL;
+	if (surface == NULL && ttf == NULL) return NULL;
 	SDL_Color white = {255, 255, 255, 255};
-	SDL_Surface *surface = strchr(str, VN_ITALIC_ON) != NULL || strchr(str, VN_ITALIC_OFF) != NULL
+	if (surface == NULL) surface = strchr(str, VN_ITALIC_ON) != NULL || strchr(str, VN_ITALIC_OFF) != NULL
 		? render_styled(ttf, str, wrap)
 		: wrap > 0 ? TTF_RenderUTF8_Blended_Wrapped(ttf, str, white, (Uint32)wrap)
 		: TTF_RenderUTF8_Blended(ttf, str, white);
@@ -1046,7 +1075,13 @@ static void replay(C3D_RenderTarget *t)
 				SDL_SetTextureAlphaMod(rendered->texture, k >> 24 & 255);
 				/* Center the TTF line box in the 3DS-style line height. */
 				float line = LINE_UNITS * cmd->scale * s;
-				float pad = (line - (float)TTF_FontLineSkip(font_at(cmd->font, pixels))) / 2.0f;
+				int skip;
+#ifdef __PSP__
+				if (use_pgf(cmd->font, cmd->text)) skip = pgf_line_skip(pixels);
+				else
+#endif
+				skip = TTF_FontLineSkip(font_at(cmd->font, pixels));
+				float pad = (line - (float)skip) / 2.0f;
 				float text_x = roundf(cmd->x * s);   /* whole pixels: sharp text */
 				SDL_FRect dst = {text_x, roundf(cmd->y * s + pad), (float)rendered->w, (float)rendered->h};
 				if (cmd->clip > 0.0f && cmd->clip * s < (float)rendered->w) {

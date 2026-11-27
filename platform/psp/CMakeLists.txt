@@ -10,7 +10,7 @@ find_package(SDL2 REQUIRED)
 include(${ROOT}/third_party/tremor/tremor.cmake)   # target: tremor (Ogg Vorbis, integer)
 
 file(GLOB ENGINE ${ROOT}/source/*.c)
-add_executable(3dvn ${ENGINE} ${ROOT}/platform/sdl/sdl_compat.c)
+add_executable(3dvn ${ENGINE} ${ROOT}/platform/sdl/sdl_compat.c ${ROOT}/platform/sdl/psp_pgf.c)
 target_include_directories(3dvn PRIVATE ${ROOT}/platform/sdl/include ${ROOT}/platform/sdl ${ROOT}/source)
 # VN_TREMOR: Ogg through Tremor; VN_AUDIO_THREAD: decoding on a worker thread;
 # START_OPENS_MENU: HOME leaves the app, so START opens the game menu. VN_DPAD_EXTRA_BUTTON: the D-pad
@@ -20,7 +20,7 @@ target_compile_definitions(3dvn PRIVATE VN_SDL VN_TREMOR VN_AUDIO_THREAD START_O
 target_compile_options(3dvn PRIVATE -O2 -G0 -Wall)
 # SDL2_ttf by name: pspdev's SDL2_ttf CMake package names FreeType at /usr/local/pspdev.
 target_link_libraries(3dvn PRIVATE SDL2::SDL2main SDL2_ttf harfbuzz freetype png z bz2 SDL2::SDL2 tremor m
-	psppower pspctrl psputility pspwlan
+	psppower pspctrl psputility pspwlan intrafont   # intraFont: the PSP's own fonts (psp_pgf.c)
 	# The network stubs whole, in one place: libcglue (linked last, implicitly) needs more of
 	# them for its sockets, and a second pass put those apart from the first ones. A PSP
 	# import table must be contiguous, so the kernel never linked recv(), send(), socket()...

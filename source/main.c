@@ -4282,11 +4282,18 @@ static void draw_quit_confirm(void)
    button (Back, Close, Game list, Exit) and A presses it. A flag rather than a cursor value,
    so the cursor stays a valid slot / option / item index. */
 static int list_extra_focus;
+static int lower_screen_shown = 1;   /* PC / PSP: whether the lower screen's overlay is up */
 
 static void list_nav(int *cursor, int count, u32 keys)
 {
 	if (count <= 0) return;
 #ifdef VN_DPAD_EXTRA_BUTTON
+	if (!lower_screen_shown) {   /* the button is not on screen: plain wrap-around */
+		list_extra_focus = 0;
+		if (keys & KEY_DDOWN) *cursor = (*cursor + 1) % count;
+		if (keys & KEY_DUP) *cursor = (*cursor + count - 1) % count;
+		return;
+	}
 	if (keys & KEY_DDOWN) {
 		if (list_extra_focus) {
 			list_extra_focus = 0;
@@ -6858,8 +6865,17 @@ int main(int argc, char **argv)
 #endif
 #if defined(VN_SDL) && !defined(__WIIU__)
 		/* PC desktop mode: the bottom (touch) screen shows as an overlay only when needed */
-		vn_desktop_overlay(mode != MODE_PLAY || panel != PANEL_NONE
-			|| (waiting == PLAY_MENU && event.choice_count > 0 && !ui_hidden));
+		lower_screen_shown = mode != MODE_PLAY || panel != PANEL_NONE
+			|| (waiting == PLAY_MENU && event.choice_count > 0 && !ui_hidden);
+#ifdef VN_NO_TOUCH
+		/* no touch screen or mouse (PSP): the menus, slots, options, choices... drawn on the
+		   scene are enough; the overlay only where its controls exist nowhere else */
+		if (!(mode == MODE_PLAY && touch_layout_active())) {
+			lower_screen_shown = mode == MODE_SELECT
+				|| (panel == PANEL_SYNC && (sync_step == SYNC_ADDRESS || sync_step == SYNC_REVIEW));
+		}
+#endif
+		vn_desktop_overlay(lower_screen_shown);
 #endif
 #ifdef __ANDROID__
 		if (vn_layout_changed()) apply_screen_options();   /* the phone was turned */

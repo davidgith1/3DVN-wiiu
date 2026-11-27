@@ -31,6 +31,7 @@
 #include <pspdisplay.h>
 #include <psppower.h>
 #include <psputility.h>
+int ftp_net_load_modules(void);   /* source/ftp.c */
 PSP_HEAP_SIZE_KB(-1024);
 /* memory kept outside the heap: thread stacks and the Wi-Fi modules (Sync) come from it;
    without this, libcglue leaves under 1 MB, too little to start Wi-Fi on a real PSP */
@@ -205,6 +206,9 @@ void gfxInitDefault(void)
 	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait");
 #endif
 #ifdef __PSP__
+	/* The Wi-Fi modules (for Sync) load first thing: a real PSP froze loading them once
+	   graphics, sound and the clock change were running, and loads them fine here. */
+	ftp_net_load_modules();
 	scePowerSetClockFrequency(333, 333, 166);   /* decoding and drawing both want it */
 	sceCtrlSetSamplingCycle(0);
 	sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
@@ -593,6 +597,9 @@ static TTF_Font *font_at(C2D_Font font, int pixels)
 	if (font->sized[slot] == NULL) {
 		SDL_RWops *rw = SDL_RWFromConstMem(font->data, (int)font->size);
 		font->sized[slot] = TTF_OpenFontRW(rw, 1, slot * 2);
+		/* light hinting: letter shapes stay smooth at small sizes instead of being snapped
+		   to the pixel grid (blocky) */
+		if (font->sized[slot] != NULL) TTF_SetFontHinting(font->sized[slot], TTF_HINTING_LIGHT);
 	}
 	return font->sized[slot];
 }

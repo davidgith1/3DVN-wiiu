@@ -13,7 +13,8 @@ file(GLOB ENGINE ${ROOT}/source/*.c)
 add_executable(3dvn ${ENGINE} ${ROOT}/platform/sdl/sdl_compat.c)
 target_include_directories(3dvn PRIVATE ${ROOT}/platform/sdl/include ${ROOT}/platform/sdl ${ROOT}/source)
 # VN_TREMOR: Ogg through Tremor; VN_AUDIO_THREAD: decoding on a worker thread;
-# START_OPENS_MENU VN_DPAD_EXTRA_BUTTON: HOME leaves the app, so START opens the game menu.
+# START_OPENS_MENU: HOME leaves the app, so START opens the game menu. VN_DPAD_EXTRA_BUTTON: the D-pad
+# reaches the lower screen's Back / Close buttons. VN_NO_TOUCH: that screen shows only where needed.
 target_compile_definitions(3dvn PRIVATE VN_SDL VN_TREMOR VN_AUDIO_THREAD START_OPENS_MENU VN_DPAD_EXTRA_BUTTON _GNU_SOURCE
 	ROOT_DIR=".")
 target_compile_options(3dvn PRIVATE -O2 -G0 -Wall)

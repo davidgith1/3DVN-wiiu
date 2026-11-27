@@ -184,7 +184,9 @@ static int open_socket(FtpConn *ftp, unsigned host, int port)
 	int sock = socket(AF_INET, SOCK_STREAM, 0);
 	if (sock < 0) return fail(ftp, "no network (socket)");
 	int flags = fcntl(sock, F_GETFL, 0);
-	fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+	int set = fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+	NET_TRACE("net: socket %d flags %x, non-blocking %d (now %x)", sock, flags, set, fcntl(sock, F_GETFL, 0));
+	(void)set;
 	struct sockaddr_in address;
 	memset(&address, 0, sizeof(address));
 	address.sin_family = AF_INET;
@@ -236,8 +238,16 @@ static int reply(FtpConn *ftp, char *text, size_t size)
 	int code = -1, multi = 0;
 	for (;;) {
 		char c;
-		if (wait_socket(ftp->control, 0) <= 0) return fail(ftp, "the server stopped answering");
-		if (recv(ftp->control, &c, 1, 0) != 1) return fail(ftp, "the server closed the connection");
+		int ready = wait_socket(ftp->control, 0);
+		if (ready <= 0) {
+			NET_TRACE("net: select() %d errno %d", ready, ready < 0 ? errno : 0);
+			return fail(ftp, "the server stopped answering");
+		}
+		ssize_t got = recv(ftp->control, &c, 1, 0);
+		if (got != 1) {
+			NET_TRACE("net: recv() %d errno %d", (int)got, got < 0 ? errno : 0);
+			return fail(ftp, "the server closed the connection");
+		}
 		if (c != '\n') {
 			if (used + 1 < sizeof(line) && c != '\r') line[used++] = c;
 			continue;
@@ -283,8 +293,10 @@ int ftp_connect(FtpConn *ftp, const char *host, int port, const char *user, cons
 	ftp->control = open_socket(ftp, ftp->host, port);
 	if (ftp->control < 0) return -1;
 	char text[512];
-	if (reply(ftp, text, sizeof(text)) != 220) {
+	int greeting = reply(ftp, text, sizeof(text));
+	if (greeting != 220) {
 		ftp_close(ftp);
+		if (greeting < 0) return -1;   /* keeps the reason reply() gave */
 		return fail(ftp, "not an FTP server");
 	}
 	const char *name = user != NULL && user[0] ? user : "anonymous";

@@ -171,8 +171,11 @@ class SceneWriter:
         return entry is not None and entry[0] == kind
 
     def hide_sprites(self):
-        for slot in list(self.sprites):
-            self.emit(f"hide s{slot}")
+        # Every layer, not just the ones this pass has seen shown: it reads a scene top to
+        # bottom, but branches meet at shared labels with other characters up (t_3b: after
+        # "Don't go" the Kid in s4 stayed into the next scene). The game clears them all.
+        if self.sprites or self.out:
+            self.emit("hide *")
         self.sprites.clear()
 
     def background(self, stem):

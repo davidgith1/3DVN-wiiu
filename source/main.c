@@ -2073,6 +2073,12 @@ static int load_slot(int slot)
 		problem = "unsupported save file";
 	} else if (data->header.script_hash != script_hash && (problem = relocate_save(data)) != NULL) {
 		/* problem set */
+	} else if (data->header.script_hash == script_hash && data->event.type == GS_EV_SAY && data->state.call_depth == 0
+		&& gs_find_say(program, data->event.text, data->state.pc - 1) != data->state.pc - 1
+		&& (problem = relocate_save(data)) != NULL) {
+		/* The fingerprint covers main.3vs, not chapter scripts: a chapter updated since (lines
+		   added before the saved one) has the saved line elsewhere; it is found by its text.
+		   Saves at a choice need nothing: menus and options are counted, not placed. */
 	} else if (data->header.script_hash != script_hash && (nvl_page_clear(&loaded_page), has_page = 0)) {
 		/* relocated: the saved NVL page belongs to the old position, start a fresh one */
 	} else if (!gs_state_valid(program, &data->state) || !normalize_save(data)) {

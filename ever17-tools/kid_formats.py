@@ -170,6 +170,24 @@ def cps_to_image(data, default_size=(800, 600)):
     return prt_to_image(cps_to_prt(data), default_size)
 
 
+def prt_paletted_to_image(prt, key=(0, 255, 0)):
+    """An 8-bit palette PRT of the 0x66 kind with offsets in its header (the message
+    windows in system.dat) -> PIL RGBA image; the `key` colour becomes transparent."""
+    import numpy as np
+    from PIL import Image
+    if struct.unpack_from("<I", prt, 0)[0] != 0x00545250:
+        raise ValueError("not a PRT image")
+    bpp, palette_at, pixels_at, w, h = struct.unpack_from("<HHHHH", prt, 6)
+    if bpp != 8:
+        raise ValueError(f"not an 8-bit PRT ({bpp} bits)")
+    palette = np.frombuffer(prt, dtype=np.uint8, count=1024, offset=palette_at).reshape(256, 4)
+    row = (w + 3) & ~3
+    index = np.frombuffer(prt, dtype=np.uint8, count=row * h, offset=pixels_at).reshape(h, row)[::-1, :w]
+    rgb = palette[index][..., [2, 1, 0]]
+    alpha = np.where((rgb == np.array(key, np.uint8)).all(axis=-1), 0, 255).astype(np.uint8)
+    return Image.fromarray(np.dstack([rgb, alpha]), "RGBA")
+
+
 # ---------------------------------------------------------------- WAF audio
 
 def waf_to_wav(data):

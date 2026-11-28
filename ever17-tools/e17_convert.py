@@ -9,7 +9,9 @@ OUT_DIR   new 3DVN game folder (e.g. <3dvn root>/games/ever17)
 
 Output: bg/ (320x240) and hd/bg/ (800x600) backgrounds and CGs, sprites/ and
 hd/sprites/ characters, audio/ music, sound effects and voices as Ogg Vorbis,
-ch/<scene>.3vs scripts, characters.3vs, main.3vs and game.3vc.
+ch/<scene>.3vs scripts, characters.3vs, main.3vs and game.3vc; and OUT_DIR-pc/, the PC
+look for the HD archive (make_pack.py --overlay): the original message window,
+Inconsolata, a text shadow.
 
 Ported from Ever17Converter by weeaboo (GPLv2): the script semantics follow its
 CommandHandler / GraphicsState / Choice classes, but scripts are written for 3DVN
@@ -466,6 +468,62 @@ default_display adv
 """
 
 
+# PC / Wii U / Android look (the HD archive only, as an overlay: see write_pc_look): the
+# original message window where the 800x600 game has it, Inconsolata (made after Consolas,
+# the font the game asks for), a soft text shadow. Pixels on the 400x240 top screen, where
+# the 4:3 picture is 320x240 at x 40.
+PC_THEME = {"accent": "#FFE9A8", "text": "#FFFFFF", "text_x": 14, "text_y": 22, "narration_y": 10,
+            "text_size": 46, "name_x": 14, "name_y": 6, "name_size": 46, "font": "inconsolata",
+            "text_shadow": 1}
+
+
+def write_pc_look(game, overlay, base_config):
+    """Writes overlay/game.3vc, ui/ and hd/ui/textbox.png (system.dat messwin00, the blue
+    window, at its original 800 px) and ui/inconsolata.ttf. Returns False without system.dat."""
+    from PIL import Image
+    import numpy as np
+    system = os.path.join(game, "system.dat")
+    if not os.path.exists(system):
+        return False
+    window = None
+    with open(system, "rb") as handle:
+        for name, offset, length in kid.lnk_entries(system):
+            if name == "messwin00.cps":
+                window = kid.prt_paletted_to_image(kid.cps_to_prt(kid.lnk_read(handle, offset, length)))
+    if window is None:
+        return False
+    # the window is drawn at the bottom of the 800x600 screen; keep only its rows
+    pixels = np.array(window)
+    rows = np.where(pixels[..., 3].any(axis=1))[0]
+    columns = np.where(pixels[..., 3].any(axis=0))[0]
+    top, bottom = int(rows[0]), int(rows[-1]) + 1
+    box = pixels[top:bottom]
+    screen_top = 600 - window.height + top
+    # see-through inside (the flat fill), the frame nearly solid
+    opaque = box[box[..., 3] > 0][:, :3]
+    colours, counts = np.unique(opaque, axis=0, return_counts=True)
+    fill = colours[counts.argmax()]
+    inside = (box[..., :3] == fill).all(axis=-1) & (box[..., 3] > 0)
+    box[..., 3] = np.where(box[..., 3] == 0, 0, np.where(inside, 195, 240))
+    box[box[..., 3] == 0, :3] = 0
+    image = Image.fromarray(box, "RGBA")
+    scale = 0.4   # 800x600 -> 320x240
+    size = (round(image.width * scale), round(image.height * scale))
+    for folder, picture in (("ui", image.resize(size, Image.LANCZOS)), ("hd/ui", image)):
+        os.makedirs(os.path.join(overlay, folder), exist_ok=True)
+        picture.save(os.path.join(overlay, folder, "textbox.png"))
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "Inconsolata-Regular.ttf"),
+                    os.path.join(overlay, "ui", "inconsolata.ttf"))
+    theme = dict(PC_THEME, textbox_x=40 + round(int(columns[0]) * scale),
+                 textbox_y=round(screen_top * scale), textbox_w=size[0], textbox_h=size[1])
+    lines = [line for line in base_config.splitlines() if line.split(" ", 1)[0] not in theme]
+    lines.insert(1, "# PC look: the original message window (system.dat messwin00) where the 800x600 game has it")
+    lines += [f"{key} {value}" for key, value in theme.items()]
+    with open(os.path.join(overlay, "game.3vc"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+    return True
+
+
 def convert_scripts(game, out, images):
     path = os.path.join(game, "script.dat")
     characters, stats, scenes = {}, {}, []
@@ -512,8 +570,12 @@ def convert_scripts(game, out, images):
     box = Image.new("RGBA", (384, 90), (11, 24, 36, 200))
     box.paste((79, 168, 224, 255), (0, 0, 384, 2))
     box.save(os.path.join(out, "ui", "textbox.png"))
+    config = GAME_CONFIG + ("menu_bg menu_bg\n" if os.path.exists(title) else "")
     with open(os.path.join(out, "game.3vc"), "w", encoding="utf-8") as handle:
-        handle.write(GAME_CONFIG + ("menu_bg menu_bg\n" if os.path.exists(title) else ""))
+        handle.write(config)
+    overlay = os.path.normpath(out) + "-pc"
+    if write_pc_look(game, overlay, config):
+        print(f"  PC look (HD archive only): {overlay}/")
     with open(os.path.join(out, "endings.txt"), "w", encoding="utf-8") as handle:
         handle.write(ENDINGS)
     return scenes, characters, stats

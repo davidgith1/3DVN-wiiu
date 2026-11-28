@@ -26,7 +26,8 @@ ever17-tools/build.sh "path/to/Ever17 -The Out of Infinity-"
 
 That converts the game and packs both archives (about 4 minutes):
 
-- `packs/ever17.3vp` (about 1.9 GB): PC and Wii U, with HD images and the game's own audio.
+- `packs/ever17.3vp` (about 1.9 GB): PC and Wii U, with HD images and the game's own audio,
+  unchanged (no re-encoding), and the PC look below.
 - `packs/ever17-3ds.3vp` (about 570 MB): 3DS, without HD images, audio as Ogg Vorbis.
 
 Copy one to `<3dvn root>/games/ever17.3vp` (Wii U: `sd:/wiiu/3dvn/games/`). Settings:
@@ -40,7 +41,7 @@ not the whole game: apply it to the installed game first.
 
 ```sh
 python3 ever17-tools/e17_convert.py "path/to/Ever17 -The Out of Infinity-" out/ever17
-python3 tools/make_pack.py out/ever17 packs/ever17.3vp --exclude images.json
+python3 tools/make_pack.py out/ever17 packs/ever17.3vp --exclude images.json --overlay out/ever17-pc
 python3 tools/make_pack.py out/ever17 packs/ever17-3ds.3vp --exclude hd \
   --exclude images.json --ogg --voice-quality 3 --music-quality 5
 ```
@@ -54,6 +55,13 @@ The game folder `e17_convert.py` writes:
 | `audio/` | music and sound effects, voices in `audio/v/<group>/`: the original MS-ADPCM data, unchanged, in WAV files |
 | `ch/*.3vs` | one script per original scene |
 | `characters.3vs`, `main.3vs`, `game.3vc`, `endings.txt` | speakers, entry point, theme, endings checklist |
+
+**PC look** (`out/ever17-pc/`, packed into `ever17.3vp` only): the original blue message
+window from `system.dat` at its full 800 px, placed where the 800x600 game has it (inside the
+4:3 picture, not across a wide screen), Inconsolata (a free font made after Consolas, which
+the game asks for; `fonts/`, SIL Open Font License) and a soft text shadow. Text is drawn at
+the screen's resolution. Edit `font` in its `game.3vc` to change the font. The 3DS archive
+keeps the plain box made for small screens.
 
 `images.json` (image sizes, for `--no-images` reruns) is a work file, left out of the
 archives. `--no-audio` and `--no-images` skip those steps.

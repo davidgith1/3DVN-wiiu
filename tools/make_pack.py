@@ -3,7 +3,7 @@
 its WAV audio to Ogg Vorbis first.
 
 usage: make_pack.py GAME_DIR OUT.3vp [--ogg] [--voice-quality Q] [--music-quality Q]
-                     [--cache DIR] [--jobs N]
+                     [--cache DIR] [--jobs N] [--exclude NAME] [--overlay DIR]
 
 The archive is a plain ZIP with no compression ("stored"), so 3DVN can read files
 straight out of it and any zip tool can list or extract it. Copy it to
@@ -27,6 +27,9 @@ parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
 parser.add_argument("--audio-originals", action="append", default=[], metavar="DIR",
                     help="folder(s) of original .ogg files (searched recursively): a sound with an "
                          "original of the same name uses it unchanged instead of being converted")
+parser.add_argument("--overlay", action="append", default=[], metavar="DIR",
+                    help="also pack DIR's files, replacing GAME_DIR's at the same path (e.g. a "
+                         "PC-only theme: game.3vc, ui/)")
 parser.add_argument("--exclude", action="append", default=[], metavar="FOLDER",
                     help="leave out a top-level folder or file, e.g. --exclude hd for a 3DS archive")
 args = parser.parse_args()
@@ -47,6 +50,14 @@ for folder, dirs, names in os.walk(game, followlinks=True):
         if any(rel == folder or rel.startswith(folder.strip("/") + "/") for folder in args.exclude):
             continue
         files.append((rel, path))
+for overlay in args.overlay:
+    replaced = {}
+    for folder, dirs, names in os.walk(os.path.abspath(overlay), followlinks=True):
+        dirs.sort()
+        for name in sorted(names):
+            path = os.path.join(folder, name)
+            replaced[os.path.relpath(path, overlay).replace(os.sep, "/")] = path
+    files = [(rel, replaced.pop(rel, path)) for rel, path in files] + sorted(replaced.items())
 
 
 def convert(job):

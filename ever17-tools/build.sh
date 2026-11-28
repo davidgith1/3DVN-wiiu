@@ -6,7 +6,8 @@
 # The folder is the installed English PC release, ideally with the Himmel Edition
 # patch already applied (its improved text in script.dat and its graph/ images are
 # used). Writes:
-#   packs/ever17.3vp       PC and Wii U (HD images, the game's own audio)
+#   packs/ever17.3vp       PC and Wii U (HD images, the game's own audio, and the PC look:
+#                          the original message window, Inconsolata, a text shadow)
 #   packs/ever17-3ds.3vp   3DS (no HD images, audio as Ogg Vorbis)
 #
 # Settings (environment variables):
@@ -27,7 +28,10 @@ PACK="$THREEDVN/tools/make_pack.py"
 
 python3 -I "$HERE/e17_convert.py" "$GAME" "$OUT"
 mkdir -p "$PACKS"
-python3 -I "$PACK" "$OUT" "$PACKS/ever17.3vp" --exclude images.json
+OVERLAY=""
+[ -d "$OUT-pc" ] && OVERLAY="--overlay $OUT-pc"   # the PC look, written by e17_convert.py
+# shellcheck disable=SC2086
+python3 -I "$PACK" "$OUT" "$PACKS/ever17.3vp" --exclude images.json $OVERLAY
 python3 -I "$PACK" "$OUT" "$PACKS/ever17-3ds.3vp" --exclude hd --exclude images.json --ogg \
 	--voice-quality 3 --music-quality 5 --cache "$PACKS/ogg-cache"
 ls -la "$PACKS/ever17.3vp" "$PACKS/ever17-3ds.3vp"

@@ -66,6 +66,9 @@ Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licen
 ## Tools
 
 - `ever17-tools/`: GPLv2, ported from Ever17Converter (see that folder).
+- **Inconsolata** (`ever17-tools/fonts/`, packed into the PC / Wii U Ever17 archive): SIL Open
+  Font License 1.1, Copyright 2006 The Inconsolata Project Authors. Full text in
+  `ever17-tools/fonts/OFL.txt`.
 - The converters (`tools/*.py`) use Python's standard library, Pillow (HPND license) and
   call FFmpeg (LGPL/GPL) as separate programs; neither is included.
 

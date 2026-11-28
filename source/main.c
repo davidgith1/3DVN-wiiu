@@ -5530,6 +5530,52 @@ static void draw_sync_top(void)
 		draw_line(HINT("D-pad + A or touch   Y delete   B back"), x, 222, 0.4f, dim, Z_OVERLAY_TEXT, 0.0f);
 		return;
 	}
+#ifdef VN_NO_TOUCH
+	if (sync_step == SYNC_REVIEW) {   /* no lower screen: the table and the choices together */
+		char line[128];
+		snprintf(line, sizeof(line), "%s - %d slot(s) differ", sync_address, sync_differ);
+		draw_line(line, x, 30, 0.42f, dim, Z_OVERLAY_TEXT, 352.0f);
+		const float columns[4] = {0.0f, 40.0f, 130.0f, 220.0f};
+		const char *heads[3] = {"Slot", "Here", "Server"};
+		for (int c = 0; c < 3; ++c) draw_line(heads[c], x + columns[c], 46, 0.42f, theme_accent(), Z_OVERLAY_TEXT, 0.0f);
+		enum { ROWS = 5 };
+		int order[64], shown = 0;   /* slots that differ first */
+		for (int pass = 0; pass < 2; ++pass) {
+			for (int i = 0; i < sync_item_count && shown < 64; ++i) {
+				if ((sync_items[i].status != SYNC_SAME) == (pass == 0)) order[shown++] = i;
+			}
+		}
+		for (int row = 0; row < shown && row < ROWS; ++row) {
+			const SyncItem *item = &sync_items[order[row]];
+			char cells[4][32];
+			if (item->slot == RESUME_SLOT) snprintf(cells[0], sizeof(cells[0]), "Res.");
+			else snprintf(cells[0], sizeof(cells[0]), "%d", item->slot + 1);
+			format_time(item->local_time, cells[1], sizeof(cells[1]));
+			format_time(item->remote_time, cells[2], sizeof(cells[2]));
+			snprintf(cells[3], sizeof(cells[3]), "%s", sync_status_text(item->status));
+			u32 color = item->status == SYNC_SAME ? dim : theme_text();
+			for (int c = 0; c < 4; ++c) draw_line(cells[c], x + columns[c], 61 + row * 14, 0.42f, color, Z_OVERLAY_TEXT, 0.0f);
+		}
+		if (shown > ROWS) {
+			char more[32];
+			snprintf(more, sizeof(more), "+%d more", shown - ROWS);
+			draw_line(more, x, 61 + ROWS * 14, 0.38f, dim, Z_OVERLAY_TEXT, 0.0f);
+		}
+		if (sync_item_count == 0) draw_line("No saves here or on the server yet.", x, 64, 0.45f, theme_text(), Z_OVERLAY_TEXT, 0.0f);
+		const char *labels[4];
+		char text[4][48];
+		int count = sync_review_labels(labels, text);
+		for (int i = 0; i <= count; ++i) {
+			float y = 142.0f + (float)i * 15.5f;
+			int selected = i == sync_cursor;
+			if (selected) rect(x - 6, y - 1, 300, 15, theme_accent(), Z_OVERLAY);
+			draw_line(i < count ? labels[i] : "Cancel", x, y, 0.44f, selected ? theme_dark_text() : theme_text(),
+				Z_OVERLAY_TEXT, 290.0f);
+		}
+		draw_line(HINT("D-pad choose   A confirm   B back"), x, 224, 0.4f, dim, Z_OVERLAY_TEXT, 0.0f);
+		return;
+	}
+#endif
 	if (sync_step == SYNC_REVIEW) {
 		char line[128];
 		snprintf(line, sizeof(line), "%s - %d slot(s) differ", sync_address, sync_differ);
@@ -7024,7 +7070,7 @@ int main(int argc, char **argv)
 		   scene are enough; the overlay only where its controls exist nowhere else */
 		if (!(mode == MODE_PLAY && touch_layout_active())) {
 			lower_screen_shown = mode == MODE_SELECT || panel == PANEL_GUIDE   /* the guide's text is there */
-				|| (panel == PANEL_SYNC && (sync_step == SYNC_ADDRESS || sync_step == SYNC_REVIEW));
+				|| (panel == PANEL_SYNC && sync_step == SYNC_ADDRESS);   /* the keypad */
 		}
 #endif
 		vn_desktop_overlay(lower_screen_shown);

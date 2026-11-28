@@ -61,6 +61,8 @@ void vn_frame_note(const char *note);
 /* The next C2D_DrawText shows only `width` units of the text from the left (> 0). */
 void vn_clip_next_text(float width);
 void vn_log(const char *format, ...);
+int vn_single_screen(void);
+int vn_battery_percent(void);
 
 /* Italic markers inside drawn text (the engine turns [i] / [/i] into these): */
 #define VN_ITALIC_ON '\x0e'
@@ -211,6 +213,8 @@ int vn_audio_music_underruns(void);
 #ifdef __PSP__
 const char *vn_psp_back_button(void);
 const char *vn_psp_confirm_button(void);
+#include <time.h>
+time_t vn_psp_time(void);
 void vn_psp_log_memory(const char *where);
 #endif   /* times the music channel ran dry while playing */
 

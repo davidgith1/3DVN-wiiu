@@ -31,6 +31,8 @@
 #include <pspdisplay.h>
 #include <psppower.h>
 #include <psputility.h>
+#include <psprtc.h>
+#include <time.h>
 #include "psp_pgf.h"
 int ftp_net_load_modules(void);   /* source/ftp.c */
 PSP_HEAP_SIZE_KB(-1024);
@@ -45,6 +47,16 @@ void vn_psp_log_memory(const char *where)
 {
 	vn_log("%s: free %u KB, largest block %u KB", where, (unsigned)(sceKernelTotalFreeMemSize() / 1024),
 		(unsigned)(sceKernelMaxFreeMemSize() / 1024));
+}
+
+/* Seconds since 1970 (UTC) from the PSP's real-time clock: the C library's time() is not
+   reliable on hardware (saves showed 01-01). */
+time_t vn_psp_time(void)
+{
+	ScePspDateTime now;
+	time_t t = 0;
+	if (sceRtcGetCurrentClock(&now, 0) < 0 || sceRtcGetTime_t(&now, &t) < 0) return time(NULL);
+	return t;
 }
 
 /* The back button's symbol (the one that is not confirm). */
@@ -226,6 +238,17 @@ void gfxInitDefault(void)
 #endif
 	boot_log("3DVN SDL start, root %s", ROOT_DIR);
 #ifdef __PSP__
+	{   /* local time as the PSP's settings have it (time zone, daylight saving) */
+		int zone = 0, summer = 0;
+		sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_TIMEZONE, &zone);   /* minutes east of UTC */
+		sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_DAYLIGHTSAVINGS, &summer);
+		int east = zone + (summer == PSP_SYSTEMPARAM_DAYLIGHTSAVINGS_SAVING ? 60 : 0);
+		char tz[32];   /* POSIX: the offset to add to local time to get UTC */
+		snprintf(tz, sizeof(tz), "LOC%c%d:%02d", east > 0 ? '-' : '+', abs(east) / 60, abs(east) % 60);
+		setenv("TZ", tz, 1);
+		tzset();
+		boot_log("clock: time() %lld, rtc %lld, TZ %s", (long long)time(NULL), (long long)vn_psp_time(), tz);
+	}
 	vn_psp_log_memory("start");
 #endif
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
@@ -1489,6 +1512,21 @@ int vn_layout_changed(void)
 	int changed = layout_changed;
 	layout_changed = 0;
 	return changed;
+}
+
+/* Battery charge in percent, or -1 when there is none or it is unknown. */
+int vn_battery_percent(void)
+{
+	int percent = -1;
+	SDL_PowerState state = SDL_GetPowerInfo(NULL, &percent);
+	return state == SDL_POWERSTATE_NO_BATTERY || state == SDL_POWERSTATE_UNKNOWN ? -1 : percent;
+}
+
+/* One window showing the scene, the lower screen only as an overlay (PSP, Android, the PC's
+   desktop mode), rather than two screens. */
+int vn_single_screen(void)
+{
+	return desktop;
 }
 
 void vn_desktop_overlay(int visible)

@@ -222,6 +222,9 @@ static int off_tv;   /* Wii U: everything on the GamePad (see OFF_TV) */
 
 static int bottom_text_active(void)
 {
+#if defined(VN_SDL) && !defined(__WIIU__)
+	if (vn_single_screen()) return 0;   /* no lower screen to put it on */
+#endif
 	return display_options.bottom_text && !display_options.nvl && !off_tv;
 }
 
@@ -229,8 +232,18 @@ static int bottom_text_active(void)
    control strip and the choices as touch buttons. */
 static int choices_below_active(void)
 {
+#ifdef VN_NO_TOUCH
+	return 0;   /* nothing to tap: choices stay with the scene */
+#endif
 	return !bottom_text_active() && display_options.touch_choices && !off_tv;
 }
+
+/* The wall clock (PSP: its real-time clock, see vn_psp_time). */
+#ifdef __PSP__
+#define VN_NOW() vn_psp_time()
+#else
+#define VN_NOW() time(NULL)
+#endif
 
 /* Button hints. The 3DS names (A, B, X, Y) everywhere but the PSP, which shows its own
    symbols (the confirm / back buttons follow the system's setting) and has no touch screen,
@@ -253,6 +266,7 @@ static const char *psp_hint(const char *text)
 		{"D-pad + A or touch   Y delete   B back", "D-pad + A   Y delete   B back"},
 		{"Options  (tap to change)", "Options"},
 		{"START exit app", "HOME exit app"},
+		{"Guide open on the touch screen", "Guide"},
 	};
 	for (size_t i = 0; i < sizeof(reworded) / sizeof(reworded[0]); ++i) {
 		if (!strcmp(text, reworded[i][0])) {
@@ -502,10 +516,26 @@ static void status_text(char *out, size_t size)
 {
 	long minutes = (long)(playtime / 60.0);
 	char clock[8] = "";
-	time_t now = time(NULL);
+	time_t now = VN_NOW();
 	struct tm *parts = localtime(&now);
 	if (parts != NULL) strftime(clock, sizeof(clock), "%H:%M", parts);
 	snprintf(out, size, "Playtime %ld:%02ld   %s", minutes / 60, minutes % 60, clock);
+}
+
+/* "14:32   85%": the time of day (24 h) and the battery where the system tells it
+   (SDL builds: PSP, laptops, Android; nothing on a desktop PC). */
+static void clock_battery_text(char *out, size_t size)
+{
+	char clock[8] = "";
+	time_t now = VN_NOW();
+	struct tm *parts = localtime(&now);
+	if (parts != NULL) strftime(clock, sizeof(clock), "%H:%M", parts);
+	int percent = -1;
+#ifdef VN_SDL
+	percent = vn_battery_percent();
+#endif
+	if (percent >= 0) snprintf(out, size, "%s   %d%%", clock, percent);
+	else snprintf(out, size, "%s", clock);
 }
 
 /* ---- Endings checklist ----
@@ -1592,36 +1622,38 @@ static int *volume_field(DisplayOptions *options, int row)
 		: row == 8 ? &options->voice_volume : NULL;
 }
 
+static int option_id(int row);
 static void toggle_display_option_ex(int step, int wrap)
 {
+	int id = option_id(panel_cursor);   /* the row's option (single-screen layouts skip one) */
 	DisplayOptions next = display_options;
 	char path[200];
-	int *volume = volume_field(&next, panel_cursor);
+	int *volume = volume_field(&next, id);
 	if (volume != NULL) {
 		int value = *volume + step;
 		*volume = wrap ? (value + 11) % 11 : value < 0 ? 0 : value > 10 ? 10 : value;
-		if (*volume == *volume_field(&display_options, panel_cursor)) return;
-	} else if (panel_cursor == 0) {
+		if (*volume == *volume_field(&display_options, id)) return;
+	} else if (id == 0) {
 		if (!current_textbox_available()) {
 			snprintf(notice, sizeof(notice), "This game has no custom textbox");
 			return;
 		}
 		next.custom_textbox = !next.custom_textbox;
-	} else if (panel_cursor == 1) {
+	} else if (id == 1) {
 		next.nvl = !next.nvl;
-	} else if (panel_cursor == 2) {
+	} else if (id == 2) {
 		/* Top -> Top, choices below -> Bottom (and back with Left). */
 		int mode = next.bottom_text ? 2 : next.touch_choices ? 1 : 0;
 		mode = (mode + 3 + step) % 3;
 		next.bottom_text = mode == 2;
 		next.touch_choices = mode == 1;
-	} else if (panel_cursor == 3) {
+	} else if (id == 3) {
 		next.text_speed = (next.text_speed + 4 + step) % 4;
-	} else if (panel_cursor == 4) {
+	} else if (id == 4) {
 		next.auto_speed = (next.auto_speed + 3 + step) % 3;
-	} else if (panel_cursor == 5) {
+	} else if (id == 5) {
 		next.skip_read = !next.skip_read;
-	} else if (panel_cursor == 9) {
+	} else if (id == 9) {
 		next.tv_wide = !next.tv_wide;
 	}
 	if ((mkdir(ROOT_DIR, 0777) != 0 && errno != EEXIST)
@@ -1718,7 +1750,7 @@ static int write_save(int slot)
 	}
 	data->header.magic = SAVE_MAGIC;
 	data->header.script_hash = script_hash;
-	data->header.saved_at = (long long)time(NULL);
+	data->header.saved_at = (long long)VN_NOW();
 	make_preview(data->header.preview, sizeof(data->header.preview));
 	data->state = state;
 	data->scene = scene;
@@ -3600,6 +3632,12 @@ static void draw_game_menu(void)
 	}
 	draw_line(HINT("D-pad choose   A confirm   B back"), 70, 224, 0.4f, C2D_Color32(150, 170, 165, 255),
 		Z_OVERLAY_TEXT, 0.0f);
+	char status[32];   /* bottom right: the time and the battery */
+	clock_battery_text(status, sizeof(status));
+	float previous = swap_measure_scale(0.4f);
+	float width = measure_text(status, strlen(status), NULL);
+	swap_measure_scale(previous);
+	draw_line(status, TOP_W - 14.0f - width, 224, 0.4f, C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
 
 #ifdef __WIIU__
@@ -3610,11 +3648,33 @@ static void draw_game_menu(void)
 #define OPTION_VISIBLE 6
 static int option_top;   /* first Options row shown; follows the cursor */
 
+/* Single-screen layouts (PSP, the PC's desktop window, Android) have no lower screen to put
+   the text on, so their Options skip "Text screen" (row 2). Rows are what is listed; ids are
+   the options as numbered everywhere else. */
+static int single_screen_options(void)
+{
+#if defined(VN_SDL) && !defined(__WIIU__)
+	return vn_single_screen();
+#else
+	return 0;
+#endif
+}
+
+static int option_rows(void)
+{
+	return OPTION_ROWS - (single_screen_options() ? 1 : 0);
+}
+
+static int option_id(int row)
+{
+	return single_screen_options() && row >= 2 ? row + 1 : row;
+}
+
 static int option_first(void)
 {
 	if (panel_cursor < option_top) option_top = panel_cursor;
 	if (panel_cursor >= option_top + OPTION_VISIBLE) option_top = panel_cursor - OPTION_VISIBLE + 1;
-	if (option_top > OPTION_ROWS - OPTION_VISIBLE) option_top = OPTION_ROWS - OPTION_VISIBLE;
+	if (option_top > option_rows() - OPTION_VISIBLE) option_top = option_rows() - OPTION_VISIBLE;
 	if (option_top < 0) option_top = 0;
 	return option_top;
 }
@@ -3645,6 +3705,10 @@ static void option_texts(const char **labels, const char **values)
 #ifdef __WIIU__
 	values[9] = display_options.tv_wide ? "Wide" : "Normal";
 #endif
+	for (int row = 0; row < option_rows(); ++row) {   /* listed rows, in order */
+		labels[row] = labels[option_id(row)];
+		values[row] = values[option_id(row)];
+	}
 }
 
 static void draw_options(void)
@@ -3662,7 +3726,7 @@ static void draw_options(void)
 			selected ? theme_accent() : theme_panel(215), Z_OVERLAY);
 		u32 color = selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text();
 		draw_line(labels[i], ox + 52, y + 4, 0.46f, color, Z_OVERLAY_TEXT, 155);
-		const int *volume = volume_field(&display_options, i);
+		const int *volume = volume_field(&display_options, option_id(i));
 		if (volume != NULL) {   /* slider: track, filled part, value */
 			rect(ox + 216, y + 10, 100, 4, C2D_Color32(255, 255, 255, 60), Z_OVERLAY_TEXT);
 			rect(ox + 216, y + 10, 10.0f * (float)*volume, 4, color, Z_OVERLAY_TEXT + 0.001f);
@@ -3675,9 +3739,9 @@ static void draw_options(void)
 	/* scrollbar: the list is longer than the box */
 	float track = OPTION_VISIBLE * 27.0f - 3.0f;
 	rect(ox + 364, 46, 3, track, C2D_Color32(255, 255, 255, 40), Z_OVERLAY);
-	rect(ox + 364, 46 + track * (float)first / OPTION_ROWS, 3, track * OPTION_VISIBLE / OPTION_ROWS,
+	rect(ox + 364, 46 + track * (float)first / option_rows(), 3, track * OPTION_VISIBLE / option_rows(),
 		theme_accent(), Z_OVERLAY + 0.001f);
-	draw_line(first + OPTION_VISIBLE < OPTION_ROWS ? HINT("A / Left / Right change   B back   Down: more")
+	draw_line(first + OPTION_VISIBLE < option_rows() ? HINT("A / Left / Right change   B back   Down: more")
 		: HINT("A / Left / Right change   B back"), ox + 40, 213, 0.4f,
 		C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
@@ -3806,7 +3870,7 @@ static void draw_gallery(void)
 		draw_line(gallery_items[index], x + 5.0f, y + 71.0f, 0.33f,
 			C2D_Color32(230, 235, 232, 255), Z_OVERLAY_TEXT, 110);
 	}
-	draw_line("A preview   B exit", 118, 220, 0.38f,
+	draw_line(HINT("A preview   B exit"), 118, 220, 0.38f,
 		C2D_Color32(165, 185, 180, 255), Z_OVERLAY_TEXT, 170);
 }
 
@@ -4507,7 +4571,7 @@ static int option_touch_labels(const char **labels)
 	int first = option_first();
 	for (int i = 0; i < OPTION_VISIBLE; ++i) {
 		int row = first + i;
-		if (volume_field(&display_options, row) != NULL) {
+		if (volume_field(&display_options, option_id(row)) != NULL) {
 			snprintf(rows[i], sizeof(rows[i]), "%s:  -  %s  +", names[row], values[row]);
 		} else {
 			snprintf(rows[i], sizeof(rows[i]), "%s:  %s", names[row], values[row]);
@@ -4602,7 +4666,7 @@ static void draw_endings_list(float x, float width, int touch)
 		draw_panel(IMG_ITEM, 20, LIST_EXTRA_Y, BOTTOM_W - 40, 30, theme_item(), Z_BOX);
 		draw_line("Back", 32, LIST_EXTRA_Y + 6, 0.5f, theme_text(), Z_TEXT, 0.0f);
 	} else {
-		draw_line("B back", x + 14, 224, 0.4f, dim, Z_OVERLAY_TEXT, 0.0f);
+		draw_line(HINT("B back"), x + 14, 224, 0.4f, dim, Z_OVERLAY_TEXT, 0.0f);
 	}
 }
 
@@ -4654,7 +4718,7 @@ static void draw_guide(void)
 static void draw_guide_top(void)
 {
 	rect(SCENE_X, 0, 400, 17, theme_panel(255), Z_HEADER);
-	draw_line("Guide open on the touch screen", SCENE_X + 8, 1, 0.42f, theme_accent(), Z_HEADER_TEXT, 0.0f);
+	draw_line(HINT("Guide open on the touch screen"), SCENE_X + 8, 1, 0.42f, theme_accent(), Z_HEADER_TEXT, 0.0f);
 }
 
 static void close_guide(void)
@@ -5983,7 +6047,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		/* The header doubles as the place for "Options saved" etc., so nothing overlaps the rows. */
 		draw_touch_list(notice[0] != '\0' ? notice : HINT("Options  (tap to change)"), labels, count,
 			panel_cursor - option_first(), "Back");
-		draw_touch_scrollbar(option_first(), OPTION_VISIBLE, OPTION_ROWS);
+		draw_touch_scrollbar(option_first(), OPTION_VISIBLE, option_rows());
 		return;
 	}
 	if (panel == PANEL_QUIT && mode == MODE_PLAY) {
@@ -6397,8 +6461,8 @@ static void handle_panel_input(u32 down, u32 repeat)
 			close_panel();
 			break;
 		}
-		list_nav(&panel_cursor, OPTION_ROWS, repeat);
-		int is_volume = volume_field(&display_options, panel_cursor) != NULL;
+		list_nav(&panel_cursor, option_rows(), repeat);
+		int is_volume = volume_field(&display_options, option_id(panel_cursor)) != NULL;
 		u32 sideways = is_volume ? repeat : down;   /* hold Left/Right to slide a volume */
 		if (list_extra_focus) {
 			sideways &= ~(u32)(KEY_DLEFT | KEY_DRIGHT);   /* on the Back button */
@@ -6418,7 +6482,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 			int hit = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Back"), &touch);
 			if (hit >= 0 && hit < count) {
 				panel_cursor = option_first() + hit;
-				if (volume_field(&display_options, panel_cursor) != NULL) {
+				if (volume_field(&display_options, option_id(panel_cursor)) != NULL) {
 					/* left half turns down, right half turns up */
 					toggle_display_option_ex(touch.px < buttons[hit].x + buttons[hit].w / 2.0f ? -1 : 1, 0);
 				} else {

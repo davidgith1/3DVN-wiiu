@@ -242,6 +242,27 @@ static void boot_log(const char *format, ...)
 	if (lock != NULL) SDL_UnlockMutex(lock);
 }
 
+#if !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__)
+#include "app_icon.h"
+unsigned char *stbi_load_from_memory(const unsigned char *buffer, int len, int *x, int *y, int *channels,
+	int desired_channels);   /* source/stb_image.h, built in main.c */
+void stbi_image_free(void *data);
+
+/* PC: the 3DVN icon on the window (taskbar, alt-tab; Wayland through xdg-toplevel-icon). */
+static void set_window_icon(SDL_Window *window)
+{
+	int w, h, channels;
+	unsigned char *pixels = stbi_load_from_memory(app_icon_png, (int)sizeof(app_icon_png), &w, &h, &channels, 4);
+	if (pixels == NULL) return;
+	SDL_Surface *icon = SDL_CreateRGBSurfaceWithFormatFrom(pixels, w, h, 32, w * 4, SDL_PIXELFORMAT_RGBA32);
+	if (icon != NULL) {
+		SDL_SetWindowIcon(window, icon);
+		SDL_FreeSurface(icon);
+	}
+	stbi_image_free(pixels);
+}
+#endif
+
 void gfxInitDefault(void)
 {
 #ifdef __ANDROID__
@@ -290,6 +311,13 @@ void gfxInitDefault(void)
 #ifdef VN_DEBUG
 	vn_psp_log_memory("start");
 #endif
+#endif
+#if !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__)
+	/* PC: the window's app id is "3dvn", so the desktop matches it to 3dvn.desktop (name, icon)
+	   however it was started. SDL3 (also under sdl2-compat) reads SDL_APP_ID; SDL2 the class. */
+	SDL_SetHint("SDL_APP_ID", "3dvn");
+	SDL_SetHint("SDL_VIDEO_WAYLAND_WMCLASS", "3dvn");
+	SDL_SetHint("SDL_VIDEO_X11_WMCLASS", "3dvn");
 #endif
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
@@ -401,6 +429,9 @@ void gfxInitDefault(void)
 		boot_debug("output %d: %dx%d, renderer %s", i, outputs[i].width, outputs[i].height,
 			outputs[i].renderer != NULL ? "ok" : SDL_GetError());
 		SDL_SetRenderDrawBlendMode(outputs[i].renderer, SDL_BLENDMODE_BLEND);
+#if !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__)
+		set_window_icon(outputs[i].window);
+#endif
 	}
 	for (int i = 0; i < 2; ++i) {
 		C3D_RenderTarget *t = &targets[i];

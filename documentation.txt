@@ -594,6 +594,8 @@ Dialogue box (pixels on the 400x240 top screen; defaults in brackets)
     name_x [10] name_y [5] Speaker name position, relative to the box; may be
                            negative (to put the name above the box)
     name_size [55]         Name size in percent
+    text_shadow [0]        1: a soft dark shadow under the dialogue and names in the
+                           custom box (helps light, see-through boxes)
     namebox_x [0] namebox_y [-22]
                            Where the name plate image goes (its own size),
                            relative to the box; drawn only when someone speaks

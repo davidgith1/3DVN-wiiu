@@ -2932,6 +2932,17 @@ static void reveal_with_breaks(const char *full, size_t visible, float width, fl
 	out[used] = '\0';
 }
 
+/* game.3vc text_shadow: dialogue and names in the box get a soft dark shadow (as the KID
+   engine's), drawn first, about one original 800x600 pixel down and right. */
+static int text_shadow;
+static float pending_clip;   /* draw_text_reveal: the clip for the next draw_line (both copies) */
+#define SHADOW_OFFSET 0.5f
+
+static u32 shadow_color(u32 color)
+{
+	return C2D_Color32(0, 0, 0, (u8)((float)(color >> 24) * 0.7f));
+}
+
 static void draw_wrapped(const char *text, float x, float y, float width, float scale, u32 color, float z)
 {
 	if (text[0] == '\0') {
@@ -2940,6 +2951,10 @@ static void draw_wrapped(const char *text, float x, float y, float width, float 
 	C2D_Text parsed;
 	C2D_TextFontParse(&parsed, font, text_buf, text);
 	C2D_TextOptimize(&parsed);
+	if (text_shadow) {
+		C2D_DrawText(&parsed, C2D_WithColor | C2D_WordWrap, x + SHADOW_OFFSET, y + SHADOW_OFFSET, z - 0.001f,
+			scale, scale, shadow_color(color), width);
+	}
 	C2D_DrawText(&parsed, C2D_WithColor | C2D_WordWrap, x, y, z, scale, scale, color, width);
 }
 
@@ -2957,6 +2972,20 @@ static void draw_line(const char *text, float x, float y, float scale, u32 color
 	if (max_width > 0.0f && width > max_width) {
 		scale *= max_width / width;
 	}
+	float clip = pending_clip;
+	pending_clip = 0.0f;
+	if (text_shadow) {
+#ifdef VN_SDL
+		if (clip > 0.0f) vn_clip_next_text(clip);
+#endif
+		C2D_DrawText(&parsed, C2D_WithColor, x + SHADOW_OFFSET, y + SHADOW_OFFSET, z - 0.001f, scale, scale,
+			shadow_color(color));
+	}
+#ifdef VN_SDL
+	if (clip > 0.0f) vn_clip_next_text(clip);
+#else
+	(void)clip;
+#endif
 	C2D_DrawText(&parsed, C2D_WithColor, x, y, z, scale, scale, color);
 }
 
@@ -3078,7 +3107,7 @@ static void draw_text_reveal(const char *text, float x, float y, float scale, u3
 			float left = measure_text(line, at, NULL), right = measure_text(line, next, NULL);
 			float clip = left + (right - left) * (reveal - (float)whole);
 			if (clip > 0.0f) {
-				vn_clip_next_text(clip);
+				pending_clip = clip;   /* draw_line clips the text and its shadow */
 				draw_line(line, x, y + (float)row * line_height, scale, color, Z_TEXT, 0.0f);
 			}
 			break;
@@ -3396,7 +3425,17 @@ static void draw_auto_indicator(void)
 	C2D_DrawTriangle(x, y, color, x, y + 9.0f, color, x + 7.5f, y + 4.5f, color, Z_HEADER_TEXT);
 }
 
+static void draw_textbox_contents(void);
+
 static void draw_textbox(void)
+{
+	text_shadow = config.num[NUM_TEXT_SHADOW]
+		&& display_options_use_custom(&display_options, current_textbox_available());
+	draw_textbox_contents();
+	text_shadow = 0;
+}
+
+static void draw_textbox_contents(void)
 {
 	GameConfig defaults;
 	config_defaults(&defaults);

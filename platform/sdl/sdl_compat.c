@@ -173,7 +173,7 @@ static void place_targets(void)
 #else
 		int oh = h * 3 / 4, ow = oh * BOTTOM_W / BOTTOM_H;
 #endif
-		targets[GFX_BOTTOM].place = overlay_visible
+		targets[GFX_BOTTOM].place = overlay_visible == 1
 			? (SDL_Rect){(out->width - ow) / 2, (out->height - oh) / 2, ow, oh} : (SDL_Rect){0, 0, 0, 0};
 		return;
 	}
@@ -1361,7 +1361,7 @@ void C3D_FrameEnd(u8 flags)
 		if (desktop) {
 			place_targets();
 			SDL_RenderCopy(r, targets[GFX_TOP].texture, NULL, &targets[GFX_TOP].place);
-			if (overlay_visible) {
+			if (overlay_visible == 1) {
 				SDL_SetRenderDrawColor(r, 0, 0, 0, 150);
 				SDL_RenderFillRect(r, &targets[GFX_TOP].place);
 				SDL_Rect frame = targets[GFX_BOTTOM].place;
@@ -1513,9 +1513,11 @@ static u32 script_step(void)
 			return 0;
 		}
 		if (!strcmp(cmd, "wheel") && n >= 2) {
-			SDL_Event wheel = {0};
+			SDL_Event wheel;
+			memset(&wheel, 0, sizeof(wheel));   /* = {0} would set only the union's first member */
 			wheel.type = SDL_MOUSEWHEEL;
 			wheel.wheel.y = !strcmp(arg1, "up") ? 1 : -1;
+			wheel.wheel.preciseY = (float)wheel.wheel.y;
 			/* handed to the desktop handler directly: SDL2-on-SDL3 garbles pushed wheel events */
 			if (desktop) desktop_event(&wheel);
 			return 0;
@@ -1728,9 +1730,19 @@ int vn_single_screen(void)
 	return desktop;
 }
 
+static float wheel_notches;
+
 void vn_desktop_overlay(int visible)
 {
+	if (visible != 2) wheel_notches = 0.0f;
 	overlay_visible = visible;
+}
+
+float vn_wheel_take(void)
+{
+	float notches = wheel_notches;
+	wheel_notches = 0.0f;
+	return notches;
 }
 
 /* Desktop mode mouse and keys. Returns 1 if the event was handled here.
@@ -1750,7 +1762,10 @@ static int desktop_event(const SDL_Event *e)
 		SDL_ShowCursor(SDL_ENABLE);
 	}
 	if (e->type == SDL_MOUSEWHEEL) {
-		if (overlay_visible) mouse_keys |= e->wheel.y > 0 ? KEY_DUP : KEY_DDOWN;
+		if (overlay_visible == 2) {   /* the PC guide: scrolled smoothly, as far as the wheel turned */
+			float y = e->wheel.preciseY != 0.0f ? e->wheel.preciseY : (float)e->wheel.y;
+			wheel_notches -= e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -y : y;
+		} else if (overlay_visible) mouse_keys |= e->wheel.y > 0 ? KEY_DUP : KEY_DDOWN;
 		else mouse_keys |= e->wheel.y > 0 ? KEY_L : KEY_A;
 		return 1;
 	}
@@ -1906,7 +1921,14 @@ static u32 read_keys(void)
 	if (k[SDL_SCANCODE_W] || k[SDL_SCANCODE_TAB]) keys |= KEY_R;
 	/* Esc: START (exit) in the two-screen layout; in desktop mode menu / back instead, and the
 	   window's close button (or the game list's Exit) quits */
-	if (k[SDL_SCANCODE_ESCAPE]) keys |= desktop ? (overlay_visible ? KEY_B : KEY_X) : KEY_START;
+	{   /* Esc: the menu (desktop, nothing open), back (a panel open), or START. Decided when it
+		   goes down and kept while held: re-deciding each frame flipped a held Esc between
+		   opening the menu and backing out of it. */
+		static u32 esc_means;
+		if (!k[SDL_SCANCODE_ESCAPE]) esc_means = 0;
+		else if (esc_means == 0) esc_means = desktop ? (overlay_visible ? KEY_B : KEY_X) : KEY_START;
+		keys |= esc_means;
+	}
 	if (k[SDL_SCANCODE_LSHIFT] || k[SDL_SCANCODE_RSHIFT]) keys |= KEY_SELECT;
 	if (k[SDL_SCANCODE_UP]) keys |= KEY_DUP;
 	if (k[SDL_SCANCODE_DOWN]) keys |= KEY_DDOWN;

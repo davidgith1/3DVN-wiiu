@@ -36,7 +36,12 @@ typedef void (*ThreadFunc)(void *);
    one resizable window with the top screen; the bottom (touch) screen appears as an overlay
    only when main.c says it's needed (menus, choices, title, game list). */
 int vn_desktop_mode(void);
+/* Desktop mode: whether the lower screen shows as an overlay (1); 2 = no overlay, but a
+   panel is up on the main screen (the PC guide) and the wheel scrolls it (vn_wheel_take). */
 void vn_desktop_overlay(int visible);
+/* Mouse wheel notches (fractions too, from fine-grained wheels and touchpads) since the last
+   call, in overlay mode 2; positive = towards the user (down the text). */
+float vn_wheel_take(void);
 
 Thread threadCreate(ThreadFunc entry, void *arg, size_t stack_size, int prio, int core_id, bool detached);
 Result threadJoin(Thread thread, u64 timeout_ns);

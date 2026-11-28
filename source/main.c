@@ -656,9 +656,14 @@ static char guide_file[256];
 static char *guide_text;          /* the file as UTF-8 */
 static int *guide_starts, *guide_ends, guide_lines, guide_capacity;
 static float guide_scroll, guide_velocity;   /* pixels from the top; swipe momentum */
+static float guide_glide;   /* PC mouse wheel: distance still to scroll, eased over a few frames */
 static int guide_drag, guide_drag_moved;
 static float guide_drag_y;
-#define GUIDE_SCALE 0.42f
+/* The guide's text: on the lower screen (320 wide), or on PC on the whole main screen, at
+   its full width and the window's resolution, in smaller type (guide_on_main) */
+static float guide_scale = 0.42f, guide_width = BOTTOM_W;
+static int guide_on_main;
+#define GUIDE_SCALE guide_scale
 #define GUIDE_TOP 22.0f
 #define GUIDE_BOTTOM 206.0f
 #define GUIDE_LINE_H (LINE_UNITS_MAIN * GUIDE_SCALE)
@@ -728,6 +733,12 @@ static int valid_utf8(const unsigned char *data, size_t size)
 static int guide_load(void)
 {
 	guide_free();
+	guide_on_main = 0;
+#if defined(VN_SDL) && !defined(__PSP__) && !defined(__WIIU__) && !defined(__ANDROID__)
+	guide_on_main = vn_desktop_mode();
+#endif
+	guide_scale = guide_on_main ? 0.32f : 0.42f;
+	guide_width = guide_on_main ? TOP_W : BOTTOM_W;
 	FILE *file = fopen(guide_file, "rb");
 	if (file == NULL) return 0;
 	fseek(file, 0, SEEK_END);
@@ -773,7 +784,7 @@ static int guide_load(void)
 	}
 
 	float previous = swap_measure_scale(GUIDE_SCALE);
-	const float width = BOTTOM_W - 34.0f;
+	const float width = guide_width - 34.0f;
 	for (int at = 0; guide_text[at] != '\0' || at == 0;) {
 		const char *newline = strchr(guide_text + at, '\n');
 		int end = newline != NULL ? (int)(newline - guide_text) : (int)used;
@@ -807,7 +818,7 @@ static int guide_load(void)
 
 	/* back to where reading stopped (a byte offset, so it survives other line widths) */
 	guide_scroll = 0.0f;
-	guide_velocity = 0.0f;
+	guide_velocity = guide_glide = 0.0f;
 	char path[220];
 	guide_position_path(path, sizeof(path));
 	FILE *saved = fopen(path, "r");
@@ -4858,6 +4869,11 @@ static void draw_guide(void)
 {
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
 	const float line_h = GUIDE_LINE_H;
+	const float W = guide_width;
+	/* on the main screen: above the scene, text box and its text */
+	const float dz = guide_on_main ? Z_OVERLAY - Z_BOX : 0.0f;
+	u32 bar = config.has_bg ? rgb_color(config.bg, 255) : C2D_Color32(17, 29, 34, 255);
+	if (guide_on_main) rect(0, 0, W, TOP_H, bar, Z_TEXT - 0.05f + dz);
 	int first = (int)(guide_scroll / line_h);
 	float y = GUIDE_TOP + 2.0f - (guide_scroll - (float)first * line_h);
 	for (int index = first; index < guide_lines && y < GUIDE_BOTTOM; ++index, y += line_h) {
@@ -4867,33 +4883,39 @@ static void draw_guide(void)
 		if (length >= (int)sizeof(line)) length = (int)sizeof(line) - 1;
 		memcpy(line, guide_text + guide_starts[index], (size_t)length);
 		line[length] = '\0';
-		draw_line(line, 14, y, GUIDE_SCALE, theme_text(), Z_TEXT, 0.0f);
+		draw_line(line, 14, y, GUIDE_SCALE, theme_text(), Z_TEXT + dz, 0.0f);
 	}
 	/* bars over the text that scrolls under them */
-	u32 bar = config.has_bg ? rgb_color(config.bg, 255) : C2D_Color32(17, 29, 34, 255);
-	rect(0, 0, BOTTOM_W, GUIDE_TOP, bar, Z_TEXT + 0.02f);
-	rect(0, GUIDE_BOTTOM, BOTTOM_W, TOP_H - GUIDE_BOTTOM, bar, Z_TEXT + 0.02f);
-	rect(0, GUIDE_TOP - 1.0f, BOTTOM_W, 1.0f, theme_accent(), Z_TEXT + 0.03f);
-	draw_line(config.labels[LABEL_GUIDE], 14, 3, 0.45f, theme_accent(), Z_TEXT + 0.04f, 0.0f);
+	rect(0, 0, W, GUIDE_TOP, bar, Z_TEXT + 0.02f + dz);
+	rect(0, GUIDE_BOTTOM, W, TOP_H - GUIDE_BOTTOM, bar, Z_TEXT + 0.02f + dz);
+	rect(0, GUIDE_TOP - 1.0f, W, 1.0f, theme_accent(), Z_TEXT + 0.03f + dz);
+	draw_line(config.labels[LABEL_GUIDE], 14, 3, 0.45f, theme_accent(), Z_TEXT + 0.04f + dz, 0.0f);
 	char where[32];
 	float max = guide_max_scroll();
 	snprintf(where, sizeof(where), "%d%%", max > 0.0f ? (int)(guide_scroll * 100.0f / max + 0.5f) : 100);
-	draw_line(where, BOTTOM_W - 50, 4, 0.42f, dim, Z_TEXT + 0.04f, 0.0f);
+	draw_line(where, W - 50, 4, 0.42f, dim, Z_TEXT + 0.04f + dz, 0.0f);
 	/* scroll bar */
 	float track = GUIDE_BOTTOM - GUIDE_TOP - 4.0f;
 	float total = (float)guide_lines * line_h;
 	if (total > track) {
 		float thumb = fmaxf(12.0f, track * track / total);
 		float at = GUIDE_TOP + 2.0f + (track - thumb) * (max > 0.0f ? guide_scroll / max : 0.0f);
-		rect(BOTTOM_W - 6, at, 3, thumb, dim, Z_TEXT + 0.03f);
+		rect(W - 6, at, 3, thumb, dim, Z_TEXT + 0.03f + dz);
 	}
-	draw_line(HINT("Swipe or D-pad to scroll   B back"), 14, GUIDE_BOTTOM + 12, 0.38f, dim, Z_TEXT + 0.04f, 0.0f);
-	draw_panel(IMG_ITEM, BOTTOM_W - 86, GUIDE_BOTTOM + 5, 72, 26, theme_item(), Z_TEXT + 0.03f);
-	draw_line("Back", BOTTOM_W - 72, GUIDE_BOTTOM + 9, 0.45f, theme_text(), Z_TEXT + 0.04f, 0.0f);
+	const char *how = HINT("Swipe or D-pad to scroll   B back");
+	if (guide_on_main) how = "Mouse wheel or arrow keys to scroll      Esc or right click: back";
+	draw_line(how, 14, GUIDE_BOTTOM + 12, 0.38f, dim, Z_TEXT + 0.04f + dz, 0.0f);
+	if (guide_on_main) return;   /* nothing to tap there: right click / Esc */
+	draw_panel(IMG_ITEM, W - 86, GUIDE_BOTTOM + 5, 72, 26, theme_item(), Z_TEXT + 0.03f);
+	draw_line("Back", W - 72, GUIDE_BOTTOM + 9, 0.45f, theme_text(), Z_TEXT + 0.04f, 0.0f);
 }
 
 static void draw_guide_top(void)
 {
+	if (guide_on_main) {   /* PC: the guide itself, across the main screen */
+		draw_guide();
+		return;
+	}
 	rect(SCENE_X, 0, 400, 17, theme_panel(255), Z_HEADER);
 	draw_line(HINT("Guide open on the touch screen"), SCENE_X + 8, 1, 0.42f, theme_accent(), Z_HEADER_TEXT, 0.0f);
 }
@@ -4914,6 +4936,15 @@ static void guide_input(u32 down, u32 repeat)
 		close_panel();
 		return;
 	}
+#ifdef VN_SDL
+	guide_glide += vn_wheel_take() * line_h * 3.0f;   /* three lines a notch */
+	if (guide_glide != 0.0f) {
+		float step = fabsf(guide_glide) < 0.5f ? guide_glide : guide_glide * 0.35f;
+		guide_scroll += step;
+		guide_glide -= step;
+		guide_velocity = 0.0f;
+	}
+#endif
 	if (repeat & KEY_DUP) { guide_scroll -= line_h * 2.0f; guide_velocity = 0.0f; }
 	if (repeat & KEY_DDOWN) { guide_scroll += line_h * 2.0f; guide_velocity = 0.0f; }
 	if (repeat & KEY_DLEFT) { guide_scroll -= page; guide_velocity = 0.0f; }
@@ -4942,8 +4973,8 @@ static void guide_input(u32 down, u32 repeat)
 		if (fabsf(guide_velocity) < 0.3f) guide_velocity = 0.0f;
 	}
 	float max = guide_max_scroll();
-	if (guide_scroll < 0.0f) { guide_scroll = 0.0f; guide_velocity = 0.0f; }
-	if (guide_scroll > max) { guide_scroll = max; guide_velocity = 0.0f; }
+	if (guide_scroll < 0.0f) { guide_scroll = 0.0f; guide_velocity = guide_glide = 0.0f; }
+	if (guide_scroll > max) { guide_scroll = max; guide_velocity = guide_glide = 0.0f; }
 }
 
 static int ending_drag;
@@ -7246,7 +7277,8 @@ int main(int argc, char **argv)
 				|| (panel == PANEL_SYNC && sync_step == SYNC_ADDRESS);   /* the keypad */
 		}
 #endif
-		vn_desktop_overlay(lower_screen_shown);
+		if (panel == PANEL_GUIDE && guide_on_main) lower_screen_shown = 0;
+		vn_desktop_overlay(panel == PANEL_GUIDE && guide_on_main ? 2 : lower_screen_shown);
 #endif
 #ifdef __ANDROID__
 		if (vn_layout_changed()) apply_screen_options();   /* the phone was turned */

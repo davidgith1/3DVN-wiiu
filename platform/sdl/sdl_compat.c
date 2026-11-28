@@ -35,7 +35,6 @@
 #include <time.h>
 #include "psp_pgf.h"
 int ftp_net_load_modules(void);   /* source/ftp.c */
-int sceImposeGetHomePopup(void);  /* in libpspuser; declared only in pspimpose_driver.h */
 PSP_HEAP_SIZE_KB(-1024);
 /* memory kept outside the heap: thread stacks and the Wi-Fi modules (Sync) come from it;
    without this, libcglue leaves under 1 MB, too little to start Wi-Fi on a real PSP */
@@ -1609,19 +1608,23 @@ bool aptMainLoop(void)
 	}
 #endif
 #ifdef __PSP__
-	static int home_check = 1;   /* off if the call answers something other than 0 or 1 (PPSSPP) */
-	int home = home_check ? sceImposeGetHomePopup() : 0;
-	if (home != 0 && home != 1) home_check = 0;
-	if (home == 1) {   /* the HOME menu is open: hold still until it closes */
+	/* The HOME menu: the system's picture replaces the game's, which sceDisplayIsForeground()
+	   reports. Pause only after the game's own picture was seen on screen, and only while it
+	   then is not, so a call that always answers the same never holds the game. */
+	static int seen_foreground;
+	int foreground = sceDisplayIsForeground();
+	if (foreground == 1) seen_foreground = 1;
+	if (seen_foreground && foreground == 0) {   /* hold still until the menu closes */
 		u64 from = SDL_GetTicks64();
 		SDL_PauseAudioDevice(audio_device, 1);
-		while (sceImposeGetHomePopup() == 1 && running) {
+		while (sceDisplayIsForeground() == 0 && running) {
 			SDL_PumpEvents();
 			if (SDL_HasEvent(SDL_QUIT)) running = 0;
 			SDL_Delay(50);
 		}
 		SDL_PauseAudioDevice(audio_device, 0);
 		paused_ms += SDL_GetTicks64() - from;
+		vn_log("HOME menu: paused %u ms", (unsigned)(SDL_GetTicks64() - from));
 	}
 #endif
 	while (SDL_PollEvent(&e)) {

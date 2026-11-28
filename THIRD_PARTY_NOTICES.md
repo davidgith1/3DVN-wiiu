@@ -9,6 +9,9 @@ licenses. No game content is included anywhere in this repository or its release
 - **stb_image** and **stb_vorbis** (`source/stb_image.h`, `source/stb_vorbis.h`) by Sean Barrett
   and contributors: public domain or MIT, at your choice (see the end of each file).
 
+- **dr_flac** (`third_party/dr_libs/dr_flac.h`, by David Reid, in the PC, Wii U and Android
+  builds): public domain or MIT No Attribution, at your choice (see the end of the file).
+
 ## Nintendo 3DS build
 
 - **libctru**, **citro3d**, **citro2d** (devkitPro, linked into `3dvn.3dsx`): zlib license.

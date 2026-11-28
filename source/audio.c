@@ -18,6 +18,14 @@
 #include "stb_vorbis.h"
 #endif
 
+#ifdef VN_FLAC   /* dr_flac (public domain / MIT-0), third_party/dr_libs */
+#define DR_FLAC_IMPLEMENTATION
+#define DR_FLAC_NO_STDIO
+#define DR_FLAC_NO_OGG
+#define DR_FLAC_NO_WCHAR
+#include "../third_party/dr_libs/dr_flac.h"
+#endif
+
 #define MUSIC_CHANNEL 0
 #define SFX_FIRST 1
 #define SFX_SLOTS 4
@@ -61,6 +69,11 @@ typedef struct {
 	int active;
 	FILE *file;
 	stb_vorbis *vorbis;   /* set for .ogg music (then file is owned by the decoder) */
+#ifdef VN_FLAC
+	drflac *flac;         /* set for .flac music (file stays ours) */
+#endif
+	long loop_start, loop_end;   /* frames: at loop_end (0 = end of file) go on from loop_start */
+	long frame_pos;              /* the next frame the decoder gives */
 	WavInfo info;
 	void *memory;
 	ndspWaveBuf buffers[STREAM_BUFFERS];
@@ -68,6 +81,7 @@ typedef struct {
 	unsigned char *block;          /* ADPCM: one compressed block ... */
 	short *decoded;                /* ... and its decoded frames */
 	int decoded_frames, decoded_used;
+	int adpcm_skip;                /* frames of the next block before the loop start */
 	float volume, target, rate;
 	int stopping;
 	int filling;                   /* 1 + the buffer being filled across calls, 0 for none */
@@ -192,6 +206,9 @@ static void close_music(void)
 		return;
 	}
 	ndspChnReset(MUSIC_CHANNEL);
+#ifdef VN_FLAC
+	if (music.flac != NULL) drflac_close(music.flac);
+#endif
 	if (music.vorbis != NULL) {
 		stb_vorbis_close(music.vorbis);
 	} else if (music.file != NULL) {
@@ -307,6 +324,79 @@ static void say(char *err, int size, const char *text)
 	}
 }
 
+/* Decodes up to `frames` frames of music into `out` (16-bit native, or 8-bit made signed);
+   returns how many, 0 at the end of the file. */
+static long music_decode(u8 *out, long frames)
+{
+	size_t frame = (size_t)music.info.frame_size;
+#ifdef VN_FLAC
+	if (music.flac != NULL) return (long)drflac_read_pcm_frames_s16(music.flac, (drflac_uint64)frames, (drflac_int16 *)out);
+#endif
+	if (music.vorbis != NULL) {
+		int got = stb_vorbis_get_samples_short_interleaved(music.vorbis, music.info.channels, (short *)out,
+			(int)(frames * music.info.channels));
+		return got > 0 ? got : 0;
+	}
+	if (music.info.adpcm) {
+		long done = 0;
+		while (done < frames) {
+			if (music.decoded_used >= music.decoded_frames) {
+				if (music.position >= music.info.data_size) break;   /* the end */
+				long left = music.info.data_size - music.position;
+				size_t size = left < music.info.block_align ? (size_t)left : (size_t)music.info.block_align;
+				fseek(music.file, music.info.data_offset + music.position, SEEK_SET);
+				size_t got = fread(music.block, 1, size, music.file);
+				music.position += (long)size;
+				music.decoded_frames = wav_adpcm_block(&music.info, music.block, got, music.decoded);
+				music.decoded_used = music.adpcm_skip < music.decoded_frames ? music.adpcm_skip : 0;
+				music.adpcm_skip = 0;
+				if (music.decoded_frames <= 0) break;   /* undecodable: treated as the end */
+			}
+			long have = music.decoded_frames - music.decoded_used;
+			long take = frames - done < have ? frames - done : have;
+			memcpy(out + (size_t)done * frame, music.decoded + (size_t)music.decoded_used * music.info.channels,
+				(size_t)take * frame);
+			music.decoded_used += (int)take;
+			done += take;
+		}
+		return done;
+	}
+	long left = (music.info.data_size - music.position) / (long)frame;   /* plain PCM */
+	if (left <= 0) return 0;
+	if (frames > left) frames = left;
+	fseek(music.file, music.info.data_offset + music.position, SEEK_SET);
+	size_t got = fread(out, frame, (size_t)frames, music.file);
+	music.position += (long)(got * frame);
+	if (music.info.bits == 8) {
+		for (size_t byte = 0; byte < got * frame; ++byte) out[byte] = (u8)(out[byte] - 128);
+	} else {
+		pcm16_to_native(out, got * frame);
+	}
+	return (long)got;
+}
+
+/* Puts the music decoder at frame `at` (the loop start, or 0). */
+static int music_seek(long at)
+{
+	music.frame_pos = at;
+#ifdef VN_FLAC
+	if (music.flac != NULL) return drflac_seek_to_pcm_frame(music.flac, (drflac_uint64)at) ? 1 : 0;
+#endif
+	if (music.vorbis != NULL) {
+		if (at == 0) return stb_vorbis_seek_start(music.vorbis) ? 1 : 0;
+		return stb_vorbis_seek(music.vorbis, (unsigned)at) ? 1 : 0;
+	}
+	if (music.info.adpcm) {
+		long per_block = music.info.samples_per_block > 0 ? music.info.samples_per_block : 1;
+		music.position = (at / per_block) * music.info.block_align;
+		music.adpcm_skip = (int)(at % per_block);
+		music.decoded_used = music.decoded_frames = 0;
+		return 1;
+	}
+	music.position = at * music.info.frame_size;
+	return 1;
+}
+
 /* Fills finished buffers, wrapping to the start of the data to loop, decoding at most about
    `budget` bytes (a buffer left part-filled is continued by the next call). Returns the
    bytes decoded. */
@@ -338,68 +428,25 @@ static size_t feed_music_some(size_t budget)
 			limit = start + (budget - total) - (budget - total) % frame;
 			if (limit == start) break;
 		}
-		while (music.vorbis != NULL && filled < limit) {
-			int channels = music.info.channels;
-			int frames = stb_vorbis_get_samples_short_interleaved(music.vorbis, channels,
-				(short *)(target + filled), (int)((limit - filled) / 2));
-			if (frames <= 0) {
-				if (filled == 0 && music.position == -1) break;   /* empty file: give up */
-				stb_vorbis_seek_start(music.vorbis);              /* loop */
-				music.position = -1;
+		int empty = 0;   /* passes without a frame: an empty or broken file gives up */
+		while (filled < limit && empty < 2) {
+			if (music.loop_end > 0 && music.frame_pos >= music.loop_end) {
+				if (!music_seek(music.loop_start)) break;   /* the loop point */
 				continue;
 			}
-			music.position = 0;
-			filled += (size_t)frames * (size_t)music.info.frame_size;
-		}
-		int empty_blocks = 0;   /* guards against a file with no decodable block */
-		while (music.vorbis == NULL && music.info.adpcm && filled < limit && empty_blocks < 4) {
-			if (music.decoded_used >= music.decoded_frames) {
-				if (music.position >= music.info.data_size) music.position = 0;   /* loop */
-				long left = music.info.data_size - music.position;
-				size_t size = left < music.info.block_align ? (size_t)left : (size_t)music.info.block_align;
-				fseek(music.file, music.info.data_offset + music.position, SEEK_SET);
-				size_t got = fread(music.block, 1, size, music.file);
-				music.position += (long)size;
-				music.decoded_frames = wav_adpcm_block(&music.info, music.block, got, music.decoded);
-				music.decoded_used = 0;
-				if (music.decoded_frames <= 0) {
-					++empty_blocks;
-					continue;
-				}
-				empty_blocks = 0;
+			long room = (long)((limit - filled) / frame);
+			if (music.loop_end > 0 && room > music.loop_end - music.frame_pos) room = music.loop_end - music.frame_pos;
+			long got = music_decode(target + filled, room);
+			if (got <= 0) {   /* the end of the file: on from loop_start (0 without loop points) */
+				++empty;
+				if (!music_seek(music.loop_start)) break;
+				continue;
 			}
-			size_t frames = (limit - filled) / (size_t)music.info.frame_size;
-			size_t have = (size_t)(music.decoded_frames - music.decoded_used);
-			if (frames > have) frames = have;
-			memcpy(target + filled, music.decoded + (size_t)music.decoded_used * music.info.channels,
-				frames * (size_t)music.info.frame_size);
-			music.decoded_used += (int)frames;
-			filled += frames * (size_t)music.info.frame_size;
-		}
-		while (music.vorbis == NULL && !music.info.adpcm && filled < limit) {
-			long left = music.info.data_size - music.position;
-			if (left <= 0) {
-				music.position = 0;
-				left = music.info.data_size;
-			}
-			size_t chunk = limit - filled < (size_t)left ? limit - filled : (size_t)left;
-			fseek(music.file, music.info.data_offset + music.position, SEEK_SET);
-			size_t got = fread(target + filled, 1, chunk, music.file);
-			if (got == 0) {
-				music.position = 0;
-				break;
-			}
-			filled += got;
-			music.position += (long)got;
+			empty = 0;
+			music.frame_pos += got;
+			filled += (size_t)got * frame;
 		}
 		total += filled - start;
-		if (music.info.bits == 8) {
-			for (size_t byte = start; byte < filled; ++byte) {
-				target[byte] = (u8)(target[byte] - 128);
-			}
-		} else if (music.vorbis == NULL && !music.info.adpcm) {
-			pcm16_to_native(target + start, filled - start);
-		}
 		music.fill_bytes = filled;
 		if (filled == limit && filled < want) {
 			continue;   /* the budget ran out mid-buffer: the next call continues it */
@@ -456,7 +503,49 @@ static int open_ogg(FILE *file, stb_vorbis **out, WavInfo *info, char *err, int 
 	return 1;
 }
 
-static int play_music(const char *path, float fade_seconds, char *err, int err_size)
+#ifdef VN_FLAC
+static size_t flac_read(void *file, void *out, size_t bytes) { return fread(out, 1, bytes, (FILE *)file); }
+static drflac_bool32 flac_seek(void *file, int offset, drflac_seek_origin origin)
+{
+	int whence = origin == DRFLAC_SEEK_CUR ? SEEK_CUR : origin == DRFLAC_SEEK_END ? SEEK_END : SEEK_SET;
+	return fseek((FILE *)file, offset, whence) == 0;
+}
+static drflac_bool32 flac_tell(void *file, drflac_int64 *at)
+{
+	long where = ftell((FILE *)file);
+	*at = where;
+	return where >= 0;
+}
+
+/* If `file` is FLAC, opens a decoder (the file stays ours) and fills `info` as 16-bit PCM.
+   Returns 1 for FLAC, 0 for not FLAC (file rewound), -1 on a FLAC file it cannot play. */
+static int open_flac(FILE *file, drflac **out, WavInfo *info, char *err, int err_size)
+{
+	char magic[4];
+	*out = NULL;
+	if (fread(magic, 1, 4, file) != 4 || memcmp(magic, "fLaC", 4) != 0) {
+		fseek(file, 0, SEEK_SET);
+		return 0;
+	}
+	fseek(file, 0, SEEK_SET);
+	drflac *flac = drflac_open(flac_read, flac_seek, flac_tell, file, NULL);
+	if (flac == NULL || flac->channels < 1 || flac->channels > 2) {
+		if (flac != NULL) drflac_close(flac);
+		say(err, err_size, flac == NULL ? "bad FLAC file" : "FLAC: only mono or stereo");
+		return -1;
+	}
+	memset(info, 0, sizeof(*info));
+	info->channels = flac->channels;
+	info->bits = 16;
+	info->rate = (int)flac->sampleRate;
+	info->frame_size = 2 * info->channels;
+	*out = flac;
+	return 1;
+}
+#endif
+
+static int play_music(const char *path, float fade_seconds, double loop_start, double loop_end,
+	char *err, int err_size)
 {
 	if (!ready) {
 		say(err, err_size, "no audio (dspfirm.cdc missing?)");
@@ -469,11 +558,20 @@ static int play_music(const char *path, float fade_seconds, char *err, int err_s
 	}
 	WavInfo info;
 	stb_vorbis *vorbis = NULL;
-	if (open_ogg(file, &vorbis, &info, err, err_size) < 0) {
+	int is_flac = 0;
+#ifdef VN_FLAC
+	drflac *flac = NULL;
+	is_flac = open_flac(file, &flac, &info, err, err_size);
+	if (is_flac < 0) {
+		fclose(file);
+		return 0;
+	}
+#endif
+	if (!is_flac && open_ogg(file, &vorbis, &info, err, err_size) < 0) {
 		return 0;
 	}
 	char reason[64];
-	if (vorbis == NULL && !wav_open_info(file, &info, reason, sizeof(reason))) {
+	if (!is_flac && vorbis == NULL && !wav_open_info(file, &info, reason, sizeof(reason))) {
 		fclose(file);
 		say(err, err_size, reason);
 		return 0;
@@ -489,6 +587,9 @@ static int play_music(const char *path, float fade_seconds, char *err, int err_s
 		if (memory != NULL) linearFree(memory);
 		free(block);
 		free(decoded);
+#ifdef VN_FLAC
+		if (flac != NULL) drflac_close(flac);
+#endif
 		if (vorbis != NULL) stb_vorbis_close(vorbis); else fclose(file);
 		say(err, err_size, "out of audio memory");
 		return 0;
@@ -501,7 +602,15 @@ static int play_music(const char *path, float fade_seconds, char *err, int err_s
 	music.active = 1;
 	music.file = file;
 	music.vorbis = vorbis;
+#ifdef VN_FLAC
+	music.flac = flac;
+#endif
 	music.info = info;
+	/* loop points, in frames; an end past the file is the file's end */
+	music.loop_start = loop_start > 0.0 ? (long)(loop_start * info.rate + 0.5) : 0;
+	music.loop_end = loop_end > 0.0 ? (long)(loop_end * info.rate + 0.5) : 0;
+	if (music.loop_end > 0 && music.loop_end <= music.loop_start) music.loop_end = music.loop_start = 0;
+	music.frame_pos = 0;
 	music.memory = memory;
 	music.target = 1.0f;
 	music.volume = fade_seconds > 0.0f ? 0.0f : 1.0f;
@@ -521,8 +630,14 @@ static int play_music(const char *path, float fade_seconds, char *err, int err_s
 
 int audio_play_music(const char *path, float fade_seconds, char *err, int err_size)
 {
+	return audio_play_music_loop(path, fade_seconds, 0.0, 0.0, err, err_size);
+}
+
+int audio_play_music_loop(const char *path, float fade_seconds, double loop_start, double loop_end,
+	char *err, int err_size)
+{
 	AUDIO_LOCK();
-	int ok = play_music(path, fade_seconds, err, err_size);
+	int ok = play_music(path, fade_seconds, loop_start, loop_end, err, err_size);
 	AUDIO_UNLOCK();
 	return ok;
 }

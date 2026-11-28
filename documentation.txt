@@ -395,7 +395,11 @@ blocks. Words are separated by spaces; text containing spaces goes in
   file from its first line with an empty call stack.
 
 6.10 Audio commands
-    music NAME [fade SECONDS]      Loop audio/NAME.wav as background music.
+    music NAME [fade SECONDS]      Loop audio/NAME.wav as background music (or .ogg; on
+                                   PC, Wii U and Android also .flac, tried first). With
+                                   audio/NAME.loop ("START END" in seconds, as for sfx
+                                   below) it plays to END and goes on from START, so an
+                                   album track that ends in a fade-out loops seamlessly.
     music stop [fade SECONDS]
     sfx NAME                       Play audio/NAME.wav once.
     sfx NAME loop                  Repeat it until "sfx stop" (ambience, alarms). With a

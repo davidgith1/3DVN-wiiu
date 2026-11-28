@@ -7,7 +7,16 @@ void audio_exit(void);
 int audio_available(void);
 
 /* Paths are full file paths. Returns 1 on success, else 0 with a short reason in err. */
+/* VN_FLAC: .flac music (PC, Wii U, Android; dr_flac). The 3DS and PSP builds leave it out. */
+#if defined(VN_SDL) && !defined(__PSP__)
+#define VN_FLAC 1
+#endif
+
 int audio_play_music(const char *path, float fade_seconds, char *err, int err_size);
+/* Music with loop points in seconds: plays to loop_end (0 = the end of the file), then goes on
+   from loop_start, seamlessly (e.g. a soundtrack album's track that ends in a fade-out). */
+int audio_play_music_loop(const char *path, float fade_seconds, double loop_start, double loop_end,
+	char *err, int err_size);
 void audio_stop_music(float fade_seconds);
 int audio_play_sfx(const char *path, char *err, int err_size);
 /* A sound effect that repeats until "sfx stop": plays to loop_end seconds (0 = the end of the

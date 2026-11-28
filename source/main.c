@@ -1444,9 +1444,14 @@ static void play_audio_event(const GsEvent *e, int is_music)
 		   one made fast-forward stutter on Wii U. Other sounds (ambience) still play. */
 		return;
 	}
+#ifdef VN_FLAC
+	static const char *extensions[] = {".flac", ".ogg", ".wav", ""};   /* the best one there */
+#else
 	static const char *extensions[] = {".ogg", ".wav", ""};
+#endif
+	const int extension_count = (int)(sizeof(extensions) / sizeof(extensions[0]));
 	char path[400];
-	for (int index = 0; index < 3; ++index) {
+	for (int index = 0; index < extension_count; ++index) {
 		snprintf(path, sizeof(path), "%s/audio/%s%s", game_dir, e->asset, extensions[index]);
 		if (vn_exists(path)) {
 			break;
@@ -1456,22 +1461,22 @@ static void play_audio_event(const GsEvent *e, int is_music)
 	u32 started = now_ms();
 #endif
 	int ok;
-	if (!is_music && !strcmp(e->pos, "loop")) {
-		/* optional loop points: audio/NAME.loop holds "start end" in seconds (end 0 = end of
-		   file); without it the whole sound repeats */
-		float loop_start = 0.0f, loop_end = 0.0f;
+	if (is_music || !strcmp(e->pos, "loop")) {
+		/* optional loop points (music, and sounds played with "loop"): audio/NAME.loop holds
+		   "start end" in seconds (end 0 = end of file); without it the whole file repeats */
+		double loop_start = 0.0, loop_end = 0.0;
 		char loop_path[420];
 		size_t loop_size;
 		snprintf(loop_path, sizeof(loop_path), "%s/audio/%s.loop", game_dir, e->asset);
-		char *loop_text = (char *)read_file(loop_path, &loop_size);
+		char *loop_text = vn_exists(loop_path) ? (char *)read_file(loop_path, &loop_size) : NULL;
 		if (loop_text != NULL) {
-			if (sscanf(loop_text, "%f %f", &loop_start, &loop_end) < 1) loop_start = loop_end = 0.0f;
+			if (sscanf(loop_text, "%lf %lf", &loop_start, &loop_end) < 1) loop_start = loop_end = 0.0;
 			free(loop_text);
 		}
-		ok = audio_play_sfx_loop(path, 1, loop_start, loop_end, err, sizeof(err));
+		ok = is_music ? audio_play_music_loop(path, e->seconds, loop_start, loop_end, err, sizeof(err))
+			: audio_play_sfx_loop(path, 1, (float)loop_start, (float)loop_end, err, sizeof(err));
 	} else {
-		ok = is_music ? audio_play_music(path, e->seconds, err, sizeof(err))
-			: audio_play_sfx(path, err, sizeof(err));
+		ok = audio_play_sfx(path, err, sizeof(err));
 	}
 #ifdef VN_SDL
 	u32 took = now_ms() - started;

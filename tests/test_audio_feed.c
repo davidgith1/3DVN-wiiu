@@ -7,10 +7,12 @@
 
      cc -O1 -Wall -DVN_SDL [-DVN_AUDIO_THREAD] -Iplatform/sdl/include -Isource \
         tests/test_audio_feed.c source/audio.c source/wav.c source/pack.c -lm -lpthread -o t
-     ./t MUSIC_FILE REFERENCE.s16 TOLERANCE
+     ./t MUSIC_FILE REFERENCE.s16 TOLERANCE [LOOP_START LOOP_END RATE]
    REFERENCE.s16: one pass of the file as 16-bit little-endian samples (ffmpeg -f s16le);
    TOLERANCE: the largest sample difference allowed (0 for WAV; 2 for Ogg, whose decoders
-   round differently). tests/test_audio_feed.sh runs every case.
+   round differently). With loop points (frames, and the file's sample rate) the music must
+   play to LOOP_END, then LOOP_START..LOOP_END over and over. tests/test_audio_feed.sh runs
+   every case.
    Then, with the same file as a sound effect: it reports playing at once, it starts, a
    missing file is refused, and (with the worker) a sound stopped before it loaded never
    starts. */
@@ -151,10 +153,12 @@ static unsigned char *read_file(const char *path, size_t *size)
 
 int main(int argc, char **argv)
 {
-	if (argc != 4) {
-		fprintf(stderr, "usage: %s MUSIC REFERENCE.s16 TOLERANCE\n", argv[0]);
+	if (argc != 4 && argc != 7) {
+		fprintf(stderr, "usage: %s MUSIC REFERENCE.s16 TOLERANCE [LOOP_START LOOP_END RATE]\n", argv[0]);
 		return 2;
 	}
+	long loop_start = argc == 7 ? atol(argv[4]) : 0, loop_end = argc == 7 ? atol(argv[5]) : 0;
+	double rate = argc == 7 ? atof(argv[6]) : 1.0;
 	size_t ref_size;
 	const short *ref = (const short *)read_file(argv[2], &ref_size);
 	int tolerance = atoi(argv[3]);
@@ -164,7 +168,7 @@ int main(int argc, char **argv)
 	}
 	audio_init();
 	char err[64] = "";
-	if (!audio_play_music(argv[1], 0.0f, err, sizeof(err))) {
+	if (!audio_play_music_loop(argv[1], 0.0f, (double)loop_start / rate, (double)loop_end / rate, err, sizeof(err))) {
 		fprintf(stderr, "play: %s\n", err);
 		return 1;
 	}
@@ -180,6 +184,9 @@ int main(int argc, char **argv)
 	audio_stop_music(0.0f);
 
 	int sfx_ok = 1;
+	size_t name_length = strlen(argv[1]);
+	int music_only = name_length > 5 && !strcmp(argv[1] + name_length - 5, ".flac");   /* FLAC: music only */
+	if (music_only) goto compare;
 	if (!audio_play_sfx(argv[1], err, sizeof(err)) || !audio_sfx_playing()) {
 		printf("FAIL sound: not playing straight after audio_play_sfx (%s)\n", err);
 		sfx_ok = 0;
@@ -231,13 +238,19 @@ int main(int argc, char **argv)
 	remove("damaged-test.ogg");
 
 	audio_stop_sfx();
+compare:
 	audio_exit();
 
 	size_t samples = recorded_size / 2, ref_samples = ref_size / 2, bad = 0, first_bad = 0;
 	int worst = 0;
 	const short *got = (const short *)recorded;
+	int channels = frame_bytes / 2 > 0 ? frame_bytes / 2 : 1;
+	long ref_frames = (long)(ref_samples / (size_t)channels);
 	for (size_t i = 0; i < samples; ++i) {
-		int d = abs(got[i] - ref[i % ref_samples]);
+		long f = (long)(i / (size_t)channels), c = (long)(i % (size_t)channels);
+		long want = loop_end > 0 ? (f < loop_end ? f : loop_start + (f - loop_end) % (loop_end - loop_start))
+			: f % ref_frames;
+		int d = abs(got[i] - ref[(size_t)(want * channels + c)]);
 		if (d > worst) worst = d;
 		if (d > tolerance && bad++ == 0) first_bad = i;
 	}

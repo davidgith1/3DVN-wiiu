@@ -64,6 +64,35 @@ the game asks for; `fonts/`, SIL Open Font License) and a soft text shadow. Text
 the screen's resolution. Edit `font` in its `game.3vc` to change the font. The 3DS archive
 keeps the plain box made for small screens.
 
+### Soundtrack albums (optional, PC / Wii U)
+
+`e17_soundtrack.py` puts music from soundtrack albums you own in place of the game's
+(22 kHz ADPCM) in the PC / Wii U archive. It is separate from the conversion above:
+
+```sh
+python3 ever17-tools/e17_soundtrack.py "path/to/Ever17 -The Out of Infinity-" out/ever17-music \
+  --remix "path/to/High-Resolution Soundtracks (2016)" \
+  --original "path/to/Sound Collection (2002)" \
+  --himmel-patch "path/to/Extras/Optional Patches/[PC] Ever17 Xbox360 BGM Patch ... .rar"
+python3 tools/make_pack.py out/ever17 packs/ever17.3vp --exclude images.json \
+  --overlay out/ever17-pc --overlay out/ever17-music --exclude-from out/ever17-music.exclude
+```
+
+- Every game track is matched to the albums by its music (harmony at the best alignment),
+  not by file names; the report shows each choice and its score.
+- `--prefer remix` (default) uses the Xbox 360 remake's remixes where the 2016 album has
+  them, the 2002 CD for the rest; `--prefer original` the other way round.
+- Loop points (`audio/bgmNN.loop`): album tracks end in a fade-out, the game's music loops.
+  An original CD track loops exactly where the game's own file does (the FLAC is used as
+  it is). A remix loops where the music repeats; its second pass is played a little
+  differently, so the last 0.75 s before the loop end is blended into what precedes the
+  loop start (written again as FLAC, lossless, unchanged elsewhere).
+- Songs the game plays shortened (LeMU) play whole, as the Himmel patch does; the two
+  pieces on neither album (Der Mond Das Meer, Coco's and Sara's versions) come from the
+  Himmel patch's 44 kHz copies.
+- `--format ogg --quality 8`: Ogg Vorbis instead of FLAC, smaller (e.g. for a Wii U SD card;
+  the Wii U plays FLAC too). The 3DS archive keeps the game's music.
+
 `images.json` (image sizes, for `--no-images` reruns) is a work file, left out of the
 archives. `--no-audio` and `--no-images` skip those steps.
 

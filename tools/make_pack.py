@@ -30,6 +30,8 @@ parser.add_argument("--audio-originals", action="append", default=[], metavar="D
 parser.add_argument("--overlay", action="append", default=[], metavar="DIR",
                     help="also pack DIR's files, replacing GAME_DIR's at the same path (e.g. a "
                          "PC-only theme: game.3vc, ui/)")
+parser.add_argument("--exclude-from", action="append", default=[], metavar="FILE",
+                    help="leave out the paths listed in FILE, one a line (e.g. music an overlay replaces)")
 parser.add_argument("--exclude", action="append", default=[], metavar="FOLDER",
                     help="leave out a top-level folder or file, e.g. --exclude hd for a 3DS archive")
 args = parser.parse_args()
@@ -38,6 +40,9 @@ game = os.path.abspath(args.game)
 if not os.path.isfile(os.path.join(game, "main.3vs")):
     sys.exit(f"{game} has no main.3vs")
 cache = args.cache or args.out + ".cache"
+for listing in args.exclude_from:
+    with open(listing, encoding="utf-8") as handle:
+        args.exclude += [line.strip() for line in handle if line.strip()]
 
 files = []   # (archive name, source path)
 for folder, dirs, names in os.walk(game, followlinks=True):

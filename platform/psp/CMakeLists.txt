@@ -26,10 +26,30 @@ target_link_libraries(3dvn PRIVATE SDL2::SDL2main SDL2_ttf harfbuzz freetype png
 	# import table must be contiguous, so the kernel never linked recv(), send(), socket()...
 	pspnet pspnet_apctl -Wl,--whole-archive pspnet_inet pspnet_resolver -Wl,--no-whole-archive)
 
-create_pbp_file(
-	TARGET 3dvn
-	TITLE "3DVN"
-	ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/ICON0.png
-	MEMSIZE 1
-	BUILD_PRX
-)
+# PARAM.SFO without MEMSIZE: the standard 24 MB mode. The PSP Go's HOME menu offers
+# "Pause Game" only to programs that leave the extra memory (MEMSIZE=1) alone.
+# VN_PSP_MEMSIZE=1 builds the extra-memory version instead (more room, no Pause Game).
+set(VN_PSP_MEMSIZE 0 CACHE STRING "MEMSIZE in PARAM.SFO (0: standard, Pause Game works)")
+if(VN_PSP_MEMSIZE STREQUAL "0")
+	add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/sfo/PARAM.SFO
+		COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/sfo
+		COMMAND "$ENV{PSPDEV}/bin/mksfoex" -d MEMSIZE=0 "3DVN" ${CMAKE_BINARY_DIR}/sfo/PARAM.SFO
+		VERBATIM)
+	add_custom_target(3dvn_sfo DEPENDS ${CMAKE_BINARY_DIR}/sfo/PARAM.SFO)
+	add_dependencies(3dvn 3dvn_sfo)
+	create_pbp_file(
+		TARGET 3dvn
+		TITLE "3DVN"
+		ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/ICON0.png
+		SFO_PATH ${CMAKE_BINARY_DIR}/sfo/PARAM.SFO
+		BUILD_PRX
+	)
+else()
+	create_pbp_file(
+		TARGET 3dvn
+		TITLE "3DVN"
+		ICON_PATH ${CMAKE_CURRENT_SOURCE_DIR}/ICON0.png
+		MEMSIZE ${VN_PSP_MEMSIZE}
+		BUILD_PRX
+	)
+endif()

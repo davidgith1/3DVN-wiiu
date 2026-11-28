@@ -30,10 +30,12 @@ static intraFont *fonts[SIZES][STYLES];
 static float cap_height[SIZES];   /* pixels of 'H' at the font's own size */
 static int ascent[SIZES], descent[SIZES];
 static int ready = -1;
-/* For characters the Latin fonts lack (the PSP's button symbols, Japanese): the PSP's
-   Japanese font, scaled to the same capital height. */
-static intraFont *alt_font;
-static float alt_cap;
+/* The PSP's button symbols, which the Latin fonts lack, are drawn here (the Japanese font
+   that has them is megabytes: too much for the 24 MB that keeps "Pause Game" possible). */
+static int is_symbol(unsigned code)
+{
+	return code == 0x25CB || code == 0x00D7 || code == 0x25B3 || code == 0x25A1;   /* circle x triangle square */
+}
 
 static const char *const files[SIZES][STYLES] = {
 	{"ltn0.pgf", "ltn2.pgf"},    /* sans, sans italic */
@@ -99,10 +101,6 @@ int pgf_init(void)
 			fonts[size][STYLE_REGULAR]->n_chars, cap_height[size], up, down,
 			fonts[size][STYLE_REGULAR]->texWidth, fonts[size][STYLE_REGULAR]->texHeight);
 	}
-	alt_font = load_font("jpn0.pgf", INTRAFONT_CACHE_MED);
-	const Glyph *h = alt_font != NULL ? glyph_of(alt_font, 'H', NULL) : NULL;
-	alt_cap = h != NULL ? (float)h->height : 0.0f;
-	vn_log("pgf: jpn0.pgf %s (H %.0f px)", alt_font != NULL ? "loaded" : "not found", alt_cap);
 	ready = cap_height[SIZE_LARGE] > 0.0f;
 	return ready;
 }
@@ -142,7 +140,7 @@ int pgf_supports(const char *text)
 		unsigned c = next_code(&p);
 		if (c == '\n' || c == '\r' || c == VN_PGF_ITALIC_ON || c == VN_PGF_ITALIC_OFF) continue;
 		Resolved r;
-		if (!resolve(c, SIZE_LARGE, 0, 1.0f, &r)) return 0;
+		if (!is_symbol(c) && !resolve(c, SIZE_LARGE, 0, 1.0f, &r)) return 0;
 	}
 	return 1;
 }
@@ -159,11 +157,6 @@ static int resolve(unsigned code, int size, int italic, float scale, Resolved *o
 	out->font = font_for(size, italic);
 	out->glyph = glyph_of(out->font, code, &out->id);
 	out->scale = scale;
-	if (out->glyph != NULL) return 1;
-	if (alt_font == NULL || alt_cap <= 0.0f) return 0;
-	out->font = alt_font;
-	out->glyph = glyph_of(alt_font, code, &out->id);
-	out->scale = scale * cap_height[size] / alt_cap;
 	return out->glyph != NULL;
 }
 
@@ -177,7 +170,8 @@ static float advance_of(const char *text, size_t length, int size, float scale, 
 		if (c == VN_PGF_ITALIC_ON) { *italic = 1; continue; }
 		if (c == VN_PGF_ITALIC_OFF) { *italic = 0; continue; }
 		Resolved r;
-		if (resolve(c, size, *italic, scale, &r)) x += (float)r.glyph->advance * 0.25f * r.scale;
+		if (is_symbol(c)) x += cap_height[size] * scale * 1.25f;
+		else if (resolve(c, size, *italic, scale, &r)) x += (float)r.glyph->advance * 0.25f * r.scale;
 	}
 	return x;
 }
@@ -238,6 +232,55 @@ static void put_glyph(SDL_Surface *surface, intraFont *font, unsigned short id, 
 				}
 			}
 			Uint8 *out = pixels + y * surface->pitch + px * 4 + 3;   /* RGBA32: alpha last */
+			Uint8 value = (Uint8)lroundf(a * 255.0f);
+			if (value > *out) *out = value;
+		}
+	}
+}
+
+/* Distance from (px, py) to the segment a-b. */
+static float segment_distance(float px, float py, float ax, float ay, float bx, float by)
+{
+	float dx = bx - ax, dy = by - ay, t = ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy);
+	if (t < 0.0f) t = 0.0f;
+	if (t > 1.0f) t = 1.0f;
+	float ex = ax + t * dx - px, ey = ay + t * dy - py;
+	return sqrtf(ex * ex + ey * ey);
+}
+
+/* A button symbol `side` pixels square, sitting on the baseline at x: outlines about
+   1.3 px wide, anti-aliased by distance. */
+static void put_symbol(SDL_Surface *surface, unsigned code, float x, float baseline, float side)
+{
+	float half = side / 2.0f, cx = x + half, cy = baseline - half, stroke = side < 12.0f ? 0.65f : 0.8f;
+	float corners[3][2] = {{cx, baseline - side}, {x + side, baseline}, {x, baseline}};   /* triangle */
+	for (int py = (int)floorf(baseline - side) - 1; py <= (int)ceilf(baseline) + 1; ++py) {
+		if (py < 0 || py >= surface->h) continue;
+		for (int px = (int)floorf(x) - 1; px <= (int)ceilf(x + side) + 1; ++px) {
+			if (px < 0 || px >= surface->w) continue;
+			float fx = (float)px + 0.5f, fy = (float)py + 0.5f, d;
+			if (code == 0x25CB) {   /* circle */
+				d = fabsf(sqrtf((fx - cx) * (fx - cx) + (fy - cy) * (fy - cy)) - (half - stroke));
+			} else if (code == 0x00D7) {   /* cross */
+				float in = side * 0.12f;
+				d = fminf(segment_distance(fx, fy, x + in, baseline - side + in, x + side - in, baseline - in),
+					segment_distance(fx, fy, x + side - in, baseline - side + in, x + in, baseline - in));
+			} else if (code == 0x25B3) {   /* triangle */
+				d = 1e9f;
+				for (int k = 0; k < 3; ++k) {
+					d = fminf(d, segment_distance(fx, fy, corners[k][0], corners[k][1], corners[(k + 1) % 3][0],
+						corners[(k + 1) % 3][1]));
+				}
+			} else {   /* square */
+				float in = side * 0.08f;
+				float l = x + in, r = x + side - in, t = baseline - side + in, b = baseline - in;
+				d = fminf(fminf(segment_distance(fx, fy, l, t, r, t), segment_distance(fx, fy, r, t, r, b)),
+					fminf(segment_distance(fx, fy, r, b, l, b), segment_distance(fx, fy, l, b, l, t)));
+			}
+			float a = stroke + 0.5f - d;
+			if (a <= 0.0f) continue;
+			if (a > 1.0f) a = 1.0f;
+			Uint8 *out = (Uint8 *)surface->pixels + py * surface->pitch + px * 4 + 3;
 			Uint8 value = (Uint8)lroundf(a * 255.0f);
 			if (value > *out) *out = value;
 		}
@@ -320,6 +363,12 @@ SDL_Surface *pgf_render(const char *text, int pixels, int wrap)
 			unsigned c = next_code(&q);
 			if (c == VN_PGF_ITALIC_ON) { style = 1; continue; }
 			if (c == VN_PGF_ITALIC_OFF) { style = 0; continue; }
+			if (is_symbol(c)) {
+				float side = cap_height[size] * scale;
+				put_symbol(surface, c, x + side * 0.1f, (float)(baseline0 + line * skip), side);
+				x += side * 1.25f;
+				continue;
+			}
 			Resolved r;
 			if (!resolve(c, size, style, scale, &r)) continue;
 			put_glyph(surface, r.font, r.id, x, baseline0 + line * skip, r.scale);

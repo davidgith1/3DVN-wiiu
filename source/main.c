@@ -55,7 +55,11 @@ static float top_w = 400.0f;
 #define SETTINGS_DIR ROOT_DIR "/settings"
 #define PACK_SUFFIX ".3vp"   /* a game packed into one archive: games/<name>.3vp */
 #define MAX_GAMES 32
+#ifdef __PSP__
+#define MAX_TEXTURES 12   /* 24 MB of memory: a scene shows about five images */
+#else
 #define MAX_TEXTURES 32
+#endif
 #define MAX_GALLERY_ITEMS 512
 #define GALLERY_PAGE_SIZE 6
 #define SAVE_SLOTS 15

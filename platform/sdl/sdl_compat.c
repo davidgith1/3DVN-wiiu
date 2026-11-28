@@ -31,6 +31,7 @@
 #include <pspdisplay.h>
 #include <psppower.h>
 #include <psputility.h>
+#include <malloc.h>
 #include <psprtc.h>
 #include <time.h>
 #include "psp_pgf.h"
@@ -45,8 +46,10 @@ static int psp_enter_cross = 1;   /* the system's confirm button: X (1) or O (0)
 /* Memory outside the heap (thread stacks and system modules come from it), for boot.log. */
 void vn_psp_log_memory(const char *where)
 {
-	vn_log("%s: free %u KB, largest block %u KB", where, (unsigned)(sceKernelTotalFreeMemSize() / 1024),
-		(unsigned)(sceKernelMaxFreeMemSize() / 1024));
+	struct mallinfo heap = mallinfo();
+	vn_log("%s: free %u KB, largest block %u KB; heap %u KB, in use %u KB", where,
+		(unsigned)(sceKernelTotalFreeMemSize() / 1024), (unsigned)(sceKernelMaxFreeMemSize() / 1024),
+		(unsigned)(heap.arena / 1024), (unsigned)(heap.uordblks / 1024));
 }
 
 /* Seconds since 1970 (UTC) from the PSP's real-time clock: the C library's time() is not
@@ -461,6 +464,10 @@ void C3D_TexSetFilter(C3D_Tex *tex, GPU_TEXTURE_FILTER_PARAM mag, GPU_TEXTURE_FI
 
 void C3D_TexUploadRGBA(C3D_Tex *tex, const unsigned char *pixels, int width, int height)
 {
+	if (tex->data == NULL) {   /* dropped after the last upload (PSP, see texture_for) */
+		tex->data = calloc((size_t)tex->width * tex->height, 4);
+		if (tex->data == NULL) return;
+	}
 	for (int y = 0; y < height && y < tex->height; ++y) {
 		memcpy((unsigned char *)tex->data + (size_t)y * tex->width * 4, pixels + (size_t)y * width * 4,
 			(size_t)(width < tex->width ? width : tex->width) * 4);
@@ -514,6 +521,12 @@ static SDL_Texture *texture_for(C3D_Tex *tex, int output)
 		SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
 		SDL_UpdateTexture(texture, NULL, pixels, w * 4);
 		handle->texture[output] = texture;
+#ifdef __PSP__
+		/* one output, and SDL keeps its own copy: the pixels are not needed again until the
+		   next upload (which allocates them anew). Halves what an image costs in 24 MB. */
+		free(tex->data);   /* hd_data stays: drawing tells HD images by it (none on the PSP) */
+		tex->data = NULL;
+#endif
 	}
 	return handle->texture[output];
 }
@@ -870,7 +883,11 @@ typedef struct {
 	int w, h;
 	unsigned used;
 } TextCache;
+#ifdef __PSP__
+#define TEXT_CACHE 64   /* 24 MB: a screen needs a few dozen lines */
+#else
 #define TEXT_CACHE 384
+#endif
 static TextCache text_cache[TEXT_CACHE];
 static unsigned text_clock;
 
@@ -1611,6 +1628,14 @@ bool aptMainLoop(void)
 	/* The HOME menu: the system's picture replaces the game's, which sceDisplayIsForeground()
 	   reports. Pause only after the game's own picture was seen on screen, and only while it
 	   then is not, so a call that always answers the same never holds the game. */
+	{   /* memory use, every 15 s, for boot.log */
+		static u64 logged_at;
+		u64 now = SDL_GetTicks64();
+		if (now - logged_at >= 15000) {
+			logged_at = now;
+			vn_psp_log_memory("memory");
+		}
+	}
 	static int seen_foreground;
 	int foreground = sceDisplayIsForeground();
 	if (foreground == 1) seen_foreground = 1;

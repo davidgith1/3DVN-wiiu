@@ -1439,10 +1439,15 @@ static void scan_games(void)
 		char path[320];
 		struct stat info;
 		size_t length = strlen(entry->d_name);
-		if (length > 4 && !strcmp(entry->d_name + length - 4, PACK_SUFFIX)) {
+		if (length > 4 && !strcasecmp(entry->d_name + length - 4, PACK_SUFFIX)) {
 			/* <name>.3vp game archive (skip it if a folder of the same name is also listed) */
 			char name[sizeof(game_names[0])];
 			snprintf(name, sizeof(name), "%.*s", (int)(length - 4), entry->d_name);
+			/* a short FAT name can be listed in capitals ("EVER17.3VP"): the game's name is
+			   in its save files' names, which must match the other consoles' (sync) */
+			int lower = 0;
+			for (const char *c = name; *c; ++c) lower |= *c >= 'a' && *c <= 'z';
+			for (char *c = name; !lower && *c; ++c) *c = (char)tolower((unsigned char)*c);
 			int listed = 0;
 			for (int i = 0; i < game_count; ++i) listed |= !strcmp(game_names[i], name);
 			if (!listed) snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", name);
@@ -2006,7 +2011,7 @@ static int load_slot(int slot)
 	} else if (!gs_state_valid(program, &data->state) || !normalize_save(data)) {
 		problem = "save file is damaged";
 	}
-	if (!problem && config.num[NUM_NVL_ACCUMULATE] && data->event.type == GS_EV_SAY) {
+	if (!problem && (config.num[NUM_NVL_ACCUMULATE] || display_options.nvl) && data->event.type == GS_EV_SAY) {
 		char prefix[GS_NAME_LEN + 3] = "";   /* as the page was written (nvl_names) */
 		if (data->event.speaker[0] && config.num[NUM_NVL_NAMES])
 			snprintf(prefix, sizeof(prefix), "%s: ", data->event.speaker);
@@ -2662,7 +2667,11 @@ static void advance(void)
 			}
 			continue;
 		case GS_EV_SAY:
-			if (config.num[NUM_NVL_ACCUMULATE]) {
+			/* the page: always in NVL display; in ADV only for games built from pieces */
+			if (config.num[NUM_NVL_ACCUMULATE] || display_options.nvl) {
+				/* a game without its own paragraphs (nvl_accumulate 0): each line on a line of
+				   its own, a new page when the next one does not fit */
+				if (!config.num[NUM_NVL_ACCUMULATE] && nvl_page.length > 0) nvl_break_pending = 1;
 				/* a line built from several pieces keeps the name of its first piece (ADV) */
 				if (event.text[0] == '\n' || nvl_page.length == 0 || event.speaker[0]) {
 					snprintf(paragraph_speaker, sizeof(paragraph_speaker), "%s", event.speaker);
@@ -3332,7 +3341,7 @@ static void draw_textbox(void)
 	shown_box_y = by;
 	shown_box_w = bw;
 	shown_box_frame = frame_counter;
-	int accumulating = display_options.nvl && config.num[NUM_NVL_ACCUMULATE];
+	int accumulating = display_options.nvl;   /* NVL display: the page, for every game */
 	int paragraphs = !display_options.nvl && config.num[NUM_NVL_ACCUMULATE];
 	const char *before = NULL;
 	size_t before_length = paragraphs ? paragraph_before(&before) : 0;
@@ -3409,6 +3418,12 @@ static void draw_textbox(void)
 	float width = bw - text_x - right_margin;
 	float scale = (float)n[NUM_TEXT_SIZE] / 100.0f;
 	u32 color = custom && config.has_text ? theme_text() : C2D_Color32(235, 235, 235, 255);
+	if (accumulating && nvl_page.length == 0 && waiting == PLAY_TEXT && event.type == GS_EV_SAY) {
+		/* just switched to NVL in a game whose page is kept only for NVL: start it here */
+		char prefix[GS_NAME_LEN + 3] = "";
+		if (event.speaker[0] && config.num[NUM_NVL_NAMES]) snprintf(prefix, sizeof(prefix), "%s: ", event.speaker);
+		nvl_page_append_dialogue(&nvl_page, prefix, strlen(prefix), event.text, strlen(event.text));
+	}
 	if (accumulating) {
 		draw_nvl_page(bx + text_x, by + text_y, width, bh - text_y - n[NUM_NVL_MARGIN_Y], scale, color);
 		return;
@@ -4128,7 +4143,7 @@ static void draw_top(C3D_RenderTarget *target)
 		if (!bottom_text_active()) {
 			draw_textbox();
 		}
-	} else if (display_options.nvl && config.num[NUM_NVL_ACCUMULATE] && nvl_page.length
+	} else if (display_options.nvl && nvl_page.length
 		&& (waiting == PLAY_TIMER || waiting == PLAY_WAITBG)) {
 		draw_textbox();
 	} else if (waiting == PLAY_TIMER && say_held) {

@@ -126,7 +126,13 @@ typedef struct {
 	void *hd_data;        /* optional higher-resolution pixels drawn in place of data */
 	int hd_w, hd_h;
 	float density_x, density_y;   /* hd pixels per texture pixel */
+	int shrunk;           /* PSP: hd_data is a smaller copy (the GPU's 512 px limit), not HD */
+	int failed;           /* the platform texture could not be made (logged once) */
+	int opaque;           /* every uploaded pixel is opaque (PSP: stored at 16 bits) */
 } C3D_Tex;
+/* Set by the engine: frees images that are not on screen and returns how many. Called when a
+   texture cannot be made (usually memory), which is then tried again at once. */
+extern int (*vn_texture_memory_hook)(void);
 bool C3D_TexInit(C3D_Tex *tex, u16 width, u16 height, GPU_TEXCOLOR format);
 void C3D_TexDelete(C3D_Tex *tex);
 void C3D_TexSetFilter(C3D_Tex *tex, GPU_TEXTURE_FILTER_PARAM mag, GPU_TEXTURE_FILTER_PARAM min);

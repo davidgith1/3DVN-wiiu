@@ -28,6 +28,10 @@
 #include "pack.h"
 #include "ftp.h"
 #include "savefile.h"
+#ifndef VN_SDL   /* 3DS: no boot.log (the SDL platform layer's) */
+#define vn_log(...) ((void)0)
+#define vn_debug(...) ((void)0)
+#endif
 
 /* The default 32 KB stack is too small for the script VM state. */
 u32 __stacksize__ = 256 * 1024;
@@ -1183,6 +1187,27 @@ static int prepare_bgloop(const char *base, const GsBgLoop *next)
 	return 1;
 }
 
+#ifdef VN_SDL
+static unsigned frame_mark;   /* cache_clock when this frame began */
+
+/* vn_texture_memory_hook: when a texture cannot be made, frees the cached images not used in
+   this frame. Images on screen ask for themselves every frame while it is drawn, so none of
+   this frame's are freed. */
+static int free_unused_pictures(void)
+{
+	int freed = 0;
+	for (int i = 0; i < MAX_TEXTURES; ++i) {
+		if (cache[i].picture != NULL && cache[i].last_used <= frame_mark) {
+			free_picture(cache[i].picture);
+			memset(&cache[i], 0, sizeof(cache[i]));
+			++freed;
+		}
+	}
+	vn_debug("low on texture memory: freed %d images", freed);
+	return freed;
+}
+#endif
+
 /* Looks for GAME/folder/name.png, .jpg, then the exact file name; NULL if missing. */
 static Picture *get_picture(const char *folder, const char *name)
 {
@@ -1226,9 +1251,30 @@ static Sprite *find_sprite(const char *name)
 	return NULL;
 }
 
+/* Sprites leaving with the old scene: ones hidden at once in the same script step as a
+   background fade go out with the old background, as one picture, instead of vanishing
+   before it fades (as G-Senjou's bg / black, which redraw the whole screen). */
+static Sprite leaving[MAX_SPRITES];   /* drawn with bg_prev while it fades out */
+static int leaving_count;
+static Sprite hidden_now[MAX_SPRITES];   /* hidden at once since the step began */
+static int hidden_now_count;
+
+static void remember_hidden(const Sprite *sprite)
+{
+	/* the speaker portrait belongs to the text box, not the scene */
+	if (sprite->alpha <= 0.0f || !strcmp(sprite->pos, "face") || hidden_now_count >= MAX_SPRITES) return;
+	hidden_now[hidden_now_count++] = *sprite;
+}
+
 static void apply_event_to_scene(const GsEvent *e)
 {
 	if (e->type == GS_EV_BG) {
+		leaving_count = 0;
+		if (e->seconds > 0.0f && scene.bg[0] != '\0') {
+			memcpy(leaving, hidden_now, sizeof(leaving[0]) * (size_t)hidden_now_count);
+			leaving_count = hidden_now_count;
+		}
+		hidden_now_count = 0;
 		clear_bgloop();
 		snprintf(scene.bg_prev, sizeof(scene.bg_prev), "%s", scene.bg);
 		snprintf(scene.bg, sizeof(scene.bg), "%s", e->asset);
@@ -1292,7 +1338,10 @@ static void apply_event_to_scene(const GsEvent *e)
 			sprite->to = 0.0f;
 			sprite->duration = e->seconds;
 			sprite->elapsed = 0.0f;
-			if (e->seconds <= 0.0f) sprite->active = 0;
+			if (e->seconds <= 0.0f) {
+				remember_hidden(sprite);
+				sprite->active = 0;
+			}
 		}
 	} else if (e->type == GS_EV_HIDE) {
 		Sprite *sprite = find_sprite(e->name);
@@ -1302,6 +1351,7 @@ static void apply_event_to_scene(const GsEvent *e)
 			sprite->duration = e->seconds;
 			sprite->elapsed = 0.0f;
 			if (e->seconds <= 0.0f) {
+				remember_hidden(sprite);
 				sprite->active = 0;
 			}
 		}
@@ -1339,6 +1389,7 @@ static void update_scene(float dt)
 		loop_dt = gs_bg_fade_advance(&scene.bg_elapsed, scene.bg_duration, dt);
 		if (scene.bg_elapsed >= scene.bg_duration) {
 			scene.bg_prev[0] = '\0';
+			leaving_count = 0;
 		}
 	}
 	gs_bgloop_update(&bgloop, loop_dt);
@@ -2046,6 +2097,7 @@ static int load_slot(int slot)
 	say_held = 0;
 	globals_apply();
 	scene = data->scene;
+	leaving_count = hidden_now_count = 0;
 	event = data->event;
 	backlog = data->backlog;
 	nvl_page = loaded_page;
@@ -2295,6 +2347,7 @@ static void start_game(const char *name)
 	audio_stop_music(0.0f);
 	audio_stop_sfx();
 	memset(&scene, 0, sizeof(scene));
+	leaving_count = hidden_now_count = 0;
 	nvl_page_clear(&nvl_page);
 	notice[0] = '\0';
 	snprintf(game_name, sizeof(game_name), "%s", name);
@@ -2406,6 +2459,7 @@ static void start_extras(void)
 	program = extras_program;
 	extras_mode = 1;
 	memset(&scene, 0, sizeof(scene));
+	leaving_count = hidden_now_count = 0;
 	clear_bgloop();
 	audio_stop_music(0.0f);
 	audio_stop_sfx();
@@ -2614,8 +2668,10 @@ static void start_effect(const GsEvent *e)
 /* Runs the script until something needs the player's attention. */
 static void advance(void)
 {
+	hidden_now_count = 0;   /* a new step: earlier hides were shown on their own */
 	for (;;) {
 		gs_next(program, &state, &event);
+		if (event.type != GS_EV_HIDE && event.type != GS_EV_BG) hidden_now_count = 0;
 		if (!extras_mode) globals_sync();
 		if (event.type == GS_EV_SAY) {
 			apply_italics(event.text);
@@ -2784,14 +2840,19 @@ static void cam_apply(float *x, float *y, float width, float height, float *scal
 	(void)width; (void)height;
 }
 
-static void draw_picture(const Picture *picture, float x, float y, float alpha)
+static void draw_picture_z(const Picture *picture, float x, float y, float alpha, float z)
 {
 	float scale;
 	y += cur_hop;
 	cam_apply(&x, &y, (float)picture->width, (float)picture->height, &scale);
 	C2D_ImageTint camtint;
 	C2D_AlphaImageTint(&camtint, alpha);
-	C2D_DrawImageAt(picture->image, x + fx_x, y + fx_y, Z_SPRITE, &camtint, scale, scale);
+	C2D_DrawImageAt(picture->image, x + fx_x, y + fx_y, z, &camtint, scale, scale);
+}
+
+static void draw_picture(const Picture *picture, float x, float y, float alpha)
+{
+	draw_picture_z(picture, x, y, alpha, Z_SPRITE);
 }
 
 static void draw_bg_layer(const char *name, float alpha, float z)
@@ -3186,6 +3247,19 @@ static void draw_scene(void)
 				(TOP_H - picture->height) / 2.0f, Z_BG_LOOP1, &tint, 1.0f, 1.0f);
 		} else {
 			draw_bg_layer(scene.bg, alpha, Z_BG_LOOP1);
+		}
+		/* sprites leaving with the old background: between it and the new one */
+		for (int pass = 0; pass < 2; ++pass)
+		for (int i = 0; i < leaving_count; ++i) {
+			const Sprite *sprite = &leaving[i];
+			size_t asset_len = strlen(sprite->asset);
+			int close_up = asset_len > 2 && !strcmp(sprite->asset + asset_len - 2, "_b");
+			if (close_up != pass) continue;
+			Picture *picture = get_picture("sprites", sprite->asset);
+			if (picture == NULL) continue;
+			float x, y;
+			sprite_origin(sprite->pos, (float)picture->width, (float)picture->height, &x, &y);
+			draw_picture_z(picture, x, y, sprite->alpha, (Z_BG + Z_BG_LOOP1) / 2.0f + 0.001f * (float)pass);
 		}
 	} else if (bgloop.active) {
 		float alpha1, alpha2;
@@ -6918,6 +6992,9 @@ int main(int argc, char **argv)
 	(void)argv;
 #endif
 	gfxInitDefault();
+#ifdef VN_SDL
+	vn_texture_memory_hook = free_unused_pictures;
+#endif
 	cfguInit();
 	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
 	C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
@@ -7134,6 +7211,9 @@ int main(int argc, char **argv)
 #endif
 #ifdef __ANDROID__
 		if (vn_layout_changed()) apply_screen_options();   /* the phone was turned */
+#endif
+#ifdef VN_SDL
+		frame_mark = cache_clock;   /* see free_unused_pictures */
 #endif
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 #ifdef OFF_TV

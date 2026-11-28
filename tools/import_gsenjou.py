@@ -808,15 +808,18 @@ class Converter:
             y = round(sprite[2])
             out(f"show {SLOT_IDS[slot]} {sprite[0]} at {x} {y}")
 
-        def fade_of(args):
-            if "time" in args and args["time"].isdigit() and int(args["time"]) > 0:
-                return f" fade {int(args['time']) / 1000:g}"
-            return ""
+        def fade_of(args, default=0):
+            """ fade SECONDS from time= (ms); `default` when the script gives none."""
+            if "time" in args and args["time"].isdigit():
+                milliseconds = int(args["time"])
+            else:
+                milliseconds = default
+            return f" fade {milliseconds / 1000:g}" if milliseconds > 0 else ""
 
-        def change_bg(storage, args, keep_sprites=False):
+        def change_bg(storage, args, keep_sprites=False, default_ms=0):
             if not keep_sprites:
                 hide_all()
-            out(f"bg {self.assets.background(storage)}{fade_of(args)}")
+            out(f"bg {self.assets.background(storage)}{fade_of(args, default_ms)}")
 
         def slots_of(text):
             slots, index = [], 0
@@ -910,10 +913,12 @@ class Converter:
             pass
         elif command in ("bg", "ev", "bg_mosaic", "ev_mosaic") and "storage" in args:
             keep = "left" in args or "top" in args
-            change_bg(args["storage"], args, keep)
+            # the game's macros fade even without time=: bg / ev through strans (300 ms),
+            # the mosaic ones over 2000 ms (macro.ks)
+            change_bg(args["storage"], args, keep, 2000 if command.endswith("_mosaic") else 300)
         elif command in ("black", "white"):
             hide_all()
-            out(f"bg {command}{fade_of(args)}")
+            out(f"bg {command}{fade_of(args, 300)}")   # strans: 300 ms without time=
         elif command == "hide":
             hide_all()
         elif command in ("chr", "chr_walk", "chr_dash"):

@@ -498,6 +498,22 @@ void C3D_TexSetFilter(C3D_Tex *tex, GPU_TEXTURE_FILTER_PARAM mag, GPU_TEXTURE_FI
 
 void C3D_TexUploadRGBA(C3D_Tex *tex, const unsigned char *pixels, int width, int height)
 {
+	if (tex->shrunk) {   /* new pixels: the smaller copy of the old ones is stale */
+		free(tex->hd_data);
+		tex->hd_data = NULL;
+		tex->shrunk = 0;
+	}
+	tex->failed = 0;
+	tex->opaque = 1;
+	for (int y = 0; y < height && tex->opaque; ++y) {
+		const unsigned char *row = pixels + (size_t)y * width * 4;
+		for (int x = 0; x < width; ++x) {
+			if (row[x * 4 + 3] != 255) {
+				tex->opaque = 0;
+				break;
+			}
+		}
+	}
 	if (tex->data == NULL) {   /* dropped after the last upload (PSP, see texture_for) */
 		tex->data = calloc((size_t)tex->width * tex->height, 4);
 		if (tex->data == NULL) return;
@@ -528,6 +544,75 @@ void C3D_TexUploadHD(C3D_Tex *tex, const unsigned char *pixels, int width, int h
 	tex->dirty = 1;
 }
 
+int (*vn_texture_memory_hook)(void);
+
+/* An SDL texture holding the pixels. PSP: opaque images as BGR565, which is what the screen
+   shows anyway, at half the memory. */
+static SDL_Texture *make_texture(SDL_Renderer *renderer, const void *pixels, int w, int h, int opaque)
+{
+#ifdef __PSP__
+	if (opaque) {
+		void *packed = malloc((size_t)w * h * 2);
+		if (packed == NULL) return NULL;
+		SDL_Texture *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_BGR565, SDL_TEXTUREACCESS_STATIC, w, h);
+		if (texture != NULL) {
+			SDL_ConvertPixels(w, h, SDL_PIXELFORMAT_RGBA32, pixels, w * 4, SDL_PIXELFORMAT_BGR565, packed, w * 2);
+			SDL_UpdateTexture(texture, NULL, packed, w * 2);
+		}
+		free(packed);
+		return texture;
+	}
+#else
+	(void)opaque;
+#endif
+	SDL_Texture *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+	if (texture != NULL) SDL_UpdateTexture(texture, NULL, pixels, w * 4);
+	return texture;
+}
+
+#ifdef __PSP__
+#define PSP_TEXTURE_MAX 512   /* the GPU's limit, in either direction */
+/* Replaces a texture too big for the PSP's GPU with one halved (or quartered...) until it
+   fits, drawn at the same size through the HD path (density below 1). Colours average by
+   alpha, so edges of transparent sprites don't darken. */
+static void psp_shrink_to_fit(C3D_Tex *tex)
+{
+	int f = 2;
+	while (tex->width / f > PSP_TEXTURE_MAX || tex->height / f > PSP_TEXTURE_MAX) f *= 2;
+	int w = tex->width / f, h = tex->height / f;
+	unsigned char *out = malloc((size_t)w * h * 4);
+	if (out == NULL) return;
+	const unsigned char *in = tex->data;
+	for (int y = 0; y < h; ++y) {
+		for (int x = 0; x < w; ++x) {
+			unsigned r = 0, g = 0, b = 0, a = 0;
+			for (int dy = 0; dy < f; ++dy) {
+				const unsigned char *p = in + ((size_t)(y * f + dy) * tex->width + (size_t)x * f) * 4;
+				for (int dx = 0; dx < f; ++dx, p += 4) {
+					r += p[0] * p[3];
+					g += p[1] * p[3];
+					b += p[2] * p[3];
+					a += p[3];
+				}
+			}
+			unsigned char *q = out + ((size_t)y * w + x) * 4;
+			q[0] = a ? (unsigned char)(r / a) : 0;
+			q[1] = a ? (unsigned char)(g / a) : 0;
+			q[2] = a ? (unsigned char)(b / a) : 0;
+			q[3] = (unsigned char)(a / (unsigned)(f * f));
+		}
+	}
+	free(tex->hd_data);
+	tex->hd_data = out;
+	tex->hd_w = w;
+	tex->hd_h = h;
+	tex->density_x = tex->density_y = 1.0f / (float)f;
+	tex->shrunk = 1;
+	free(tex->data);   /* the copy is what gets drawn */
+	tex->data = NULL;
+}
+#endif
+
 static SDL_Texture *texture_for(C3D_Tex *tex, int output)
 {
 	TexHandle *handle = tex->handle;
@@ -543,22 +628,37 @@ static SDL_Texture *texture_for(C3D_Tex *tex, int output)
 		}
 		tex->dirty = 0;
 	}
+#ifdef __PSP__
+	if (handle->texture[output] == NULL && tex->hd_data == NULL && tex->data != NULL
+		&& (w > PSP_TEXTURE_MAX || h > PSP_TEXTURE_MAX)) {
+		psp_shrink_to_fit(tex);
+		pixels = tex->hd_data != NULL ? tex->hd_data : tex->data;
+		w = tex->hd_data != NULL ? tex->hd_w : tex->width;
+		h = tex->hd_data != NULL ? tex->hd_h : tex->height;
+	}
+#endif
 	if (handle->texture[output] == NULL) {
+		if (pixels == NULL) return NULL;
 		SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, tex->linear_filter ? "1" : "0");
-		SDL_Texture *texture = SDL_CreateTexture(outputs[output].renderer, SDL_PIXELFORMAT_RGBA32,
-			SDL_TEXTUREACCESS_STATIC, w, h);
-		if (texture == NULL) {
-			boot_log("%u ms: texture %dx%d for output %d failed: %s", (unsigned)SDL_GetTicks(), w, h,
-				output, SDL_GetError());
+		SDL_Texture *texture = make_texture(outputs[output].renderer, pixels, w, h, tex->opaque);
+		if (texture == NULL && vn_texture_memory_hook != NULL && vn_texture_memory_hook() > 0) {
+			texture = make_texture(outputs[output].renderer, pixels, w, h, tex->opaque);   /* room made */
+		}
+		if (texture == NULL) {   /* tried again next frame: logged once */
+			if (!tex->failed) {
+				tex->failed = 1;
+				boot_log("%u ms: texture %dx%d for output %d failed: %s", (unsigned)SDL_GetTicks(), w, h,
+					output, SDL_GetError());
+			}
 			return NULL;
 		}
+		tex->failed = 0;
 		SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
-		SDL_UpdateTexture(texture, NULL, pixels, w * 4);
 		handle->texture[output] = texture;
 #ifdef __PSP__
 		/* one output, and SDL keeps its own copy: the pixels are not needed again until the
 		   next upload (which allocates them anew). Halves what an image costs in 24 MB. */
-		free(tex->data);   /* hd_data stays: drawing tells HD images by it (none on the PSP) */
+		free(tex->data);   /* hd_data stays: drawing tells it by it (a shrunk copy on the PSP) */
 		tex->data = NULL;
 #endif
 	}

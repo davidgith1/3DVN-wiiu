@@ -35,6 +35,7 @@
 #include <time.h>
 #include "psp_pgf.h"
 int ftp_net_load_modules(void);   /* source/ftp.c */
+int sceImposeGetHomePopup(void);  /* in libpspuser; declared only in pspimpose_driver.h */
 PSP_HEAP_SIZE_KB(-1024);
 /* memory kept outside the heap: thread stacks and the Wi-Fi modules (Sync) come from it;
    without this, libcglue leaves under 1 MB, too little to start Wi-Fi on a real PSP */
@@ -404,7 +405,8 @@ void gfxExit(void)
 	SDL_Quit();
 }
 
-u64 osGetTime(void) { return SDL_GetTicks64(); }
+static u64 paused_ms;   /* time spent with the PSP's HOME menu open, left out of the clock */
+u64 osGetTime(void) { return SDL_GetTicks64() - paused_ms; }
 void *linearAlloc(size_t size) { return malloc(size); }
 void linearFree(void *mem) { free(mem); }
 
@@ -1584,6 +1586,8 @@ static int touch_pressed_now, touch_release_later;
 #define finger_input (!desktop)
 #endif
 
+static SDL_AudioDeviceID audio_device;   /* opened in ndspInit, below */
+
 bool aptMainLoop(void)
 {
 	SDL_Event e;
@@ -1602,6 +1606,22 @@ bool aptMainLoop(void)
 			touch_held = 0;
 			layout_changed = 1;
 		}
+	}
+#endif
+#ifdef __PSP__
+	static int home_check = 1;   /* off if the call answers something other than 0 or 1 (PPSSPP) */
+	int home = home_check ? sceImposeGetHomePopup() : 0;
+	if (home != 0 && home != 1) home_check = 0;
+	if (home == 1) {   /* the HOME menu is open: hold still until it closes */
+		u64 from = SDL_GetTicks64();
+		SDL_PauseAudioDevice(audio_device, 1);
+		while (sceImposeGetHomePopup() == 1 && running) {
+			SDL_PumpEvents();
+			if (SDL_HasEvent(SDL_QUIT)) running = 0;
+			SDL_Delay(50);
+		}
+		SDL_PauseAudioDevice(audio_device, 0);
+		paused_ms += SDL_GetTicks64() - from;
 	}
 #endif
 	while (SDL_PollEvent(&e)) {

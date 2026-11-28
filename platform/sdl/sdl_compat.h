@@ -37,8 +37,13 @@ typedef void (*ThreadFunc)(void *);
    only when main.c says it's needed (menus, choices, title, game list). */
 int vn_desktop_mode(void);
 /* Desktop mode: whether the lower screen shows as an overlay (1); 2 = no overlay, but a
-   panel is up on the main screen (the PC guide) and the wheel scrolls it (vn_wheel_take). */
+   panel is up on the main screen (the PC guide) and the wheel scrolls it (vn_wheel_take);
+   3 = no overlay, a menu on the main screen: the wheel moves through it, right click / Esc
+   go back, and the mouse is the engine's to read (vn_mouse_top). */
 void vn_desktop_overlay(int visible);
+/* Desktop mode 3: the mouse over the main screen, in its units (x 0..its width, y 0..240).
+   Returns 0 when it is elsewhere; `moved`: since the last call, `clicked`: a left click. */
+int vn_mouse_top(float *x, float *y, int *moved, int *clicked);
 /* Mouse wheel notches (fractions too, from fine-grained wheels and touchpads) since the last
    call, in overlay mode 2; positive = towards the user (down the text). */
 float vn_wheel_take(void);

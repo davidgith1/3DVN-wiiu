@@ -1731,6 +1731,26 @@ int vn_single_screen(void)
 }
 
 static float wheel_notches;
+static int mouse_x, mouse_y, mouse_moved, mouse_clicked;   /* window pixels; desktop mode 3 */
+
+int vn_mouse_top(float *x, float *y, int *moved, int *clicked)
+{
+	*moved = mouse_moved;
+	*clicked = mouse_clicked;
+	mouse_moved = mouse_clicked = 0;
+	if (!desktop || overlay_visible != 3) return 0;
+	int ww, wh, ow, oh;   /* window pixels to drawing pixels (they differ on high-DPI screens) */
+	SDL_GetWindowSize(outputs[0].window, &ww, &wh);
+	SDL_GetRendererOutputSize(outputs[0].renderer, &ow, &oh);
+	float px = (float)mouse_x * (ww > 0 ? (float)ow / (float)ww : 1.0f);
+	float py = (float)mouse_y * (wh > 0 ? (float)oh / (float)wh : 1.0f);
+	SDL_Rect place = targets[GFX_TOP].place;
+	if (place.w <= 0 || place.h <= 0 || px < place.x || py < place.y || px >= place.x + place.w || py >= place.y + place.h)
+		return 0;
+	*x = (px - (float)place.x) * (float)targets[GFX_TOP].logical_w / (float)place.w;
+	*y = (py - (float)place.y) * (float)TOP_H / (float)place.h;
+	return 1;
+}
 
 void vn_desktop_overlay(int visible)
 {
@@ -1758,6 +1778,9 @@ static int desktop_event(const SDL_Event *e)
 		return 1;
 	}
 	if (e->type == SDL_MOUSEMOTION) {
+		mouse_x = e->motion.x;
+		mouse_y = e->motion.y;
+		mouse_moved = 1;
 		last_mouse_move = SDL_GetTicks();
 		SDL_ShowCursor(SDL_ENABLE);
 	}
@@ -1765,7 +1788,7 @@ static int desktop_event(const SDL_Event *e)
 		if (overlay_visible == 2) {   /* the PC guide: scrolled smoothly, as far as the wheel turned */
 			float y = e->wheel.preciseY != 0.0f ? e->wheel.preciseY : (float)e->wheel.y;
 			wheel_notches -= e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -y : y;
-		} else if (overlay_visible) mouse_keys |= e->wheel.y > 0 ? KEY_DUP : KEY_DDOWN;
+		} else if (overlay_visible) mouse_keys |= e->wheel.y > 0 ? KEY_DUP : KEY_DDOWN;   /* lists */
 		else mouse_keys |= e->wheel.y > 0 ? KEY_L : KEY_A;
 		return 1;
 	}
@@ -1777,6 +1800,12 @@ static int desktop_event(const SDL_Event *e)
 		if (e->button.button == SDL_BUTTON_LEFT) {
 			if (!overlay_visible) {
 				mouse_keys |= KEY_A;
+				return 1;
+			}
+			if (overlay_visible == 2 || overlay_visible == 3) {   /* a menu on the main screen */
+				mouse_x = e->button.x;
+				mouse_y = e->button.y;
+				mouse_clicked = 1;
 				return 1;
 			}
 			return 0;   /* a touch on the overlay (or nothing, outside it) */

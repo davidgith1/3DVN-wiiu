@@ -3619,6 +3619,22 @@ static void draw_textbox_contents(void)
 #endif
 }
 
+/* PC: the menus on the main screen answer the mouse. Each frame their rows note where they
+   were drawn and which cursor they belong to; the mouse over a row moves that cursor there,
+   a click also chooses it (A). */
+typedef struct {
+	float x, y, w, h;
+	int *cursor, index;
+} HotRow;
+static HotRow hot_rows[40];
+static int hot_count;
+
+static void hot_add(float x, float y, float w, float h, int *cursor, int index)
+{
+	if (hot_count < (int)(sizeof(hot_rows) / sizeof(hot_rows[0])))
+		hot_rows[hot_count++] = (HotRow){x, y, w, h, cursor, index};
+}
+
 static void draw_choices(void)
 {
 	const int *n = config.num;
@@ -3633,6 +3649,7 @@ static void draw_choices(void)
 		int skinned = ui_image(selected ? IMG_CHOICE_SEL : IMG_CHOICE) != NULL;
 		draw_panel(selected ? IMG_CHOICE_SEL : IMG_CHOICE, x, y, width, height,
 			selected ? theme_accent() : theme_panel(235), Z_OVERLAY);
+		hot_add(x, y, width, height, &menu_cursor, index);
 		draw_line(event.choices[index], x + (float)n[NUM_CHOICE_TEXT_X], y + (height - 30.0f * scale) / 2.0f,
 			scale, selected && !skinned ? theme_dark_text() : theme_text(), Z_OVERLAY_TEXT,
 			width - 2.0f * (float)n[NUM_CHOICE_TEXT_X]);
@@ -3820,6 +3837,7 @@ static void draw_game_menu(void)
 		int selected = index == menu_cursor_item;
 		draw_panel(selected ? IMG_ITEM_SEL : IMG_ITEM, 70, y, TOP_W - 140, height,
 			selected ? theme_accent() : theme_panel(215), Z_OVERLAY);
+		hot_add(70, y, TOP_W - 140, height, &menu_cursor_item, index);
 		draw_line(config.labels[menu_items[index]], 82, y + (menu_count > 6 ? 2.0f : 5.0f), menu_count > 6 ? 0.5f : 0.55f,
 			selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(), Z_OVERLAY_TEXT, TOP_W - 164);
 	}
@@ -3917,6 +3935,7 @@ static void draw_options(void)
 		int selected = i == panel_cursor;
 		draw_panel(selected ? IMG_ITEM_SEL : IMG_ITEM, ox + 40, y, 320, 24,
 			selected ? theme_accent() : theme_panel(215), Z_OVERLAY);
+		hot_add(ox + 40, y, 320, 24, &panel_cursor, i);
 		u32 color = selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text();
 		draw_line(labels[i], ox + 52, y + 4, 0.46f, color, Z_OVERLAY_TEXT, 155);
 		const int *volume = volume_field(&display_options, option_id(i));
@@ -3941,6 +3960,7 @@ static void draw_options(void)
 
 static int list_first(int cursor, int total);
 static void draw_list_row(float y, const char *label, int selected);
+
 
 static void draw_glossary(void)
 {
@@ -4079,6 +4099,7 @@ static void draw_title_menu(void)
 	for (int index = 0; index < title_count; ++index) {
 		draw_list_row(first + (float)index * spacing,
 			title_item_label(title_items[index]), index == title_cursor);
+		hot_add(40, first + (float)index * spacing, TOP_W - 80, 22, &title_cursor, index);
 	}
 	draw_line(HINT("D-pad choose   A confirm   B game list"), 40, 224, 0.4f,
 		C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
@@ -4204,6 +4225,7 @@ static void draw_exit_bottom(C3D_RenderTarget *target)
 static void draw_top(C3D_RenderTarget *target)
 {
 	++frame_counter;
+	hot_count = 0;
 	C2D_TargetClear(target, C2D_Color32(0, 0, 0, 255));
 	C2D_SceneBegin(target);
 	C2D_TextBufClear(text_buf);
@@ -4562,6 +4584,7 @@ static void draw_slot_list(void)
 		char label[160];
 		slot_label(slot, label, sizeof(label), 30);
 		draw_list_row(30.0f + (float)(slot - first) * 25.0f, label, slot == panel_cursor);
+		hot_add(40, 30.0f + (float)(slot - first) * 25.0f, TOP_W - 80, 22, &panel_cursor, slot);
 	}
 	char footer[48];
 	snprintf(footer, sizeof(footer), HINT("A select   B back   %d/%d"), panel_cursor + 1, SAVE_SLOTS);
@@ -4581,6 +4604,7 @@ static void draw_quit_confirm(void)
 	int count = quit_choices(labels, actions);
 	for (int index = 0; index < count; ++index) {
 		draw_list_row(104.0f + (float)index * 30.0f, labels[index], index == panel_cursor);
+		hot_add(40, 104.0f + (float)index * 30.0f, TOP_W - 80, 22, &panel_cursor, index);
 	}
 	draw_line(HINT("D-pad choose   A confirm   B keep playing"), 40, 224, 0.4f, C2D_Color32(150, 170, 165, 255),
 		Z_OVERLAY_TEXT, 0.0f);
@@ -7101,6 +7125,21 @@ int main(int argc, char **argv)
 		hidScanInput();
 		u32 down = hidKeysDown();
 		u32 repeat = hidKeysDownRepeat();
+#if defined(VN_SDL) && !defined(__ANDROID__) && !defined(__WIIU__) && !defined(__PSP__)
+		{   /* PC: the mouse over a menu row on the main screen selects it; a click chooses it */
+			float mx, my;
+			int moved, clicked;
+			if (vn_mouse_top(&mx, &my, &moved, &clicked)) {
+				for (int i = 0; i < hot_count; ++i) {
+					const HotRow *row = &hot_rows[i];
+					if (mx < row->x || my < row->y || mx >= row->x + row->w || my >= row->y + row->h) continue;
+					if (moved || clicked) *row->cursor = row->index;
+					if (clicked) down |= KEY_A;
+					break;
+				}
+			}
+		}
+#endif
 #ifdef OFF_TV
 		if (down & KEY_SELECT) {
 			off_tv = !off_tv;
@@ -7282,8 +7321,19 @@ int main(int argc, char **argv)
 				|| (panel == PANEL_SYNC && sync_step == SYNC_ADDRESS);   /* the keypad */
 		}
 #endif
-		if (panel == PANEL_GUIDE && guide_on_main) lower_screen_shown = 0;
-		vn_desktop_overlay(panel == PANEL_GUIDE && guide_on_main ? 2 : lower_screen_shown);
+		int menu_on_main = 0;
+#if !defined(__ANDROID__) && !defined(VN_NO_TOUCH)
+		/* PC: the menus, slots, options, choices, backlog... are on the main screen and answer
+		   the mouse (hot_rows); the overlay only where its controls exist nowhere else (the
+		   game list, Sync Saves, the gallery) */
+		if (lower_screen_shown && !(mode == MODE_SELECT || mode == MODE_ERROR || panel == PANEL_SYNC
+			|| waiting == PLAY_GALLERY || (mode == MODE_PLAY && touch_layout_active()))) {
+			lower_screen_shown = 0;
+			menu_on_main = 1;
+		}
+#endif
+		if (panel == PANEL_GUIDE && guide_on_main) lower_screen_shown = menu_on_main = 0;
+		vn_desktop_overlay(panel == PANEL_GUIDE && guide_on_main ? 2 : lower_screen_shown ? 1 : menu_on_main ? 3 : 0);
 #endif
 #ifdef __ANDROID__
 		if (vn_layout_changed()) apply_screen_options();   /* the phone was turned */

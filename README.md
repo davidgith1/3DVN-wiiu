@@ -1,6 +1,6 @@
 # 3DVN
 
-> **3DVN-wiiu.** This fork of [baxoik/3DVN](https://github.com/baxoik/3DVN) brings the engine to the **Wii U**, **Android** and PC, alongside the 3DS, and adds what's needed to play long voiced novels such as G-Senjou no Maou and Ever17 comfortably. See [platform/README.md](platform/README.md) for building and installing on Wii U and PC, and [platform/android/README.md](platform/android/README.md) for Android.
+> **3DVN-wiiu.** This fork of [baxoik/3DVN](https://github.com/baxoik/3DVN) brings the engine to the **Wii U**, **Android**, PC and (in progress) the **PSP**, alongside the 3DS, and adds what's needed to play long voiced novels such as G-Senjou no Maou and Ever17 comfortably. See [platform/README.md](platform/README.md) for building and installing on Wii U, PC and PSP, and [platform/android/README.md](platform/android/README.md) for Android.
 >
 > **Wii U**
 > - TV + GamePad: the scene on the TV at 1080p (or 720p), controls, menus, save slots, backlog and choices as touch buttons on the GamePad at its full resolution. Optional wide TV layout (text box and menus use the full 16:9 width; pictures keep their shape).

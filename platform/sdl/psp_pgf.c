@@ -23,6 +23,11 @@
 unsigned short intraFontGetID(intraFont *font, cccUCS2 ucs);
 int intraFontGetBMP(intraFont *font, unsigned short id, unsigned char glyphtype);
 void vn_log(const char *format, ...);
+#ifdef VN_DEBUG
+#define vn_debug(...) vn_log(__VA_ARGS__)
+#else
+#define vn_debug(...) ((void)0)
+#endif
 
 enum { STYLE_REGULAR, STYLE_ITALIC, STYLES };
 enum { SIZE_LARGE, SIZE_SMALL, SIZES };
@@ -97,7 +102,7 @@ int pgf_init(void)
 		}
 		ascent[size] = up;
 		descent[size] = down;
-		vn_log("pgf: %s: %u chars, H %.0f px, ascent %d, descent %d, texture %ux%u", files[size][STYLE_REGULAR],
+		vn_debug("pgf: %s: %u chars, H %.0f px, ascent %d, descent %d, texture %ux%u", files[size][STYLE_REGULAR],
 			fonts[size][STYLE_REGULAR]->n_chars, cap_height[size], up, down,
 			fonts[size][STYLE_REGULAR]->texWidth, fonts[size][STYLE_REGULAR]->texHeight);
 	}

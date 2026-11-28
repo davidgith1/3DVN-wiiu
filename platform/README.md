@@ -143,6 +143,66 @@ would change; a mounted SD card folder works in place of either console. The gam
 have the same name on both (`games/<name>.3vp`). PC saves use a different layout and are
 not shared.
 
+## PSP (`psp-port` branch, in progress)
+
+Needs a PSP with custom firmware (any that runs homebrew from `PSP/GAME/`, e.g. ARK-4 or
+6.61 PRO-C / LME), or PPSSPP. Built with [pspdev](https://github.com/pspdev/pspdev):
+
+```sh
+psp-cmake -S platform/psp -B build-psp && cmake --build build-psp   # -> build-psp/EBOOT.PBP
+platform/psp/make_release.sh 1.2.0                                 # -> release/3dvn-psp-1.2.0.zip
+```
+
+**Install:** unzip the release to the memory stick's root. That gives `PSP/GAME/3DVN/` with
+`EBOOT.PBP`, `font.ttf` (DejaVu Sans, used for characters the PSP's own fonts lack), the
+license texts and an empty `games/`. Games go in `PSP/GAME/3DVN/games/`. Saves and settings
+go in `saves/` and `settings/` next to it.
+
+**Games:** use the **3DS** packs (`<name>.3vp` built with `--exclude hd`). The HD packs for
+PC / Wii U don't fit in memory. For Sync Saves, name each pack exactly as on your other
+consoles, e.g. `g-senjou-no-maou.3vp`, and use the same build of the game: saves carry a
+fingerprint of the game's script.
+
+**Screen:** the scene and text fill the 480x272 screen. Menus, save slots, the backlog and
+choices appear over it when needed. Text is drawn with the PSP's own fonts.
+
+**Buttons** follow the system's confirm button setting (○ or ✕):
+
+| | |
+| --- | --- |
+| confirm (○ / ✕) | next line, confirm |
+| back (✕ / ○) | hide / show the text box; back in menus |
+| △ or START | game menu (START also backs out of menus) |
+| □ | auto mode on / off |
+| L | backlog |
+| R | hold to fast-forward |
+| SELECT | quit to the game list |
+| D-pad / analog stick | move the cursor |
+| HOME | the system menu: Pause Game (PSP Go) or Quit Game. Your place is kept either way |
+
+**Sync Saves** uses the PSP's **first saved network connection** (System Settings → Network
+Settings → Infrastructure Mode, connection 1), joined without a dialog. Enter the server's
+address on the keypad. A user and password can be set in `settings/sync.cfg`.
+Turn the WLAN switch on first.
+
+**Memory:** the default build uses the standard 24 MB mode, so the PSP Go's HOME menu offers
+Pause Game. `-DVN_PSP_MEMSIZE=1` builds the extra-memory version for PSP-2000 and later
+(more room for big games, no Pause Game).
+
+**Movies** (`video/*.3vv`, e.g. Higurashi's opening) play.
+
+**`boot.log`** (in the app folder, on every SDL platform) appears only when something went
+wrong: a damaged archive, missing fonts, a failed sync or Wi-Fi join. Attach it to bug
+reports. A diagnostics build (`-DVN_DEBUG=ON` with CMake, `VN_DEBUG=1` with `Makefile.pc`)
+also logs start-up details, slow frames and slow loads, and on consoles reads an
+`autotest.txt` test script. Releases are built without it.
+
+## Sync is plain FTP (all platforms)
+
+Sync Saves talks to the server over unencrypted FTP: saves, the user name and the password
+cross the network in plain text. Use it on your home network only, and don't reuse a
+password you use elsewhere.
+
 ## Unattended tests (PC and Wii U)
 
 If `VN_SCRIPT=<file>` is set (or `<root>/autotest.txt` exists), the platform layer

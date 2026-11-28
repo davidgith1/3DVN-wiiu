@@ -199,6 +199,12 @@ static void place_targets(void)
 }
 
 /* Start-up trace in <ROOT_DIR>/boot.log, for diagnosing a console or emulator that shows nothing. */
+static void boot_log(const char *format, ...);
+#ifdef VN_DEBUG
+#define boot_debug(...) boot_log(__VA_ARGS__)
+#else
+#define boot_debug(...) ((void)0)
+#endif
 static void boot_log(const char *format, ...)
 {
 	static FILE *file;
@@ -265,7 +271,10 @@ void gfxInitDefault(void)
 		if (sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_BUTTON_SWAP, &swap) == 0) psp_enter_cross = swap == 1;
 	}
 #endif
-	boot_log("3DVN SDL start, root %s", ROOT_DIR);
+#ifndef VN_DEBUG
+	remove(ROOT_DIR "/boot.log");   /* written again only if this run hits a problem */
+#endif
+	boot_debug("3DVN SDL start, root %s", ROOT_DIR);
 #ifdef __PSP__
 	{   /* local time as the PSP's settings have it (time zone, daylight saving) */
 		int zone = 0, summer = 0;
@@ -276,9 +285,11 @@ void gfxInitDefault(void)
 		snprintf(tz, sizeof(tz), "LOC%c%d:%02d", east > 0 ? '-' : '+', abs(east) / 60, abs(east) % 60);
 		setenv("TZ", tz, 1);
 		tzset();
-		boot_log("clock: time() %lld, rtc %lld, TZ %s", (long long)time(NULL), (long long)vn_psp_time(), tz);
+		boot_debug("time zone %s", tz);
 	}
+#ifdef VN_DEBUG
 	vn_psp_log_memory("start");
+#endif
 #endif
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
@@ -287,7 +298,7 @@ void gfxInitDefault(void)
 		exit(1);
 	}
 	TTF_Init();
-	boot_log("SDL_Init ok, video driver %s", SDL_GetCurrentVideoDriver());
+	boot_debug("SDL_Init ok, video driver %s", SDL_GetCurrentVideoDriver());
 	Uint32 renderer_flags = SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE | SDL_RENDERER_PRESENTVSYNC;
 	if (getenv("VN_SOFTWARE_RENDERER") != NULL) {
 		renderer_flags = SDL_RENDERER_SOFTWARE | SDL_RENDERER_TARGETTEXTURE;
@@ -301,7 +312,7 @@ void gfxInitDefault(void)
 	for (int d = 0; d < SDL_GetNumVideoDisplays(); ++d) {
 		SDL_DisplayMode mode;
 		if (SDL_GetDesktopDisplayMode(d, &mode) == 0) {
-			boot_log("display %d: %dx%d", d, mode.w, mode.h);
+			boot_debug("display %d: %dx%d", d, mode.w, mode.h);
 			if (d == 0 && mode.w >= 1920 && mode.h >= 1080) {
 				tv_w = 1920;
 				tv_h = 1080;
@@ -387,7 +398,7 @@ void gfxInitDefault(void)
 				SDL_RENDERER_SOFTWARE | SDL_RENDERER_TARGETTEXTURE);
 		}
 		SDL_GetWindowSize(outputs[i].window, &outputs[i].width, &outputs[i].height);
-		boot_log("output %d: %dx%d, renderer %s", i, outputs[i].width, outputs[i].height,
+		boot_debug("output %d: %dx%d, renderer %s", i, outputs[i].width, outputs[i].height,
 			outputs[i].renderer != NULL ? "ok" : SDL_GetError());
 		SDL_SetRenderDrawBlendMode(outputs[i].renderer, SDL_BLENDMODE_BLEND);
 	}
@@ -413,10 +424,7 @@ void gfxInitDefault(void)
 #endif
 	}
 	place_targets();
-#ifdef __PSP__
-	vn_psp_log_memory("video ready");
-#endif
-	boot_log("targets ready: top %p, bottom %p, window %s", (void *)targets[0].texture, (void *)targets[1].texture,
+	boot_debug("targets ready: top %p, bottom %p, window %s", (void *)targets[0].texture, (void *)targets[1].texture,
 		SDL_GetPixelFormatName(SDL_GetWindowPixelFormat(outputs[0].window)));
 	for (int i = 0; i < SDL_NumJoysticks(); ++i) {
 		if (SDL_IsGameController(i)) SDL_GameControllerOpen(i);
@@ -615,7 +623,7 @@ C2D_Font C2D_FontLoadSystem(CFG_Region region)
 	void *data = NULL;
 	uint32_t size = 0;
 	if (OSGetSharedData(OS_SHAREDDATATYPE_FONT_STANDARD, 0, &data, &size) && data != NULL) {
-		boot_log("system font %u bytes", (unsigned)size);
+		boot_debug("system font %u bytes", (unsigned)size);
 		C2D_Font font = calloc(1, sizeof(*font));
 		font->data = NULL;   /* system memory, not ours to free */
 		font->size = size;
@@ -625,7 +633,8 @@ C2D_Font C2D_FontLoadSystem(CFG_Region region)
 	}
 	/* No system font available (e.g. some emulators): use one from the SD card. */
 	C2D_Font sd_font = C2D_FontLoad(ROOT_DIR "/font.ttf");
-	boot_log("no system font; font.ttf %s", sd_font != NULL ? "loaded" : "missing");
+	if (sd_font == NULL) boot_log("no system font, and no font.ttf");
+	else boot_debug("no system font; font.ttf loaded");
 	return sd_font;
 #else
 	const char *candidates[] = {getenv("VN_FONT"), "font.ttf",
@@ -1250,11 +1259,18 @@ void C3D_FrameEnd(u8 flags)
 	/* Hold to 60 frames per second when the renderer has no vsync (e.g. off-screen tests). */
 	static Uint64 last;
 	Uint64 now = SDL_GetTicks64();
+#ifdef VN_DEBUG
 	static int slow_logged;
-	if (last != 0 && now - last > 50 && slow_logged < 300) {   /* diagnosing hitches on console */
+#ifdef __PSP__
+	const int slow_log_limit = 40;   /* each boot.log line is a memory stick write here */
+#else
+	const int slow_log_limit = 300;
+#endif
+	if (last != 0 && now - last > 50 && slow_logged < slow_log_limit) {   /* diagnosing hitches on console */
 		++slow_logged;
 		boot_log("%u ms: slow frame %u ms (%s)", (unsigned)now, (unsigned)(now - last), frame_note);
 	}
+#endif
 	if (last != 0 && now - last < 16) SDL_Delay((Uint32)(16 - (now - last)));
 	last = SDL_GetTicks64();
 }
@@ -1267,6 +1283,13 @@ static touchPosition touch_pos;
 static int touch_held;
 
 /* Scripted input for unattended tests (VN_SCRIPT=file, VN_SHOTS=dir); PC builds only. */
+/* The test script reader: PC builds (the test scripts use it) and VN_DEBUG builds. Left out
+   of console and phone releases, where a stray autotest.txt would press buttons. */
+#if defined(VN_DEBUG) || !(defined(__WIIU__) || defined(__ANDROID__) || defined(__PSP__))
+#define VN_TEST_SCRIPT 1
+#else
+#define VN_TEST_SCRIPT 0
+#endif
 static FILE *script_file;
 static int script_wait, script_hold_frames;
 static u32 script_keys;
@@ -1299,7 +1322,8 @@ static u32 script_step(void)
 {
 	if (script_release_frames > 0 && --script_release_frames == 0) SDL_PushEvent(&script_release);
 	static int no_script, frames;
-	if (++frames == 60) boot_log("60 frames rendered");
+	if (++frames == 60) boot_debug("60 frames rendered");
+	if (!VN_TEST_SCRIPT) return 0;
 	if (script_file == NULL) {
 		if (no_script) return 0;
 		/* VN_SCRIPT, or <ROOT_DIR>/autotest.txt (lets a console or emulator run a test). */
@@ -1654,18 +1678,11 @@ bool aptMainLoop(void)
 	/* The HOME menu: the system's picture replaces the game's, which sceDisplayIsForeground()
 	   reports. Pause only after the game's own picture was seen on screen, and only while it
 	   then is not, so a call that always answers the same never holds the game. */
-	{   /* memory use, every 15 s, for boot.log */
-		static u64 logged_at;
-		u64 now = SDL_GetTicks64();
-		if (now - logged_at >= 15000) {
-			logged_at = now;
-			vn_psp_log_memory("memory");
-		}
-	}
 	if (psp_resumed) {   /* awake again: the archive's file handle is dead */
 		psp_resumed = 0;
 		int reopened = pack_reopen();
-		vn_log("resumed: archive %s", reopened ? "reopened" : "could not be reopened");
+		if (reopened) vn_debug("resumed: archive reopened");
+		else vn_log("resumed: the game archive could not be reopened");
 	}
 	static int seen_foreground;
 	int foreground = sceDisplayIsForeground();
@@ -1680,7 +1697,7 @@ bool aptMainLoop(void)
 		}
 		SDL_PauseAudioDevice(audio_device, 0);
 		paused_ms += SDL_GetTicks64() - from;
-		vn_log("HOME menu: paused %u ms", (unsigned)(SDL_GetTicks64() - from));
+		vn_debug("HOME menu: paused %u ms", (unsigned)(SDL_GetTicks64() - from));
 	}
 #endif
 	while (SDL_PollEvent(&e)) {
@@ -1992,7 +2009,6 @@ static int thread_main(void *data)
 	   time between threads, so a background thread must be lower than the main one: it then
 	   runs whenever the main thread waits (for the next frame, for a file). */
 	if (t->prio > 0x30) SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
-	vn_log("thread: started (prio %d)", t->prio);
 #endif
 	t->entry(t->arg);
 	return 0;

@@ -32,12 +32,36 @@ licenses. No game content is included anywhere in this repository or its release
   Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org).
   All rights reserved.
 
-## PSP build (in progress, `psp-port` branch)
+## PSP build (`psp-port` branch)
+
+Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licenses/` folder
+(copied from the pspdev toolchain by `platform/psp/make_release.sh`).
 
 - **Tremor** (`third_party/tremor/`, Xiph.Org's integer Ogg Vorbis decoder): BSD license,
   Copyright (c) 2002, Xiph.org Foundation. Full text in `third_party/tremor/COPYING`.
-- **libogg** (pspdev, linked): BSD license, Copyright (c) 2002, Xiph.org Foundation.
-- **SDL2** (pspdev): zlib license.
+- **libogg** (pspdev): BSD license, Copyright (c) 2002, Xiph.org Foundation.
+- **SDL2** and **SDL2_ttf** (pspdev ports): zlib license.
+  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>.
+- **FreeType** (through SDL2_ttf): FreeType License (FTL).
+  Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org).
+  All rights reserved.
+- **HarfBuzz** (through SDL2_ttf): "Old MIT" license, Copyright © 2010-2022 Google, Inc. and
+  the other holders listed in its COPYING file.
+- **libpng**: PNG Reference Library License v2, Copyright (c) 1995-2025 The PNG Reference
+  Library Authors.
+- **zlib**: zlib license, (C) 1995-2024 Jean-loup Gailly and Mark Adler.
+- **bzip2** / libbzip2: BSD-style license, copyright (C) 1996-2010 Julian R Seward.
+- **intraFont** by BenHur (pspdev, used by `platform/sdl/psp_pgf.c` to draw with the PSP's
+  own fonts): Creative Commons Attribution-ShareAlike 3.0
+  (https://creativecommons.org/licenses/by-sa/3.0/). The fonts themselves are read from the
+  console's flash and are not included.
+- **PSPSDK**: BSD license, Copyright (c) 2005 adresd, Marcus R. Brown, James Forshaw,
+  John Kelley, Jesper Svennevid.
+- **newlib** (the C library): BSD and similar licenses, Copyright (c) 1994-2009 Red Hat, Inc.
+  and others (see `COPYING.NEWLIB`).
+- **DejaVu Sans** (`font.ttf` in the release, the fallback for characters the PSP fonts lack):
+  Bitstream Vera Fonts license with DejaVu changes in the public domain; Arev glyphs
+  (c) Tavmjong Bah. Full text in the release as `font-LICENSE.txt`.
 
 ## Tools
 
@@ -50,7 +74,7 @@ licenses. No game content is included anywhere in this repository or its release
 - **pyftpdlib** 2.0.1 (MIT), installed by its Dockerfile when you build the image, on the
   official Python image (PSF license). Neither is included in this repository.
 
-## zlib license (SDL2, SDL2_ttf, libctru, citro2d, citro3d, wut)
+## zlib license (SDL2, SDL2_ttf, zlib, libctru, citro2d, citro3d, wut)
 
     This software is provided 'as-is', without any express or implied warranty. In no event
     will the authors be held liable for any damages arising from the use of this software.

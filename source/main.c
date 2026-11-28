@@ -1055,13 +1055,13 @@ static Picture *load_picture_timed(const char *path);
 
 static Picture *load_picture(const char *path)
 {
-#ifdef VN_SDL
+#if defined(VN_SDL) && defined(VN_DEBUG)   /* slow loads in boot.log */
 	u32 started = now_ms();
 	Picture *picture = load_picture_timed(path);
 	u32 took = now_ms() - started;
 	if (took > 30) {
 		size_t root = strlen(game_dir);
-		vn_log("load %u ms: %s", (unsigned)took, strncmp(path, game_dir, root) ? path : path + root);
+		vn_debug("load %u ms: %s", (unsigned)took, strncmp(path, game_dir, root) ? path : path + root);
 	}
 	return picture;
 #else
@@ -1413,7 +1413,7 @@ static void play_audio_event(const GsEvent *e, int is_music)
 	}
 #ifdef VN_SDL
 	u32 took = now_ms() - started;
-	if (took > 30) vn_log("audio %u ms: %s", (unsigned)took, e->asset);
+	if (took > 30) vn_debug("audio %u ms: %s", (unsigned)took, e->asset);
 #endif
 	if (ok) {
 		if (is_music) {
@@ -5172,10 +5172,9 @@ static Thread connect_thread;
 static void sync_connect_worker(void *arg)
 {
 	SyncConnectJob *job = arg;
-	vn_log("sync: connecting to %s", job->address);
 	job->ok = sync_connect_to(&job->ftp, job->address, job->user, job->password, job->message,
 		sizeof(job->message)) == 0;
-	vn_log("sync: connect %s %s", job->ok ? "ok" : "failed:", job->ok ? "" : job->message);
+	if (!job->ok) vn_log("sync: %s", job->message);
 	__atomic_store_n(&job->finished, 1, __ATOMIC_RELEASE);
 }
 
@@ -5183,9 +5182,7 @@ static int sync_connect_start(int work)
 {
 	if (connect_job != NULL) return 0;   /* a cancelled attempt is still giving up */
 #ifdef __PSP__
-	vn_psp_log_memory("sync: starting");
-	ftp_net_load_modules();
-	vn_psp_log_memory("sync: modules loaded");
+	ftp_net_load_modules();   /* normally loaded at start-up already */
 #endif
 	SyncConnectJob *job = calloc(1, sizeof(*job));
 	if (job == NULL) return 0;
@@ -5205,7 +5202,6 @@ static int sync_connect_start(int work)
 		sync_step = work == WORK_SCAN ? SYNC_ADDRESS : SYNC_DONE;
 		return 1;
 	}
-	vn_log("sync: thread created");
 	connect_job = job;
 	return 1;
 }
@@ -5398,7 +5394,6 @@ static void sync_connect_poll(void)
 	threadFree(connect_thread);
 	connect_thread = NULL;
 	connect_job = NULL;
-	vn_log("sync: connect thread done%s", job->cancelled ? " (cancelled)" : "");
 	if (job->cancelled) {
 		if (job->ok) {
 			ftp_close(&job->ftp);
@@ -5481,9 +5476,7 @@ static void sync_input(u32 down, u32 repeat)
 	touchPosition touch;
 	if (sync_step == SYNC_WORKING) {
 		int connecting = connect_job != NULL && !connect_job->cancelled;
-		if (down) vn_log("sync: keys %08x while working (connecting %d)", (unsigned)down, connecting);
 		if (down & KEY_B) {   /* cancel: only while connecting (never halfway through writing saves) */
-			vn_log("sync: cancel pressed (connecting %d)", connecting);
 			if (connecting) {
 				connect_job->cancelled = 1;
 			} else if (sync_work == WORK_NONE) {

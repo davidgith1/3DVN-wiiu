@@ -20,4 +20,10 @@ target_include_directories(main PRIVATE ${ENGINE}/platform/sdl/include ${ENGINE}
 # games, saves and settings: <app files>/3dvn (the app starts in its files folder)
 target_compile_definitions(main PRIVATE VN_SDL ROOT_DIR="./3dvn")
 target_compile_options(main PRIVATE -O2 -Wall -Wno-format-truncation)
+# VN_DEBUG=ON: full boot.log (start-up details, slow frames and loads) and the autotest.txt
+# test reader, for chasing problems on the device. Off for releases: boot.log only on failures.
+option(VN_DEBUG "Diagnostics build" OFF)
+if(VN_DEBUG)
+	target_compile_definitions(main PRIVATE VN_DEBUG)
+endif()
 target_link_libraries(main PRIVATE SDL2::SDL2 SDL2_ttf::SDL2_ttf m log)

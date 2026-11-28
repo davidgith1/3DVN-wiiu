@@ -61,6 +61,13 @@ void vn_frame_note(const char *note);
 /* The next C2D_DrawText shows only `width` units of the text from the left (> 0). */
 void vn_clip_next_text(float width);
 void vn_log(const char *format, ...);
+/* Routine and timing lines: only in VN_DEBUG builds. Release builds log failures only, so
+   boot.log exists only when something went wrong. */
+#ifdef VN_DEBUG
+#define vn_debug(...) vn_log(__VA_ARGS__)
+#else
+#define vn_debug(...) ((void)0)
+#endif
 int vn_single_screen(void);
 int vn_battery_percent(void);
 

@@ -13,6 +13,12 @@ add_executable(3dvn ${ENGINE_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/../sdl/sdl_com
 target_compile_definitions(3dvn PRIVATE VN_SDL STBI_NO_THREAD_LOCALS ROOT_DIR="fs:/vol/external01/wiiu/3dvn")
 target_include_directories(3dvn PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdl/include ${CMAKE_CURRENT_SOURCE_DIR}/../../source)
 target_compile_options(3dvn PRIVATE -O2 -Wall)
+# VN_DEBUG=ON: full boot.log (start-up details, slow frames and loads) and the autotest.txt
+# test reader, for chasing problems on the device. Off for releases: boot.log only on failures.
+option(VN_DEBUG "Diagnostics build" OFF)
+if(VN_DEBUG)
+	target_compile_definitions(3dvn PRIVATE VN_DEBUG)
+endif()
 target_link_libraries(3dvn PkgConfig::SDL m)
 
 wut_create_rpx(3dvn)

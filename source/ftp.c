@@ -35,9 +35,9 @@ static u32 *soc_buffer;
 #include <psputility_netmodules.h>
 #include <psputility_modules.h>
 #include <pspwlan.h>
-#define PSP_JOIN_SECONDS 15
+#define PSP_JOIN_SECONDS 15   /* scanning, joining and DHCP take a few seconds on a PSP */
 void vn_log(const char *format, ...);   /* boot.log (platform/sdl) */
-#define NET_TRACE(...) vn_log(__VA_ARGS__)   /* scanning, joining and DHCP take a few seconds on a PSP */
+#define NET_TRACE(...) vn_log(__VA_ARGS__)   /* failures only, for boot.log */
 static int psp_modules_loaded, psp_net_up;
 static int psp_switch_off;   /* the last start failed because the WLAN switch is off */
 
@@ -51,13 +51,12 @@ int ftp_net_load_modules(void)
 {
 	if (psp_modules_loaded) return 0;
 	int common = sceUtilityLoadModule(PSP_MODULE_NET_COMMON);
-	NET_TRACE("net: load common %08x", (unsigned)common);
 	int inet = sceUtilityLoadModule(PSP_MODULE_NET_INET);
-	NET_TRACE("net: load inet %08x", (unsigned)inet);
 	if (common < 0 || inet < 0) {   /* 0x80111102: already loaded, fine */
 		int old_common = sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
 		int old_inet = sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
-		NET_TRACE("net: load (2.x) %08x %08x", (unsigned)old_common, (unsigned)old_inet);
+		NET_TRACE("net: Wi-Fi modules %08x %08x, 2.x %08x %08x", (unsigned)common, (unsigned)inet,
+			(unsigned)old_common, (unsigned)old_inet);
 	}
 	psp_modules_loaded = 1;
 	return 0;
@@ -66,12 +65,13 @@ int ftp_net_load_modules(void)
 static int psp_net_start(void)
 {
 	psp_switch_off = sceWlanGetSwitchState() == 0;
-	NET_TRACE("net: wlan switch %s", psp_switch_off ? "off" : "on");
 	if (psp_switch_off) return -1;   /* checked first: with it off, starting Wi-Fi only waits */
 	ftp_net_load_modules();   /* normally done already, on the main thread */
 	int result = sceNetInit(128 * 1024, 42, 4 * 1024, 42, 4 * 1024);
-	NET_TRACE("net: sceNetInit %08x", (unsigned)result);
-	if (result < 0) return -1;
+	if (result < 0) {
+		NET_TRACE("net: sceNetInit failed %08x", (unsigned)result);
+		return -1;
+	}
 	if (sceNetInetInit() < 0) {
 		sceNetTerm();
 		return -1;
@@ -84,19 +84,23 @@ static int psp_net_start(void)
 	}
 	psp_net_up = 1;
 	result = sceNetApctlConnect(1);
-	NET_TRACE("net: apctl connect %08x", (unsigned)result);
-	if (result < 0) return -1;
-	int joining = 0, last_state = -1;
+	if (result < 0) {
+		NET_TRACE("net: no saved connection to join (%08x)", (unsigned)result);
+		return -1;
+	}
+	int joining = 0;
 	for (int waited = 0; waited < PSP_JOIN_SECONDS * 10; ++waited) {
 		int state = PSP_NET_APCTL_STATE_DISCONNECTED;
 		if (sceNetApctlGetState(&state) < 0) return -1;
-		if (state != last_state) NET_TRACE("net: wifi state %d", state);
-		last_state = state;
 		if (state == PSP_NET_APCTL_STATE_GOT_IP) return 0;
 		if (state != PSP_NET_APCTL_STATE_DISCONNECTED) joining = 1;
-		else if (joining) return -1;   /* tried and gave up (wrong key, out of range) */
+		else if (joining) {   /* tried and gave up (wrong key, out of range) */
+			NET_TRACE("net: joining Wi-Fi failed");
+			return -1;
+		}
 		sceKernelDelayThread(100 * 1000);
 	}
+	NET_TRACE("net: joining Wi-Fi timed out");
 	return -1;
 }
 
@@ -109,7 +113,6 @@ static void psp_net_stop(void)
 	sceNetInetTerm();
 	sceNetTerm();
 	psp_net_up = 0;
-	NET_TRACE("net: stopped");
 }
 #else
 #define NET_TRACE(...) ((void)0)
@@ -193,16 +196,14 @@ static int open_socket(FtpConn *ftp, unsigned host, int port)
 #ifdef __PSP__
 	{   /* blocking connect, then reads and writes that give up after TIMEOUT_SECONDS */
 		unsigned timeout_us = TIMEOUT_SECONDS * 1000000u;
-		int r1 = setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout_us, sizeof(timeout_us));
-		int r2 = setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout_us, sizeof(timeout_us));
+		setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout_us, sizeof(timeout_us));
+		setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout_us, sizeof(timeout_us));
 		struct sockaddr_in to;
 		memset(&to, 0, sizeof(to));
 		to.sin_family = AF_INET;
 		to.sin_port = htons((unsigned short)port);
 		to.sin_addr.s_addr = host;
-		NET_TRACE("net: socket %d timeouts %d %d, connecting to port %d", sock, r1, r2, port);
 		int result = connect(sock, (struct sockaddr *)&to, sizeof(to));
-		NET_TRACE("net: connect() %d errno %d", result, result < 0 ? errno : 0);
 		if (result < 0) {
 			close(sock);
 			return fail(ftp, "can't connect (port %d, error %d)", port, errno);
@@ -211,17 +212,13 @@ static int open_socket(FtpConn *ftp, unsigned host, int port)
 	}
 #endif
 	int flags = fcntl(sock, F_GETFL, 0);
-	int set = fcntl(sock, F_SETFL, flags | O_NONBLOCK);
-	NET_TRACE("net: socket %d flags %x, non-blocking %d (now %x)", sock, flags, set, fcntl(sock, F_GETFL, 0));
-	(void)set;
+	fcntl(sock, F_SETFL, flags | O_NONBLOCK);
 	struct sockaddr_in address;
 	memset(&address, 0, sizeof(address));
 	address.sin_family = AF_INET;
 	address.sin_port = htons((unsigned short)port);
 	address.sin_addr.s_addr = host;
-	NET_TRACE("net: connecting to port %d", port);
 	int result = connect(sock, (struct sockaddr *)&address, sizeof(address));
-	NET_TRACE("net: connect() %d errno %d", result, result < 0 ? errno : 0);
 	if (result < 0 && errno != EINPROGRESS && errno != EWOULDBLOCK && errno != EAGAIN) {
 		close(sock);
 		return fail(ftp, "can't connect (port %d)", port);
@@ -266,14 +263,10 @@ static int reply(FtpConn *ftp, char *text, size_t size)
 	for (;;) {
 		char c;
 		int ready = wait_socket(ftp->control, 0);
-		if (ready <= 0) {
-			NET_TRACE("net: select() %d errno %d", ready, ready < 0 ? errno : 0);
-			return fail(ftp, "the server stopped answering");
-		}
+		if (ready <= 0) return fail(ftp, "the server stopped answering");
 		ssize_t got = recv(ftp->control, &c, 1, 0);
 		if (got != 1) {
 			int error = got < 0 ? errno : 0;
-			NET_TRACE("net: recv() %d errno %d", (int)got, error);
 			if (error == EAGAIN || error == EWOULDBLOCK || error == ETIMEDOUT) {
 				return fail(ftp, "the server stopped answering");
 			}

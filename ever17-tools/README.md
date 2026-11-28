@@ -57,7 +57,8 @@ The game folder `e17_convert.py` writes:
 | `characters.3vs`, `main.3vs`, `game.3vc`, `endings.txt` | speakers, entry point, theme, endings checklist |
 
 **PC look** (`out/ever17-pc/`, packed into `ever17.3vp` only): the original blue message
-window from `system.dat` at its full 800 px, placed where the 800x600 game has it (inside the
+window from `system.dat` (its original pixels, each enlarged to a 4x4 block so the thin lines
+stay sharp on 1440p and 4K screens), placed where the 800x600 game has it (inside the
 4:3 picture, not across a wide screen), Inconsolata (a free font made after Consolas, which
 the game asks for; `fonts/`, SIL Open Font License) and a soft text shadow. Text is drawn at
 the screen's resolution. Edit `font` in its `game.3vc` to change the font. The 3DS archive

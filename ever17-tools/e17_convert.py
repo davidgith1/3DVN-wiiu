@@ -479,7 +479,9 @@ PC_THEME = {"accent": "#FFE9A8", "text": "#FFFFFF", "text_x": 14, "text_y": 22, 
 
 def write_pc_look(game, overlay, base_config):
     """Writes overlay/game.3vc, ui/ and hd/ui/textbox.png (system.dat messwin00, the blue
-    window, at its original 800 px) and ui/inconsolata.ttf. Returns False without system.dat."""
+    window) and ui/inconsolata.ttf. Returns False without system.dat. The HD copy is the
+    original pixels, each a 4x4 block (3200 px wide): exact, and its thin lines stay sharp
+    when a 1440p or 4K screen scales the window up (from 800 px the scaling blurs them)."""
     from PIL import Image
     import numpy as np
     system = os.path.join(game, "system.dat")
@@ -509,7 +511,8 @@ def write_pc_look(game, overlay, base_config):
     image = Image.fromarray(box, "RGBA")
     scale = 0.4   # 800x600 -> 320x240
     size = (round(image.width * scale), round(image.height * scale))
-    for folder, picture in (("ui", image.resize(size, Image.LANCZOS)), ("hd/ui", image)):
+    sharp = image.resize((image.width * 4, image.height * 4), Image.NEAREST)
+    for folder, picture in (("ui", image.resize(size, Image.LANCZOS)), ("hd/ui", sharp)):
         os.makedirs(os.path.join(overlay, folder), exist_ok=True)
         picture.save(os.path.join(overlay, folder, "textbox.png"))
     shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "Inconsolata-Regular.ttf"),

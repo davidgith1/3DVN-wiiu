@@ -645,6 +645,8 @@ static void record_story_end(void)
 
 /* ---- Guide: games/<game>.txt, read on the bottom screen ---- */
 static float measure_text(const char *text, size_t length, void *user);
+static int nvl_break_pending;   /* see nvl_next_fits */
+static int nvl_next_fits(const char *prefix, const char *text);
 static float swap_measure_scale(float scale);   /* returns the previous one */
 static char guide_file[256];
 static char *guide_text;          /* the file as UTF-8 */
@@ -2619,7 +2621,12 @@ static void advance(void)
 		}
 		switch (event.type) {
 		case GS_EV_PAGE:
+			if (display_options.nvl && config.num[NUM_NVL_ACCUMULATE] && nvl_page.length > 0) {
+				nvl_break_pending = 1;   /* NVL: cleared only if the next line does not fit */
+				continue;
+			}
 			nvl_page_clear(&nvl_page);
+			nvl_break_pending = 0;
 			continue;
 		case GS_EV_SCRIPT:
 			if (!switch_script(event.asset)) {
@@ -2665,6 +2672,15 @@ static void advance(void)
 				/* names on the page, unless the game shows them only in ADV (nvl_names 0) */
 				if (event.speaker[0] && config.num[NUM_NVL_NAMES])
 					snprintf(prefix, sizeof(prefix), "%s: ", event.speaker);
+				if (nvl_break_pending) {   /* the script's page break, deferred: room for more? */
+					nvl_break_pending = 0;
+					const char *text = event.text[0] == '\n' ? event.text + 1 : event.text;
+					if (display_options.nvl && nvl_next_fits(prefix, text)) {
+						if (event.text[0] != '\n') nvl_page_append_dialogue(&nvl_page, NULL, 0, "\n", 1);
+					} else {
+						nvl_page_clear(&nvl_page);
+					}
+				}
 				NvlPageResult result = nvl_page_append_dialogue(&nvl_page, prefix, strlen(prefix),
 					event.text, strlen(event.text));
 				if (result == NVL_PAGE_TRIMMED) {
@@ -3008,8 +3024,37 @@ static void draw_text_reveal(const char *text, float x, float y, float scale, u3
 
 static size_t utf8_prefix(const char *text, size_t chars);
 
+/* NVL display: the script's page breaks (written for one paragraph per box in ADV) only
+   take effect when the next line would not fit; until then paragraphs go on downwards.
+   The box's last drawn size decides (nvl_next_fits). */
+static float nvl_box_width, nvl_box_height, nvl_box_scale;
+static int nvl_break_pending;
+
+/* Whether the page, a new line and `prefix` + `text` fit the NVL box. */
+static int nvl_next_fits(const char *prefix, const char *text)
+{
+	if (nvl_box_width <= 0.0f || nvl_box_scale <= 0.0f) return 0;
+	static char candidate[NVL_PAGE_MAX_BYTES + 1];
+	static unsigned short starts[NVL_PAGE_MAX_BYTES + 1], ends[NVL_PAGE_MAX_BYTES + 1];
+	int used = snprintf(candidate, sizeof(candidate), "%.*s\n%s%s", (int)nvl_page.length, nvl_page.text, prefix, text);
+	if (used < 0 || used >= (int)sizeof(candidate)) return 0;
+	float previous_scale = measure_scale;
+	measure_scale = nvl_box_scale;
+	int count = wrap_text_lines(candidate, nvl_box_width, measure_text, NULL, starts, ends, NVL_PAGE_MAX_BYTES + 1);
+	C2D_Text metric;
+	float line_height;
+	C2D_TextBufClear(measure_buf);
+	C2D_TextFontParse(&metric, font, measure_buf, "Ag");
+	C2D_TextGetDimensions(&metric, nvl_box_scale, nvl_box_scale, NULL, &line_height);
+	measure_scale = previous_scale;
+	return line_height > 0.0f && (float)count * line_height <= nvl_box_height;
+}
+
 static void draw_nvl_page(float x, float y, float width, float height, float scale, u32 color)
 {
+	nvl_box_width = width;
+	nvl_box_height = height;
+	nvl_box_scale = scale;
 	char shown[NVL_PAGE_MAX_BYTES + 1];
 	size_t length = nvl_page.length;
 	int complete = 0;

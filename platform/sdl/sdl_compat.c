@@ -36,6 +36,28 @@
 #include <time.h>
 #include "psp_pgf.h"
 int ftp_net_load_modules(void);   /* source/ftp.c */
+int pack_reopen(void);            /* source/pack.c */
+
+/* Sleep, and the PSP Go's Pause Game, leave every open file dead: a power callback (on a
+   thread of its own, as callbacks need) notes the wake-up, and the main loop reopens the
+   game's archive (aptMainLoop). */
+static volatile int psp_resumed;
+static int power_callback(int unknown, int flags, void *arg)
+{
+	(void)unknown;
+	(void)arg;
+	if (flags & PSP_POWER_CB_RESUME_COMPLETE) psp_resumed = 1;
+	return 0;
+}
+static int power_callback_thread(SceSize args, void *argp)
+{
+	(void)args;
+	(void)argp;
+	int id = sceKernelCreateCallback("3dvn power", power_callback, NULL);
+	scePowerRegisterCallback(-1, id);
+	sceKernelSleepThreadCB();
+	return 0;
+}
 PSP_HEAP_SIZE_KB(-1024);
 /* memory kept outside the heap: thread stacks and the Wi-Fi modules (Sync) come from it;
    without this, libcglue leaves under 1 MB, too little to start Wi-Fi on a real PSP */
@@ -232,6 +254,10 @@ void gfxInitDefault(void)
 	   graphics, sound and the clock change were running, and loads them fine here. */
 	ftp_net_load_modules();
 	scePowerSetClockFrequency(333, 333, 166);   /* decoding and drawing both want it */
+	{
+		SceUID thread = sceKernelCreateThread("3dvn power", power_callback_thread, 0x11, 0x1000, 0, NULL);
+		if (thread >= 0) sceKernelStartThread(thread, 0, NULL);
+	}
 	sceCtrlSetSamplingCycle(0);
 	sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
 	{
@@ -1635,6 +1661,11 @@ bool aptMainLoop(void)
 			logged_at = now;
 			vn_psp_log_memory("memory");
 		}
+	}
+	if (psp_resumed) {   /* awake again: the archive's file handle is dead */
+		psp_resumed = 0;
+		int reopened = pack_reopen();
+		vn_log("resumed: archive %s", reopened ? "reopened" : "could not be reopened");
 	}
 	static int seen_foreground;
 	int foreground = sceDisplayIsForeground();

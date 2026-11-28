@@ -15,6 +15,8 @@
 int pack_open(const char *archive, const char *root, int overrides);
 void pack_close(void);
 int pack_active(void);
+/* Opens the archive again (after the PSP wakes, old file handles are dead); 0 on failure. */
+int pack_reopen(void);
 
 /* fopen for game files: read from the open archive when the path is inside it,
    otherwise (or for writing) the real file system. */

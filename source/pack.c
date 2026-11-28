@@ -26,6 +26,7 @@ typedef struct {
 } Entry;
 
 static FILE *archive;
+static char archive_path[512];   /* to reopen it after the PSP wakes (pack_reopen) */
 
 /* Every archived file is read through the one `archive` FILE (seek, then read). With the
    audio decoding thread (VN_AUDIO_THREAD, PSP) music streams from it while the main
@@ -82,6 +83,22 @@ void pack_close(void)
 
 int pack_active(void) { return archive != NULL; }
 
+/* After the PSP sleeps (or the PSP Go's Pause Game), files open before it are dead: the
+   archive is opened again in place, under the lock music streaming uses. */
+int pack_reopen(void)
+{
+	if (archive == NULL || archive_path[0] == '\0') return 1;
+	FILE *file = fopen(archive_path, "rb");
+	if (file == NULL) return 0;
+	setvbuf(file, NULL, _IOFBF, STREAM_BUFFER);
+	archive_enter();
+	FILE *old = archive;
+	archive = file;
+	archive_leave();
+	fclose(old);
+	return 1;
+}
+
 int pack_open(const char *path, const char *game_root, int overrides)
 {
 	pack_close();
@@ -135,6 +152,7 @@ int pack_open(const char *path, const char *game_root, int overrides)
 	if (entries == NULL || names == NULL || entry_count == 0) goto fail;
 	qsort(entries, (size_t)entry_count, sizeof(Entry), by_name);
 	archive = file;
+	snprintf(archive_path, sizeof(archive_path), "%s", path);
 	snprintf(root, sizeof(root), "%s", game_root);
 	root_len = strlen(root);
 	use_overrides = overrides;

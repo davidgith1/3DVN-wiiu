@@ -1,6 +1,6 @@
 # 3DVN
 
-> **3DVN-wiiu.** This fork of [baxoik/3DVN](https://github.com/baxoik/3DVN) brings the engine to the **Wii U**, **Android**, PC and (in progress) the **PSP**, alongside the 3DS, and adds what's needed to play long voiced novels such as G-Senjou no Maou and Ever17 comfortably. See [platform/README.md](platform/README.md) for building and installing on Wii U, PC and PSP, and [platform/android/README.md](platform/android/README.md) for Android.
+> **3DVN-wiiu.** This fork of [baxoik/3DVN](https://github.com/baxoik/3DVN) brings the engine to the **Wii U**, **PSP**, **Android** (phones, tablets, Android TV) and PC (Linux AppImage), alongside the 3DS, and adds what's needed to play long voiced novels such as G-Senjou no Maou and Ever17 comfortably. See [platform/README.md](platform/README.md) for building and installing on Wii U, PC and PSP, and [platform/android/README.md](platform/android/README.md) for Android.
 >
 > **Wii U**
 > - TV + GamePad: the scene on the TV at 1080p (or 720p), controls, menus, save slots, backlog and choices as touch buttons on the GamePad at its full resolution. Optional wide TV layout (text box and menus use the full 16:9 width; pictures keep their shape).
@@ -14,8 +14,14 @@
 > - Game archives (`.3vp`, one file per game), Ogg Vorbis and MS-ADPCM audio, HD images for PC / Wii U (`hd/`), looping sound effects with loop points.
 > - Auto mode, read-only fast-forward, text speed, volume sliders (master, music, voice), text on the top or bottom screen, smooth text reveal, italics (PC / Wii U), long lines shrunk to fit the text box, global variables (endings seen, unlocks), saves that keep working when a game's scripts are updated.
 >
+> **PSP** ([platform/README.md](platform/README.md))
+> - The same games (3DS-size archives) on a PSP, PSP Go included (Pause Game works): the PSP's own fonts, Sync Saves over Wi-Fi, music and voices decoded on a thread of their own.
+>
 > **Android** ([platform/android/](platform/android/README.md))
-> - The same engine for colour phones and tablets: same game folders, saves, Continue and save sync. Landscape like the PC; portrait stacks the two screens like a 3DS.
+> - The same engine for colour phones and tablets: same game folders, saves, Continue and save sync. Landscape like the PC; upright, the **Reader** style (the picture on top, the text as a page below) or NVL / ADV across the whole width, with menus sized for the thumb.
+> - **Android TV** (e.g. NVIDIA Shield): in the TV launcher, played with the remote or a controller; games can be on a USB drive or SD card (Android asks for access to that one folder).
+>
+> **PC**: Linux AppImage (`platform/linux/make_appimage.sh`): one file with everything inside, games in `~/.local/share/3dvn/games`.
 >
 > **Continue (all platforms)**
 > - Leaving the game in any way (Home, sleep, closing the app, START) keeps your place; **Continue** on the title picks it up. With save sync, Continue offers the newer place from another console.
@@ -27,6 +33,7 @@
 > - [tools/import_vnds.py](tools/README_import_vnds.md): any VNDS game, plus `import_never7.py` for Never 7 from "Never 7 - the end of infinity" (n7e.love), with the Append Story, movies and optionally the Steam remaster's music.
 > - [tools/import_higurashi.py](tools/README_import_higurashi.md): Higurashi When They Cry Hou from Steam (plain or with the 07th-Mod full patch; art styles, chapters, the opening movie).
 > - [tools/import_narcissu.py](tools/README_import_narcissu.md): the Narcissu 10th Anniversary Anthology from Steam (Majiro engine): 1st & 2nd, Zero, Iris, Sumire, Himeko.
+> - [tools/import_tsukihime.py](tools/README_import_tsukihime.md): Tsukihime with the mirror moon English patch (NScripter), and `tsukihime_saves.py` to carry ONScripter saves and completed endings over.
 >
 > No game content is included; the tools work on files from your own copy. Third-party code in the builds: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Upstream has no license, so this fork is offered as-is. These changes were written with AI assistance (Claude Code).
 

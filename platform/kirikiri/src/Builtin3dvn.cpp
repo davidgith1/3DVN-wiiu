@@ -16,6 +16,7 @@
 #include "StorageIntf.h"
 #include "DebugIntf.h"
 #include "ScriptMgnIntf.h"
+#include "SysInitIntf.h"
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -177,13 +178,15 @@ static const char TVP3dvnPrelude[] =
 	"// KAGParser: built into KiriKiri 2, a plugin library in Kirikiri Z; KAG games need it\n"
 	"if(typeof global.KAGParser == 'undefined')\n"
 	"{\n"
-	"	var kag = System.exePath + (System.platformName == 'Android' ? 'libkagparser.so' : 'libkagparser.so');\n"
+	"	var kag = System.getArgument('-3dvn-plugindir');\n"
+	"	kag = (kag === void ? System.exePath : kag) + 'libkagparser.so';\n"
 	"	if(Storages.isExistentStorage(kag)) Plugins.link(kag);\n"
 	"}\n"
 	"// a real font for the default face (SDL builds list no system fonts): font.ttf next to\n"
 	"// the engine; games' own pre-rendered fonts (.tft) map onto it\n"
 	"{\n"
-	"	var ttf = System.exePath + 'font.ttf';\n"
+	"	var ttf = System.getArgument('-3dvn-fontfile');\n"
+	"	if(ttf === void) ttf = System.exePath + 'font.ttf';\n"
 	"	if(Storages.isExistentStorage(ttf))\n"
 	"	{\n"
 	"		var faces = Font.addFont(ttf);\n"
@@ -209,10 +212,32 @@ static const char TVP3dvnPrelude[] =
 	"	var flags = ['maximized', false, 'minimized', false, 'maximizeBox', true, 'minimizeBox', true,\n"
 	"		'disableResize', false, 'disableMove', false, 'exSystemMenu', void];\n"
 	"	for(var i = 0; i < flags.count; i += 2) if(tvp3dvnLacks(flags[i])) Window[flags[i]] = flags[i + 1];\n"
+	"	// KiriKiri 2's drawing device constants (dialogs pick the simplest drawer), the window\n"
+	"	// handle and layeredwindow.dll's function (a transparent window on Windows): the dialog\n"
+	"	// then shows its layers as an ordinary window\n"
+	"	if(tvp3dvnLacks('PassThroughDrawDevice'))\n"
+	"		Window.PassThroughDrawDevice = %[ dtNone:0, dtDrawDib:1, dtDBGDI:2, dtDBDD:3, dtDBD3D:4 ];\n"
+	"	if(tvp3dvnLacks('HWND')) Window.HWND = 0;\n"
+	"}\n"
+	"if(typeof global.layeredwindow == 'undefined') global.layeredwindow = function() {};\n"
+	"{\n"
 	"}\n";
+
+// -plugindir=DIR, -fontfile=FILE (local paths, from the Android app) as storage names for the
+// prelude: -3dvn-plugindir, -3dvn-fontfile
+static void TVP3dvnStorageArgument(const tjs_char *in, const tjs_char *out, bool folder)
+{
+	tTJSVariant value;
+	if (!TVPGetCommandLine(in, &value)) return;
+	ttstr path = value;
+	if (folder && path.GetLen() && path[path.GetLen() - 1] != TJS_W('/')) path += TJS_W("/");
+	TVPSetCommandLine(out, TVPNormalizeStorageName(path));
+}
 
 void TVP3dvnRunPrelude()
 {
+	TVP3dvnStorageArgument(TJS_W("-plugindir"), TJS_W("-3dvn-plugindir"), true);
+	TVP3dvnStorageArgument(TJS_W("-fontfile"), TJS_W("-3dvn-fontfile"), false);
 	TVPExecuteScript(ttstr(TVP3dvnPrelude), ttstr(TJS_W("3dvn-prelude.tjs")), 0);
 	TVPAddLog(TJS_W("(3DVN) compatibility prelude loaded"));
 }

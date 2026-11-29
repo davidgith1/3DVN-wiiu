@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 9503505..d8e0129 100644
+index 9503505..966307b 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -166,6 +166,7 @@ list(APPEND KRKRSDL2COMMON_SRC src/plugins/kremscripten.cpp)
@@ -10,6 +10,40 @@ index 9503505..d8e0129 100644
  	TVP_COMPILING_KRKRSDL2
  	TVP_OPUS_DECODER_IMPLEMENT
  	TVP_LOG_TO_COMMANDLINE_CONSOLE
+@@ -495,14 +496,21 @@ list(APPEND KRKRSDL2_LIBS
+ get_target_property(SDL2_INCLUDE_DIRS SDL2-static INCLUDE_DIRECTORIES)
+ set(SDL2_LIBRARIES SDL2-static)
+ elseif(ANDROID)
++# 3DVN: inside the 3DVN app, use its SDL (one SDL per app; the Java side matches it)
++if(NOT TARGET SDL2)
+ set(SDL_SHARED_ENABLED_BY_DEFAULT ON)
+ set(SDL_STATIC_ENABLED_BY_DEFAULT OFF)
+ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/external/SDL)
+ find_library(SDL2 NAMES SDL2 SDL2main)
++endif()
+ list(APPEND KRKRSDL2_LIBS
+ 	SDL2
++)
++if(TARGET SDL2main)
++list(APPEND KRKRSDL2_LIBS
+ 	SDL2main
+ )
++endif()
+ list(APPEND KRKRSDL2_DEFINITIONS
+ 	USE_SDL_MAIN
+ )
+@@ -610,7 +618,10 @@ set(KRKRSDL2_NAME krkrsdl2)
+ 
+ if(ANDROID)
+ add_library(${KRKRSDL2_NAME} SHARED)
+-set_target_properties(${KRKRSDL2_NAME} PROPERTIES OUTPUT_NAME "main")
++if(NOT DEFINED KRKRSDL2_ANDROID_LIBRARY_NAME)
++set(KRKRSDL2_ANDROID_LIBRARY_NAME "main")
++endif()
++set_target_properties(${KRKRSDL2_NAME} PROPERTIES OUTPUT_NAME "${KRKRSDL2_ANDROID_LIBRARY_NAME}")   # 3DVN: "krkr"
+ else()
+ add_executable(${KRKRSDL2_NAME})
+ if(WIN32)
 diff --git a/src/config/src_list/kirikirisdl2/includes.txt b/src/config/src_list/kirikirisdl2/includes.txt
 index 805452a..8f7ecc6 100644
 --- a/src/config/src_list/kirikirisdl2/includes.txt

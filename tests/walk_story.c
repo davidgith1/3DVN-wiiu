@@ -23,7 +23,7 @@ static char scripts[MAX_SCRIPTS][96];
 static int script_hits[MAX_SCRIPTS], script_count;
 static char problems[MAX_PROBLEMS][200];
 static int problem_count, problem_total;
-static struct { char name[GS_NAME_LEN]; long value; } globals[64];
+static struct { char name[GS_NAME_LEN]; long value; } globals[1024];   /* Tsukihime keeps ~310 */
 static int global_count;
 
 static char *read_all(const char *path)
@@ -175,7 +175,7 @@ done:
 				found = 1;
 			}
 		}
-		if (!found && global_count < 64) {
+		if (!found && global_count < 1024) {
 			snprintf(globals[global_count].name, sizeof(globals[0].name), "%s", var->name);
 			globals[global_count++].value = var->value.num;
 		}

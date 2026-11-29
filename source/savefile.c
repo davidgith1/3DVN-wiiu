@@ -116,7 +116,7 @@ static void code_save(Cursor *c, SaveData *s)
 	int count = st->var_count;   /* the main block holds up to SAVE_FILE_VARS; see VARX */
 	if (c->writing && count > SAVE_FILE_VARS) count = SAVE_FILE_VARS;
 	i32(c, &count);
-	if (!c->writing) st->var_count = count;
+	if (!c->writing) st->var_count = count >= 0 && count <= SAVE_FILE_VARS ? count : -1;   /* -1: invalid */
 	for (int i = 0; i < SAVE_FILE_VARS; ++i) {
 		GsVar *var = &st->vars[i];
 		text(c, var->name, sizeof(var->name));
@@ -236,6 +236,7 @@ long save_decode_vars(const unsigned char *data, size_t size, SaveData *save)
 	unsigned count = data[4] | data[5] << 8 | data[6] << 16 | (unsigned)data[7] << 24;
 	size_t at = 8;
 	GsState *st = &save->state;
+	if (st->var_count != SAVE_FILE_VARS) return -1;   /* VARX follows a full main block only */
 	for (unsigned k = 0; k < count; ++k) {
 		if (at + 2 > size || st->var_count >= GS_MAX_VARS) return -1;
 		size_t name = data[at++];

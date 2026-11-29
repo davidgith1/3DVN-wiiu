@@ -56,7 +56,28 @@ of the game's size (2x at 1440p) scales with sharp pixels.
 Still to do for G-Senjou: text at screen resolution (below), `layerExImage` effects and
 `extrans` transitions (stand-ins now), the opening movie (`krmovie`), a full play-through.
 
-## Text at screen resolution (design, not started)
+## Text at screen resolution (work in progress)
+
+Implemented in `src/HiresText3dvn.cpp` (hooks in `patches/`), on by default, `-hirestext=no` turns
+it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As built:
+
+- every `drawText` is recorded as a run (text, font, colours, shadow, before/after pixels of what
+  it touched); runs are **verified at present time** newest first (pixels must still be "after",
+  then "before" is put back in a scratch copy), so no other drawing op needs intercepting: drawn
+  over = forgotten = shown scaled as before. The unwound copy is the layer without its text.
+- `operateRect` from a layer with runs carries them to the destination (KAG's line layer ->
+  message layer) when the text-free source blends as a no-op (checked with krkr's own Blt);
+  `operateRect` onto a layer's own text (G-Senjou tints every character with the speaker colour,
+  `omPsMultiplicative`) is applied to the runs' pixels and replayed on the high-res text.
+- present: text-free layers swapped in, the text region composed again (G), mask = where the
+  normal frame differs from G, runs drawn with krkr's DrawText at k x into a premultiplied overlay
+  over G; whole-window redraw while active; off during transitions / cached layers.
+- Status: G-Senjou at 2x (2560x1440): on for the message and line layers (log: "on, 89 runs in 2
+  layers"); **not yet checked visually**, and not tested at non-integer scales, with menus/history
+  over the text, or for speed. `copyRect` from text layers isn't followed (logged).
+
+### Original design notes
+
 
 Real fonts are drawn at the game's size (1280x720) and the whole picture is scaled, so text
 is at best sharp-but-blocky (exact multiples) or soft. To draw it at the screen's resolution:

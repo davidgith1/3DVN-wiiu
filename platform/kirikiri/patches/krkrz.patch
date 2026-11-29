@@ -74,10 +74,50 @@ index ed71dd3..eb26b26 100644
  		/*
  		FT_Render_Glyph でレンダリングしないと以下の各値は取得できない
 diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
-index f871955..ea9dfff 100644
+index f871955..ddcacf1 100644
 --- a/visual/LayerIntf.cpp
 +++ b/visual/LayerIntf.cpp
-@@ -4798,6 +4798,12 @@ void tTJSNI_BaseLayer::GetFontList(tjs_uint32 flags, std::vector<ttstr> & list)
+@@ -424,6 +424,7 @@ tTJSNI_BaseLayer::tTJSNI_BaseLayer()
+ //---------------------------------------------------------------------------
+ tTJSNI_BaseLayer::~tTJSNI_BaseLayer()
+ {
++	tTVP3dvnHires::LayerGone(this);   // 3DVN
+ 	tTVPTempBitmapHolder::Release();
+ }
+ //---------------------------------------------------------------------------
+@@ -4051,9 +4052,12 @@ void tTJSNI_BaseLayer::DrawText(tjs_int x, tjs_int y, const ttstr &text,
+ 
+ 	color = TVPToActualColor(color);
+ 
++	tTVP3dvnHires::BeforeDrawText(this, x, y, text, shadowwidth, shadowofsx, shadowofsy);   // 3DVN
+ 	MainImage->DrawText(ClipRect, x, y, text, color, met,
+ 		opa, HoldAlpha, aa, shadowlevel, shadowcolor, shadowwidth,
+ 		shadowofsx, shadowofsy, &r);
++	tTVP3dvnHires::AfterDrawText(this, x, y, text, color, opa, aa, shadowlevel, shadowcolor,
++		shadowwidth, shadowofsx, shadowofsy, r);   // 3DVN
+ 
+ 	if(r.GetCount()) ImageModified = true;
+ 
+@@ -4159,6 +4163,7 @@ void tTJSNI_BaseLayer::CopyRect(tjs_int dx, tjs_int dy, tTVPBaseBitmap *src, tTV
+ 
+ 	tTVPRect rect;
+ 	if(!ClipDestPointAndSrcRect(dx, dy, rect, srcrect)) return; // out of the clipping rect
++	tTVP3dvnHires::CopiedFromTextLayer(src);   // 3DVN
+ 
+ 	switch(DrawFace)
+ 	{
+@@ -4384,8 +4389,10 @@ void tTJSNI_BaseLayer::OperateRect(tjs_int dx, tjs_int dy, tTVPBaseBitmap *src,
+ 	if(!MainImage) TVPThrowExceptionMessage(TVPNotDrawableLayerType);
+ 	if(!src) TVPThrowExceptionMessage(TVPSourceLayerHasNoImage);
+ 
++	tTVP3dvnHires::BeforeBlt(this, dx, dy, src, rect, met, opacity, HoldAlpha);   // 3DVN
+ 	ImageModified =
+ 		MainImage->Blt(dx, dy, src, rect, met, opacity, HoldAlpha) || ImageModified;
++	tTVP3dvnHires::AfterBlt(this);   // 3DVN
+ 
+ 	tTVPRect ur = rect;
+ 	ur.set_offsets(dx, dy);
+@@ -4798,6 +4805,12 @@ void tTJSNI_BaseLayer::GetFontList(tjs_uint32 flags, std::vector<ttstr> & list)
  //---------------------------------------------------------------------------
  void tTJSNI_BaseLayer::MapPrerenderedFont(const ttstr & storage)
  {
@@ -90,3 +130,37 @@ index f871955..ea9dfff 100644
  	ApplyFont();
  
  	MainImage->MapPrerenderedFont(storage);
+diff --git a/visual/LayerIntf.h b/visual/LayerIntf.h
+index cc5c357..17865da 100644
+--- a/visual/LayerIntf.h
++++ b/visual/LayerIntf.h
+@@ -178,11 +178,29 @@ TJS_EXP_FUNC_DEF(iTJSDispatch2 *, TVPGetObjectFrom_NI_BaseLayer,   (tTJSNI_BaseL
+ class tTJSNI_BaseWindow;
+ class tTVPBaseBitmap;
+ class tTVPLayerManager;
++class tTJSNI_BaseLayer;
++// 3DVN: text at the screen's resolution (src/3dvn/HiresText3dvn.cpp)
++struct tTVP3dvnHires
++{
++	static void BeforeDrawText(tTJSNI_BaseLayer *l, tjs_int x, tjs_int y, const ttstr &text,
++		tjs_int shwidth, tjs_int shofsx, tjs_int shofsy);
++	static void AfterDrawText(tTJSNI_BaseLayer *l, tjs_int x, tjs_int y, const ttstr &text,
++		tjs_uint32 color, tjs_int opa, bool aa, tjs_int shlevel, tjs_uint32 shcolor, tjs_int shwidth,
++		tjs_int shofsx, tjs_int shofsy, const tTVPComplexRect &changed);
++	static void BeforeBlt(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, const tTVPBaseBitmap *src,
++		const tTVPRect &rect, enum tTVPBBBltMethod met, tjs_int opa, bool hda);
++	static void AfterBlt(tTJSNI_BaseLayer *dest);
++	static void CopiedFromTextLayer(const tTVPBaseBitmap *src);
++	static void LayerGone(tTJSNI_BaseLayer *l);
++	struct Impl;   // the rest (presenting)
++};
+ class tTJSNI_BaseLayer :
+ 	public tTJSNativeInstance, public tTVPDrawable,
+ 	public tTVPCompactEventCallbackIntf
+ {
+ 	friend class tTVPLayerManager;
++	friend struct tTVP3dvnHires;   // 3DVN
++	friend struct tTVP3dvnHires::Impl;
+ 	friend iTJSDispatch2 * TVPGetObjectFrom_NI_BaseLayer(tTJSNI_BaseLayer * layer);
+ 
+ 	iTJSDispatch2 *Owner;

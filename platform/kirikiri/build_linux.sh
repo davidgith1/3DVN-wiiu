@@ -31,7 +31,7 @@ git -C "$SRC/external/krkrz" checkout -q -- .
 git -C "$SRC" apply "$HERE/patches/krkrsdl2.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz.patch"
 mkdir -p "$SRC/src/3dvn"
-cp "$HERE/src/Builtin3dvn.cpp" "$SRC/src/3dvn/"
+cp "$HERE/src/Builtin3dvn.cpp" "$HERE/src/HiresText3dvn.cpp" "$SRC/src/3dvn/"
 cp "$ROOT/source/stb_vorbis.h" "$SRC/src/3dvn/"
 
 if [ ! -d "$OUT/KAGParser/.git" ]; then

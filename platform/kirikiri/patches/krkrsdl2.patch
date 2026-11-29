@@ -54,14 +54,15 @@ index 805452a..8f7ecc6 100644
  src/plugins
 +src/3dvn
 diff --git a/src/config/src_list/kirikirisdl2/sources.txt b/src/config/src_list/kirikirisdl2/sources.txt
-index 063fe75..2a579c2 100644
+index 063fe75..7ad4710 100644
 --- a/src/config/src_list/kirikirisdl2/sources.txt
 +++ b/src/config/src_list/kirikirisdl2/sources.txt
-@@ -476,3 +476,4 @@ src/core/visual/sdl2/TVPScreen.cpp
+@@ -476,3 +476,5 @@ src/core/visual/sdl2/TVPScreen.cpp
  src/core/visual/sdl2/VideoOvlImpl.cpp
  src/core/visual/sdl2/WindowImpl.cpp
  src/core/visual/sdl2/opengl/OpenGLPlatformSDL2.cpp
 +src/3dvn/Builtin3dvn.cpp
++src/3dvn/HiresText3dvn.cpp
 diff --git a/src/core/base/sdl2/PluginImpl.cpp b/src/core/base/sdl2/PluginImpl.cpp
 index 836c0f4..88fe4a0 100644
 --- a/src/core/base/sdl2/PluginImpl.cpp
@@ -123,7 +124,7 @@ index 73d3aee..52ac172 100644
  #if 0
  #ifdef _DEBUG
 diff --git a/src/core/sdl2/SDLApplication.cpp b/src/core/sdl2/SDLApplication.cpp
-index 5c16a31..02ca67b 100644
+index 5c16a31..059ef53 100644
 --- a/src/core/sdl2/SDLApplication.cpp
 +++ b/src/core/sdl2/SDLApplication.cpp
 @@ -43,6 +43,7 @@
@@ -134,13 +135,17 @@ index 5c16a31..02ca67b 100644
  #endif
  
  #ifdef __EMSCRIPTEN__
-@@ -53,6 +54,30 @@ EM_JS_DEPS(main, "$FS,$IDBFS");
+@@ -53,6 +54,34 @@ EM_JS_DEPS(main, "$FS,$IDBFS");
  #define KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
  #endif
  
 +// 3DVN: the game's picture (e.g. 1280x720) on a screen an exact multiple of it (2x at 1440p,
 +// 3x at 4K): every game pixel becomes a sharp block (text stays crisp) instead of a bilinear
 +// blur; any other size keeps smooth scaling (uneven pixel blocks would make text wobble).
++// 3DVN: text at the screen's resolution (src/3dvn/HiresText3dvn.cpp)
++extern bool TVP3dvnHiresPresent(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surface *surf, bool *full);
++extern void TVP3dvnHiresDrawOverlay(SDL_Renderer *ren);
++
 +static void TVP3dvnSharpScaling(SDL_Renderer *renderer, SDL_Texture *texture)
 +{
 +#if SDL_VERSION_ATLEAST(2, 0, 12)
@@ -165,15 +170,37 @@ index 5c16a31..02ca67b 100644
  #if defined(__linux__)
  // By specification of SDL_RenderPresent, the backbuffer should be
  // considered invalidated after each call. This is required for
-@@ -1719,6 +1744,7 @@ void TVPWindowWindow::TickBeat()
+@@ -1719,6 +1748,29 @@ void TVPWindowWindow::TickBeat()
  						}
  						SDL_UpdateTexture(this->texture, &rect, this->surface->pixels, this->surface->pitch);
  					}
 +					TVP3dvnSharpScaling(this->renderer, this->texture);   // 3DVN: sharp at exact multiples
++#if !defined(KRKRSDL2_ENABLE_ZOOM)
++					// 3DVN: text drawn again at the screen's resolution: the whole window is redrawn
++					bool hiresfull = false;
++					bool hires = TVP3dvnHiresPresent(this->renderer, this->texture, this->surface, &hiresfull);
++					if (hires || hiresfull)
++					{
++						SDL_Rect lr;
++						SDL_RenderGetLogicalSize(this->renderer, &(lr.w), &(lr.h));
++						for (int pass = 0; pass < 2; pass++)   // the frame, then the back buffer
++						{
++							SDL_RenderSetLogicalSize(this->renderer, 0, 0);
++							SDL_RenderFillRect(this->renderer, nullptr);
++							SDL_RenderSetLogicalSize(this->renderer, lr.w, lr.h);
++							SDL_RenderCopy(this->renderer, this->texture, nullptr, nullptr);
++							if (hires) TVP3dvnHiresDrawOverlay(this->renderer);
++							if (pass == 0) SDL_RenderPresent(this->renderer);
++						}
++						this->hasDrawn = true;
++						this->needsGraphicUpdate = false;
++						return;
++					}
++#endif
  #if defined(KRKRSDL2_ENABLE_ZOOM)
  					SDL_Rect destrect;
  					destrect.x = this->LastSentDrawDeviceDestRect.left;
-@@ -1755,6 +1781,8 @@ void TVPWindowWindow::TickBeat()
+@@ -1755,6 +1807,8 @@ void TVPWindowWindow::TickBeat()
  			}
  			else if (this->window && this->surface)
  			{

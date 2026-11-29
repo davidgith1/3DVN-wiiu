@@ -123,14 +123,21 @@ index 73d3aee..52ac172 100644
  #if 0
  #ifdef _DEBUG
 diff --git a/src/core/sdl2/SDLApplication.cpp b/src/core/sdl2/SDLApplication.cpp
-index 5c16a31..3211fb5 100644
+index 5c16a31..02ca67b 100644
 --- a/src/core/sdl2/SDLApplication.cpp
 +++ b/src/core/sdl2/SDLApplication.cpp
-@@ -43,6 +43,21 @@
+@@ -43,6 +43,7 @@
  
  #ifdef __SWITCH__
  #include <switch.h>
 +
+ #endif
+ 
+ #ifdef __EMSCRIPTEN__
+@@ -53,6 +54,30 @@ EM_JS_DEPS(main, "$FS,$IDBFS");
+ #define KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
+ #endif
+ 
 +// 3DVN: the game's picture (e.g. 1280x720) on a screen an exact multiple of it (2x at 1440p,
 +// 3x at 4K): every game pixel becomes a sharp block (text stays crisp) instead of a bilinear
 +// blur; any other size keeps smooth scaling (uneven pixel blocks would make text wobble).
@@ -142,17 +149,36 @@ index 5c16a31..3211fb5 100644
 +	if (lw <= 0 || lh <= 0 || SDL_GetRendererOutputSize(renderer, &ow, &oh) != 0) return;
 +	int k = (ow / lw < oh / lh) ? ow / lw : oh / lh;   // whole times the picture fits
 +	bool exact = k >= 1 && (lw * k == ow || lh * k == oh);   // and it fills one side exactly
-+	SDL_SetTextureScaleMode(texture, exact ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
++	int set = SDL_SetTextureScaleMode(texture, exact ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
++	static int last_ow = -1, last_oh = -1, last_lw = -1;
++	if (getenv("KRKR_LOG") && (ow != last_ow || oh != last_oh || lw != last_lw))
++	{
++		SDL_RendererInfo info;
++		SDL_GetRendererInfo(renderer, &info);
++		fprintf(stderr, "(3DVN) scaling: picture %dx%d, output %dx%d, %dx, %s (renderer %s, set %d)\n",
++			lw, lh, ow, oh, k, exact ? "sharp" : "smooth", info.name ? info.name : "?", set);
++		last_ow = ow; last_oh = oh; last_lw = lw;
++	}
 +#endif
 +}
- #endif
- 
- #ifdef __EMSCRIPTEN__
-@@ -1734,6 +1749,7 @@ void TVPWindowWindow::TickBeat()
- #elif defined(KRKRSDL2_RENDERER_FULL_UPDATES)
- 					SDL_RenderCopy(this->renderer, this->texture, nullptr, nullptr);
- #else
-+					TVP3dvnSharpScaling(this->renderer, this->texture);
- 					SDL_RenderCopy(this->renderer, this->texture, &rect, &rect);
- #endif
- 				}
++
+ #if defined(__linux__)
+ // By specification of SDL_RenderPresent, the backbuffer should be
+ // considered invalidated after each call. This is required for
+@@ -1719,6 +1744,7 @@ void TVPWindowWindow::TickBeat()
+ 						}
+ 						SDL_UpdateTexture(this->texture, &rect, this->surface->pixels, this->surface->pitch);
+ 					}
++					TVP3dvnSharpScaling(this->renderer, this->texture);   // 3DVN: sharp at exact multiples
+ #if defined(KRKRSDL2_ENABLE_ZOOM)
+ 					SDL_Rect destrect;
+ 					destrect.x = this->LastSentDrawDeviceDestRect.left;
+@@ -1755,6 +1781,8 @@ void TVPWindowWindow::TickBeat()
+ 			}
+ 			else if (this->window && this->surface)
+ 			{
++				static bool told = false;
++				if (!told && getenv("KRKR_LOG")) { fprintf(stderr, "(3DVN) scaling: no renderer, window surface (no scaling)\n"); told = true; }
+ 				SDL_UpdateWindowSurfaceRects(this->window, &rect, 1);
+ 				this->hasDrawn = true;
+ 			}

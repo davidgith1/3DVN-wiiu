@@ -49,8 +49,34 @@ What 3DVN adds to Kirikiri SDL2 (`patches/`, `src/Builtin3dvn.cpp`):
 - KiriKiri 2 members Kirikiri Z calls obsolete (`USE_OBSOLETE_FUNCTIONS`)
 - fixes: a game folder given on the command line was ignored; `KRKR_LOG=1` prints the log
 
-Still to do for G-Senjou: `layerExImage` effects and `extrans` transitions (stand-ins now),
-the opening movie (`krmovie`), playing through to check the rest.
+Since then: the game's text is drawn in a real font (Liberation Serif, `-realfontscale=1.17`
+for G-Senjou's sizes) instead of its pre-rendered bitmap fonts; fullscreen at an exact multiple
+of the game's size (2x at 1440p) scales with sharp pixels.
+
+Still to do for G-Senjou: text at screen resolution (below), `layerExImage` effects and
+`extrans` transitions (stand-ins now), the opening movie (`krmovie`), a full play-through.
+
+## Text at screen resolution (design, not started)
+
+Real fonts are drawn at the game's size (1280x720) and the whole picture is scaled, so text
+is at best sharp-but-blocky (exact multiples) or soft. To draw it at the screen's resolution:
+
+1. **Record text**: `tTJSNI_BaseLayer::DrawText` (external/krkrz/visual/LayerIntf.cpp) gets
+   every string with position, font (face, height, bold, italic), colour, opacity and shadow /
+   edge settings. Keep a list of runs per layer.
+2. **Text-free copy**: before a layer's first run since its last clear, snapshot `MainImage`
+   into a text-free bitmap. Every other image operation on that layer (fillRect, colorRect,
+   copyRect, operateRect, loadImages, setImageSize, ... ~30 methods) must apply to both, or
+   drop the copy and its runs (then the layer falls back to its scaled text).
+3. **Compose twice**: when any visible layer has runs, compose a text-free frame
+   (`tTJSNI_BaseLayer::Complete`, with a flag that makes layers use their text-free copy).
+4. **Draw text over it** at the output multiple (FreeType at height x k), at each run's
+   absolute position (parents' offsets, imageLeft/Top), with the layer chain's visibility and
+   opacity; skip layers covered by later visible layers; during transitions fall back.
+5. Present: the scaled text-free frame, then the sharp text (SDLApplication.cpp, after the
+   texture copy where TVP3dvnSharpScaling is called).
+
+Start with KAG's message layers (the reading view), then the history layer.
 
 ## Plan
 

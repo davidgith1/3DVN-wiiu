@@ -48,3 +48,4 @@ __pycache__/
 tools/gs_lines
 tools/make_3vsav
 build-appimage/
+build-kirikiri/

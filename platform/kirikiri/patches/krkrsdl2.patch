@@ -1,0 +1,73 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9503505..d8e0129 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -166,6 +166,7 @@ list(APPEND KRKRSDL2COMMON_SRC src/plugins/kremscripten.cpp)
+ endif()
+ 
+ list(APPEND KRKRSDL2_DEFINITIONS
++	USE_OBSOLETE_FUNCTIONS   # 3DVN: KiriKiri 2 members older games use (Window.innerSunken, ...)
+ 	TVP_COMPILING_KRKRSDL2
+ 	TVP_OPUS_DECODER_IMPLEMENT
+ 	TVP_LOG_TO_COMMANDLINE_CONSOLE
+diff --git a/src/config/src_list/kirikirisdl2/includes.txt b/src/config/src_list/kirikirisdl2/includes.txt
+index 805452a..8f7ecc6 100644
+--- a/src/config/src_list/kirikirisdl2/includes.txt
++++ b/src/config/src_list/kirikirisdl2/includes.txt
+@@ -38,3 +38,4 @@ external/simde
+ external/zlib
+ src/config
+ src/plugins
++src/3dvn
+diff --git a/src/config/src_list/kirikirisdl2/sources.txt b/src/config/src_list/kirikirisdl2/sources.txt
+index 063fe75..2a579c2 100644
+--- a/src/config/src_list/kirikirisdl2/sources.txt
++++ b/src/config/src_list/kirikirisdl2/sources.txt
+@@ -476,3 +476,4 @@ src/core/visual/sdl2/TVPScreen.cpp
+ src/core/visual/sdl2/VideoOvlImpl.cpp
+ src/core/visual/sdl2/WindowImpl.cpp
+ src/core/visual/sdl2/opengl/OpenGLPlatformSDL2.cpp
++src/3dvn/Builtin3dvn.cpp
+diff --git a/src/core/base/sdl2/PluginImpl.cpp b/src/core/base/sdl2/PluginImpl.cpp
+index 836c0f4..88fe4a0 100644
+--- a/src/core/base/sdl2/PluginImpl.cpp
++++ b/src/core/base/sdl2/PluginImpl.cpp
+@@ -481,8 +481,12 @@ tTVPAtExit TVPDestroyPluginVectorAtExit
+ #endif
+ //---------------------------------------------------------------------------
+ static bool TVPPluginLoading = false;
++bool TVP3dvnBuiltinPlugin(const ttstr &name);   // src/3dvn/Builtin3dvn.cpp
++bool TVP3dvnPluginMissing(const ttstr &name);
+ void TVPLoadPlugin(const ttstr & name)
+ {
++	// 3DVN: Windows plugins games link are built in, stood in for, or skipped when missing
++	if(TVP3dvnBuiltinPlugin(name) || TVP3dvnPluginMissing(name)) return;
+ #ifdef KRKRSDL2_ENABLE_PLUGINS
+ 	// load plugin
+ 	if(TVPPluginLoading)
+diff --git a/src/core/base/sdl2/SysInitImpl.cpp b/src/core/base/sdl2/SysInitImpl.cpp
+index dca49d8..40ca922 100644
+--- a/src/core/base/sdl2/SysInitImpl.cpp
++++ b/src/core/base/sdl2/SysInitImpl.cpp
+@@ -1350,7 +1350,7 @@ void TVPBeforeSystemInit()
+ 				found_dir = tmp_search_dir + TJS_W(">");
+ 			}
+ 		}
+-		if (!found_dir.length())
++		if (found_dir.length())   /* 3DVN: was !found_dir.length(), which dropped a folder given on the command line */
+ 		{
+ 			TVPProjectDir = TVPNormalizeStorageName(found_dir);
+ 			TVPSetCurrentDirectory(TVPProjectDir);
+diff --git a/src/core/environ/sdl2/Application.cpp b/src/core/environ/sdl2/Application.cpp
+index 73d3aee..52ac172 100644
+--- a/src/core/environ/sdl2/Application.cpp
++++ b/src/core/environ/sdl2/Application.cpp
+@@ -693,6 +693,8 @@ void tTVPApplication::PrintConsole( const tjs_char* mes, unsigned long len, bool
+ #else
+ 	if (is_attach_console_)
+ 		fprintf(stdout, "%s\n", &(console_cache_[0]) );
++	else if (getenv("KRKR_LOG") != NULL)   /* 3DVN: the log without a terminal (tests, 3DVN's launcher) */
++		fprintf(stderr, "%s\n", &(console_cache_[0]) );
+ #endif
+ #if 0
+ #ifdef _DEBUG

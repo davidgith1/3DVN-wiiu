@@ -1,0 +1,13 @@
+diff --git a/base/ScriptMgnIntf.cpp b/base/ScriptMgnIntf.cpp
+index 76ffe10..9347447 100644
+--- a/base/ScriptMgnIntf.cpp
++++ b/base/ScriptMgnIntf.cpp
+@@ -911,6 +911,8 @@ void TVPInitializeStartupScript()
+ {
+ 	TVPStartObjectHashMap();
+ 
++	extern void TVP3dvnRunPrelude();   // 3DVN: src/3dvn/Builtin3dvn.cpp
++	TVP3dvnRunPrelude();
+ 	TVPExecuteStartupScript();
+ 	if(TVPTerminateOnNoWindowStartup && TVPGetWindowCount() == 0 ) {
+ 		// no window is created and main window is invisible

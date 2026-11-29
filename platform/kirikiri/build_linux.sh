@@ -1,0 +1,58 @@
+#!/bin/sh
+# Builds the KiriKiri engine for 3DVN on Linux (PC): Kirikiri SDL2 with 3DVN's patches and
+# built-in plugin stand-ins, plus the KAGParser plugin KAG games need.
+#
+#   platform/kirikiri/build_linux.sh          (from the repository root; needs podman and git)
+#
+# Output, build-kirikiri/dist/:
+#   krkrsdl2           the engine: krkrsdl2 GAME_FOLDER/
+#   libkagparser.so    KAGParser (loaded by the engine at start, from next to it)
+#   font.ttf           DejaVu Sans, the default font (games' own .tft fonts map onto it)
+#
+# Sources are fetched at fixed versions (MIT: Kirikiri SDL2 / Kirikiri Z; KAGParser: W.Dee's
+# KiriKiri license). 3DVN's changes are platform/kirikiri/patches/*.patch and src/.
+set -e
+KRKRSDL2_COMMIT=16a55558a7ef7b00cf8ba64db13dffdc5af93271
+KAGPARSER_COMMIT=b26f476
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+OUT="$ROOT/build-kirikiri"
+SRC="$OUT/krkrsdl2"
+mkdir -p "$OUT"
+
+if [ ! -d "$SRC/.git" ]; then
+	git clone -q https://github.com/krkrsdl2/krkrsdl2.git "$SRC"
+	git -C "$SRC" checkout -q "$KRKRSDL2_COMMIT"
+	git -C "$SRC" submodule update -q --init --recursive --depth 1
+fi
+# 3DVN's changes (again from a clean tree each time)
+git -C "$SRC" checkout -q -- .
+git -C "$SRC/external/krkrz" checkout -q -- .
+git -C "$SRC" apply "$HERE/patches/krkrsdl2.patch"
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz.patch"
+mkdir -p "$SRC/src/3dvn"
+cp "$HERE/src/Builtin3dvn.cpp" "$SRC/src/3dvn/"
+cp "$ROOT/source/stb_vorbis.h" "$SRC/src/3dvn/"
+
+if [ ! -d "$OUT/KAGParser/.git" ]; then
+	git clone -q https://github.com/krkrsdl2/KAGParser.git "$OUT/KAGParser"
+	git -C "$OUT/KAGParser" checkout -q "$KAGPARSER_COMMIT"
+fi
+grep -q "<cstring>" "$OUT/KAGParser/KAGParser.h" || sed -i 's/#include <vector>/#include <vector>\n#include <cstring>/' "$OUT/KAGParser/KAGParser.h"
+
+podman build -q -t localhost/3dvn-krkr-build -f "$HERE/Containerfile" "$HERE" >/dev/null
+podman run --rm -v "$OUT:/b:Z" -w /b localhost/3dvn-krkr-build sh -ec '
+	# the plugin stub (also regenerates the engine side of it, as Kirikiri SDL2 CI does)
+	rm -rf stub && mkdir stub
+	(cd krkrsdl2 && python3 ./src/core/base/sdl2/makestub.py /b/stub >/dev/null)
+	cmake -S krkrsdl2 -B krkrsdl2/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL_PIPEWIRE=OFF >/dev/null
+	cmake --build krkrsdl2/build | tail -1
+	rm -rf kagbuild && mkdir kagbuild && cp stub/tp_stub.* kagbuild/ && cp -r KAGParser kagbuild/KAGParser
+	cmake -S kagbuild/KAGParser -B kagbuild/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_POLICY_VERSION_MINIMUM=3.5 >/dev/null
+	cmake --build kagbuild/build | tail -1
+	rm -rf dist && mkdir dist
+	cp krkrsdl2/build/krkrsdl2 kagbuild/build/libkagparser.so dist/
+	cp /usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf dist/font.ttf
+'
+ls -la "$OUT/dist"

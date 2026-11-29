@@ -2,8 +2,8 @@
 #include "sdl_compat.h"
 
 #include <SDL.h>
-#ifdef __ANDROID__
-#include <unistd.h>
+#if defined(__ANDROID__) || (!defined(__WIIU__) && !defined(__PSP__) && !defined(_WIN32))
+#include <unistd.h>   /* chdir: Android's files folder, a Linux AppImage's data folder */
 #endif
 #include <SDL_ttf.h>
 #include <math.h>
@@ -147,6 +147,82 @@ static float TOP_SCALE = 2.0f, BOTTOM_SCALE = 2.0f;
 #endif
 
 
+/* A phone held upright (Android, or VN_PORTRAIT=WxH on a PC to try it): the screens stacked.
+   With the reader layout (the Reader display style) the scene spans the width at the top and
+   the lower screen takes all the rest, as a text page: taller than 240 (vn_bottom_height). */
+static int portrait_test, reader_layout;
+
+static int phone_portrait(void)
+{
+#ifdef __ANDROID__
+	return !desktop;
+#else
+	return portrait_test;
+#endif
+}
+
+int vn_phone_portrait(void) { return phone_portrait(); }
+
+/* The window's band free of the status bar (and camera cutout) and the gesture bar, which
+   recent Android keeps over the app; the activity reports them (VN_INSET_TOP / _BOTTOM). */
+static void usable_band(const Output *out, int *top, int *bottom)
+{
+	const char *t = getenv("VN_INSET_TOP"), *b = getenv("VN_INSET_BOTTOM");
+	int it = t != NULL ? atoi(t) : 0, ib = b != NULL ? atoi(b) : 0;
+	if (it < 0 || it > out->height / 4) it = 0;
+	if (ib < 0 || ib > out->height / 4) ib = 0;
+	*top = it;
+	*bottom = out->height - ib;
+}
+void vn_set_reader_layout(int on) { reader_layout = on; }
+
+/* Reader: the part of the top screen shown (top-screen units; 0, 0 = all of it), e.g. only a
+   4:3 picture's width, so the picture fills the phone's width */
+static float top_crop_x0, top_crop_x1;
+void vn_set_top_crop(float x0, float x1)
+{
+	top_crop_x0 = x0;
+	top_crop_x1 = x1;
+}
+
+static float top_shown_w(void)
+{
+	return phone_portrait() && reader_layout != 2 && top_crop_x1 > top_crop_x0 ? top_crop_x1 - top_crop_x0
+		: (float)targets[GFX_TOP].logical_w;
+}
+int vn_bottom_height(void) { return targets[GFX_BOTTOM].logical_h > 0 ? targets[GFX_BOTTOM].logical_h : BOTTOM_H; }
+
+/* Reader layout: the lower screen's logical height and render scale for this window, its
+   texture made again when they change (before the frame is drawn into it). */
+static void size_bottom_target(void)
+{
+	C3D_RenderTarget *t = &targets[GFX_BOTTOM];
+	int want_h = BOTTOM_H;
+	float want_scale = t->scale;
+	if (phone_portrait() && reader_layout) {
+		Output *out = &outputs[t->output];
+		SDL_GetRendererOutputSize(out->renderer, &out->width, &out->height);
+		int band_top, band_bottom;
+		usable_band(out, &band_top, &band_bottom);
+		/* 1: the scene above the page; 2: the page alone (guide, backlog, saves) */
+		float top_h = reader_layout == 2 ? 0.0f : (float)TOP_H * (float)out->width / top_shown_w();
+		want_scale = (float)out->width / (float)BOTTOM_W;
+		want_h = (int)(((float)(band_bottom - band_top) - top_h) / want_scale);
+		if (want_h < BOTTOM_H) want_h = BOTTOM_H;
+	} else {
+		want_scale = BOTTOM_SCALE;
+	}
+	if (want_h == t->logical_h && want_scale == t->scale && t->texture != NULL) return;
+	SDL_Texture *texture = SDL_CreateTexture(outputs[t->output].renderer, SDL_PIXELFORMAT_RGBA32,
+		SDL_TEXTUREACCESS_TARGET, (int)(BOTTOM_W * want_scale), (int)((float)want_h * want_scale));
+	if (texture == NULL) return;   /* keep the old one */
+	if (t->texture != NULL) SDL_DestroyTexture(t->texture);
+	SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+	t->texture = texture;
+	t->logical_h = want_h;
+	t->scale = want_scale;
+}
+
 static void place_targets(void)
 {
 #ifdef __WIIU__
@@ -177,20 +253,36 @@ static void place_targets(void)
 			? (SDL_Rect){(out->width - ow) / 2, (out->height - oh) / 2, ow, oh} : (SDL_Rect){0, 0, 0, 0};
 		return;
 	}
-#ifdef __ANDROID__
-	{   /* phone held upright: the two screens stacked, as large as the window allows */
+	if (phone_portrait() && reader_layout) {   /* the scene across the top, the page below it */
 		Output *out = &outputs[0];
 		SDL_GetRendererOutputSize(out->renderer, &out->width, &out->height);
-		float lw = (float)targets[GFX_TOP].logical_w, lh = (float)(TOP_H + BOTTOM_H);
-		float fit = fminf(out->width / lw, out->height / lh);
-		int tw = (int)(lw * fit), th = (int)(TOP_H * fit);
-		int bw = (int)(BOTTOM_W * fit), bh = (int)(BOTTOM_H * fit);
-		int y0 = (out->height - th - bh) / 2;
+		int band_top, band_bottom;
+		usable_band(out, &band_top, &band_bottom);
+		int th = reader_layout == 2 ? 0 : (int)((float)TOP_H * (float)out->width / top_shown_w());
+		targets[GFX_TOP].place = (SDL_Rect){0, band_top, th > 0 ? out->width : 0, th};
+		targets[GFX_BOTTOM].place = (SDL_Rect){0, band_top + th, out->width, band_bottom - band_top - th};
+		return;
+	}
+	if (phone_portrait()) {   /* phone held upright: the two screens stacked, as large as the window allows */
+		Output *out = &outputs[0];
+		SDL_GetRendererOutputSize(out->renderer, &out->width, &out->height);
+		int band_top, band_bottom;
+		usable_band(out, &band_top, &band_bottom);
+		/* each screen as wide as the phone (the lower one is narrower, 320 against 427), both
+		   smaller only if together they would not fit the height */
+		float top_fit = out->width / top_shown_w(), bottom_fit = out->width / (float)BOTTOM_W;
+		float total = (float)TOP_H * top_fit + (float)BOTTOM_H * bottom_fit, room = (float)(band_bottom - band_top);
+		if (total > room) {
+			top_fit *= room / total;
+			bottom_fit *= room / total;
+		}
+		int tw = (int)(top_shown_w() * top_fit), th = (int)(TOP_H * top_fit);
+		int bw = (int)(BOTTOM_W * bottom_fit), bh = (int)(BOTTOM_H * bottom_fit);
+		int y0 = band_top + (band_bottom - band_top - th - bh) / 2;
 		targets[GFX_TOP].place = (SDL_Rect){(out->width - tw) / 2, y0, tw, th};
 		targets[GFX_BOTTOM].place = (SDL_Rect){(out->width - bw) / 2, y0 + th, bw, bh};
 		return;
 	}
-#endif
 	int top_w = (int)(targets[GFX_TOP].logical_w * TOP_SCALE), top_h = (int)(TOP_H * TOP_SCALE);
 	int bottom_w = (int)(BOTTOM_W * BOTTOM_SCALE), bottom_h = (int)(BOTTOM_H * BOTTOM_SCALE);
 	targets[GFX_TOP].place = (SDL_Rect){0, 0, top_w, top_h};
@@ -265,6 +357,29 @@ static void set_window_icon(SDL_Window *window)
 
 void gfxInitDefault(void)
 {
+#if !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__) && !defined(_WIN32)
+	/* Linux AppImage (the runtime sets APPIMAGE): the image is read-only, so games, saves and
+	   settings go in $XDG_DATA_HOME/3dvn (~/.local/share/3dvn); ROOT_DIR is relative. */
+	if (getenv("APPIMAGE") != NULL) {
+		char data[1024];
+		const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+		if (xdg != NULL && xdg[0] == '/') snprintf(data, sizeof(data), "%s", xdg);
+		else if (home != NULL) snprintf(data, sizeof(data), "%s/.local/share", home);
+		else data[0] = '\0';
+		if (data[0] != '\0') {
+			char games[1100];
+			snprintf(games, sizeof(games), "%s/3dvn/games", data);
+			for (char *p = games + 1; *p; ++p) {   /* mkdir -p */
+				if (*p != '/') continue;
+				*p = '\0';
+				mkdir(games, 0755);
+				*p = '/';
+			}
+			mkdir(games, 0755);
+			if (chdir(data) != 0) fprintf(stderr, "3DVN: cannot use %s\n", data);
+		}
+	}
+#endif
 #ifdef __ANDROID__
 	/* games, saves and settings under the app's files folder (ROOT_DIR is relative), which
 	   a PC reaches over USB at Android/data/<app>/files; Back stays with the app (menu / back) */
@@ -367,6 +482,12 @@ void gfxInitDefault(void)
 		TOP_SCALE = BOTTOM_SCALE = (float)atof(scale);
 	}
 	desktop = getenv("VN_DESKTOP") != NULL || (getenv("VN_DUAL") == NULL && getenv("VN_SCRIPT") == NULL);
+	int portrait_w = 0, portrait_h = 0;   /* VN_PORTRAIT=540x1200: a phone held upright, to try it */
+	if (getenv("VN_PORTRAIT") != NULL && sscanf(getenv("VN_PORTRAIT"), "%dx%d", &portrait_w, &portrait_h) == 2
+		&& portrait_w > 0 && portrait_h > portrait_w) {
+		portrait_test = 1;
+		desktop = 0;
+	}
 #ifdef __ANDROID__
 	desktop = 1;   /* phones and tablets: the single-screen layout, full screen */
 	SDL_DisableScreenSaver();   /* keep the screen on while reading */
@@ -403,6 +524,13 @@ void gfxInitDefault(void)
 		window_flags = 0;
 		fullscreen = 0;
 #endif
+	}
+	if (portrait_test) {
+		top_logical = 427;   /* as on a phone */
+		width = portrait_w;
+		height = portrait_h;
+		TOP_SCALE = (float)portrait_w / (float)top_logical;
+		BOTTOM_SCALE = (float)portrait_w / (float)BOTTOM_W;
 	}
 	outputs[0].window = SDL_CreateWindow("3DVN", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
 		width, height, window_flags);
@@ -711,9 +839,11 @@ struct C2D_Font_s {
 #define LINE_UNITS 30.0f
 #define FONT_UNITS 24.0f
 
+FILE *vn_fopen(const char *path, const char *mode);   /* source/pack.c: also inside .3vp archives */
+
 static void *read_whole(const char *path, size_t *size)
 {
-	FILE *file = fopen(path, "rb");
+	FILE *file = vn_fopen(path, "rb");   /* a game's ui/ font may be in its archive */
 	if (file == NULL) return NULL;
 	fseek(file, 0, SEEK_END);
 	long length = ftell(file);
@@ -768,7 +898,9 @@ C2D_Font C2D_FontLoadSystem(CFG_Region region)
 	else boot_debug("no system font; font.ttf loaded");
 	return sd_font;
 #else
-	const char *candidates[] = {getenv("VN_FONT"), "font.ttf",
+	char bundled[1100] = "";   /* the AppImage's own font */
+	if (getenv("APPDIR") != NULL) snprintf(bundled, sizeof(bundled), "%s/usr/share/3dvn/font.ttf", getenv("APPDIR"));
+	const char *candidates[] = {getenv("VN_FONT"), "font.ttf", bundled[0] ? bundled : NULL,
 		"/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf", "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
 		"/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 		"/usr/share/fonts/TTF/DejaVuSans.ttf", "C:/Windows/Fonts/segoeui.ttf",
@@ -1350,6 +1482,11 @@ void vn_log(const char *format, ...)
 void C3D_FrameEnd(u8 flags)
 {
 	(void)flags;
+#if !defined(__WIIU__) && !defined(__PSP__)
+	/* every frame: turned back sideways, the lower screen must be 240 tall again (otherwise the
+	   menus over the scene showed the tall portrait screen squeezed) */
+	size_bottom_target();
+#endif
 	for (int i = 0; i < 2; ++i) {
 		replay(&targets[i]);
 	}
@@ -1372,11 +1509,16 @@ void C3D_FrameEnd(u8 flags)
 			}
 			continue;
 		}
-#ifdef __ANDROID__
-		place_targets();
-#endif
+		if (phone_portrait()) place_targets();
 		for (int i = 0; i < 2; ++i) {
-			if (targets[i].output == o) SDL_RenderCopy(r, targets[i].texture, NULL, &targets[i].place);
+			if (targets[i].output != o) continue;
+			if (i == GFX_TOP && phone_portrait() && top_shown_w() < (float)targets[GFX_TOP].logical_w) {
+				SDL_Rect crop = {(int)(top_crop_x0 * targets[i].scale), 0,
+					(int)(top_shown_w() * targets[i].scale), (int)(TOP_H * targets[i].scale)};
+				SDL_RenderCopy(r, targets[i].texture, &crop, &targets[i].place);
+			} else {
+				SDL_RenderCopy(r, targets[i].texture, NULL, &targets[i].place);
+			}
 		}
 	}
 	if (pending_shot != NULL) {
@@ -1602,7 +1744,7 @@ static int to_bottom(int output, float x, float y, touchPosition *pos)
 	   mode that differs from its render scale) */
 	float bx = (x - t->place.x) * (float)t->logical_w / (float)t->place.w;
 	float by = (y - t->place.y) * (float)t->logical_h / (float)t->place.h;
-	if (bx < 0 || by < 0 || bx >= BOTTOM_W || by >= BOTTOM_H) return 0;
+	if (bx < 0 || by < 0 || bx >= BOTTOM_W || by >= t->logical_h) return 0;
 	pos->px = (u16)bx;
 	pos->py = (u16)by;
 	return 1;
@@ -1769,8 +1911,35 @@ float vn_wheel_take(void)
    Reading: left click / wheel down = next line (A), right click = menu (X), wheel up = backlog
    (L). With the overlay up: clicks on it are touches, right click = back (B), the wheel moves
    through lists (D-pad). F11 or Alt+Enter: fullscreen. */
+#ifdef __ANDROID__
+static int edge_press, edge_x0, edge_swipe;   /* a touch from the right edge, sideways */
+#endif
+
+int vn_take_edge_swipe(void)
+{
+#ifdef __ANDROID__
+	int swiped = edge_swipe;
+	edge_swipe = 0;
+	return swiped;
+#else
+	return 0;
+#endif
+}
+
 static int desktop_event(const SDL_Event *e)
 {
+#ifdef __ANDROID__
+	if (edge_press && e->type == SDL_MOUSEMOTION && edge_x0 - e->motion.x > outputs[0].width / 14) {
+		edge_press = 0;   /* swiped in far enough */
+		edge_swipe = 1;
+		return 1;
+	}
+	if (edge_press && e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT) {
+		edge_press = 0;   /* no swipe: an ordinary tap, the next line */
+		mouse_keys |= KEY_A;
+		return 1;
+	}
+#endif
 	if (e->type == SDL_KEYDOWN && !e->key.repeat && (e->key.keysym.sym == SDLK_F11
 		|| (e->key.keysym.sym == SDLK_RETURN && (e->key.keysym.mod & KMOD_ALT)))) {
 		fullscreen = !fullscreen;
@@ -1799,6 +1968,13 @@ static int desktop_event(const SDL_Event *e)
 		}
 		if (e->button.button == SDL_BUTTON_LEFT) {
 			if (!overlay_visible) {
+#ifdef __ANDROID__
+				if (e->button.x > outputs[0].width - outputs[0].width / 16) {
+					edge_press = 1;   /* at the right edge: a swipe (side panel) or a tap, decided below */
+					edge_x0 = e->button.x;
+					return 1;
+				}
+#endif
 				mouse_keys |= KEY_A;
 				return 1;
 			}
@@ -1889,9 +2065,7 @@ bool aptMainLoop(void)
 		if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
 			touch_held = to_bottom(output_of_window(e.button.windowID), (float)e.button.x, (float)e.button.y, &touch_pos);
 			touch_pressed_now = touch_held;
-#ifdef __ANDROID__
-			if (!touch_held) mouse_keys |= KEY_A;   /* two screens: a tap on the top one = next line */
-#endif
+			if (!touch_held && phone_portrait()) mouse_keys |= KEY_A;   /* a tap on the scene = next line */
 		} else if (e.type == SDL_MOUSEMOTION && touch_held) {
 			to_bottom(output_of_window(e.motion.windowID), (float)e.motion.x, (float)e.motion.y, &touch_pos);
 		} else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
@@ -1942,7 +2116,14 @@ static u32 read_keys(void)
 	const Uint8 *k = SDL_GetKeyboardState(NULL);
 	/* PC keyboard: Z/Enter = A, X/Backspace = B, S = X, A = Y, Q = L, W/Tab = R,
 	   Esc = START, Shift = SELECT, arrows = D-pad. */
-	if (k[SDL_SCANCODE_Z] || k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_SPACE]) keys |= KEY_A;
+	/* SELECT, MENU, AUDIOPLAY, AUDIOFASTFORWARD, AUDIOREWIND: an Android TV remote (Shield)
+	   or a media keyboard: its centre button, Menu, play/pause (auto), fast-forward, rewind */
+	if (k[SDL_SCANCODE_Z] || k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_SPACE] || k[SDL_SCANCODE_SELECT]
+		|| k[SDL_SCANCODE_KP_ENTER]) keys |= KEY_A;
+	if (k[SDL_SCANCODE_MENU] || k[SDL_SCANCODE_APPLICATION]) keys |= KEY_X;
+	if (k[SDL_SCANCODE_AUDIOPLAY]) keys |= KEY_Y;
+	if (k[SDL_SCANCODE_AUDIOFASTFORWARD]) keys |= KEY_R;
+	if (k[SDL_SCANCODE_AUDIOREWIND]) keys |= KEY_L;   /* the backlog */
 	if (k[SDL_SCANCODE_X] || k[SDL_SCANCODE_BACKSPACE]) keys |= KEY_B;
 	if (k[SDL_SCANCODE_S]) keys |= KEY_X;
 	if (k[SDL_SCANCODE_A]) keys |= KEY_Y;
@@ -1964,9 +2145,11 @@ static u32 read_keys(void)
 	if (k[SDL_SCANCODE_LEFT]) keys |= KEY_DLEFT;
 	if (k[SDL_SCANCODE_RIGHT]) keys |= KEY_DRIGHT;
 	/* Controllers. On Wii U, SDL reports the GamePad buttons by their printed labels
-	   (A = A). Elsewhere SDL names buttons by position (A = bottom, Xbox style), so map
-	   by position to the Nintendo layout: right = A, bottom = B, top = X, left = Y. */
-#ifdef __WIIU__
+	   (A = A). Elsewhere SDL names buttons by position (A = bottom, Xbox style). Android
+	   (phones, Android TV: the Shield controller and other Xbox-style pads) keeps the
+	   labels, A = confirm as everywhere on Android; the PC maps by position to the
+	   Nintendo layout: right = A, bottom = B, top = X, left = Y. */
+#if defined(__WIIU__) || defined(__ANDROID__)
 	const SDL_GameControllerButton pad_a = SDL_CONTROLLER_BUTTON_A, pad_b = SDL_CONTROLLER_BUTTON_B,
 		pad_x = SDL_CONTROLLER_BUTTON_X, pad_y = SDL_CONTROLLER_BUTTON_Y;
 #else

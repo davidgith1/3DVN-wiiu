@@ -147,11 +147,20 @@ typedef enum {
 	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY
 } Wait;
 
-#define SELECT_ROWS 6          /* game list rows on the bottom screen */
-#define SELECT_EXIT_Y 200.0f   /* the game list's Exit button */
+static float lower_h(void);
+#define SELECT_EXIT_Y (lower_h() - 40.0f)   /* the game list's Exit button */
+/* The game list on the bottom screen: 6 rows from the top; on a phone upright, taller rows
+   (larger type) stacked from the Exit button up, where a thumb reaches. */
+static int select_rows(void);
+static float select_top(void), select_pitch(void);
+#define SELECT_ROWS select_rows()
 static int start_requested;    /* acts like START on the next frame */
 static char game_names[MAX_GAMES][64];
 static char game_titles[MAX_GAMES][64];   /* "title" from each game's game.3vc, or empty */
+/* The folder each listed game is in: GAMES_DIR, or one of the extra folders in VN_GAMES_DIRS
+   ("dir1;dir2": Android's USB drives and SD cards). Saves and settings stay under ROOT_DIR. */
+static char game_bases[MAX_GAMES][200];
+static char games_dir[200] = GAMES_DIR;   /* the folder of the game being played */
 static int game_count;
 static char game_dir[160];
 static char game_name[64];
@@ -228,8 +237,41 @@ static DisplayOptions display_options;
 /* Text-on-bottom-screen layout: the option applies to ADV text only (NVL stays on top). */
 static int off_tv;   /* Wii U: everything on the GamePad (see OFF_TV) */
 
+/* A phone upright: the part of the top screen shown when the picture is narrower than it (0, 0:
+   all of it); the text box and the choices keep inside it. */
+static float top_clip0, top_clip1;
+
+/* The Reader display style (phones held upright): the scene across the top, the text below
+   as a page that fills up like NVL, a strip of buttons at the bottom. */
+static int reader_possible(void)
+{
+#if defined(__ANDROID__)
+	return 1;
+#elif defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+	return vn_phone_portrait();   /* a PC trying the layout (VN_PORTRAIT) */
+#else
+	return 0;
+#endif
+}
+
+static int reader_active(void)
+{
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+	return display_options.reader && vn_phone_portrait();
+#else
+	return 0;
+#endif
+}
+
+/* Lines gather on a page (NVL, Reader) instead of one at a time. */
+static int text_accumulates(void)
+{
+	return display_options.nvl || reader_active();
+}
+
 static int bottom_text_active(void)
 {
+	if (reader_active()) return 1;
 #if defined(VN_SDL) && !defined(__WIIU__)
 	if (vn_single_screen()) return 0;   /* no lower screen to put it on */
 #endif
@@ -381,7 +423,7 @@ static void mark_read(const char *script, int pc)
    new games and saves of the same game (e.g. endings seen, routes unlocked). They live in
    SAVES_DIR/<game>.3vglobal as "name value" lines, are put into the state when a game
    starts or a save is loaded, and the file is rewritten whenever one changes. */
-#define MAX_GLOBALS 64
+#define MAX_GLOBALS GS_MAX_VARS   /* Tsukihime keeps ~310 (endings, scenes seen) */
 static struct { char name[GS_NAME_LEN]; long number; } globals[MAX_GLOBALS];
 static int global_count;
 
@@ -601,8 +643,8 @@ static void endings_load(void)
 {
 	char path[256];
 	ending_count = 0;
-	snprintf(path, sizeof(path), GAMES_DIR "/%s.endings.txt", game_name);
-	FILE *file = fopen(path, "rb");
+	snprintf(path, sizeof(path), "%s/%s.endings.txt", games_dir, game_name);
+	FILE *file = vn_open_file(path, "rb");
 	char *text = NULL;
 	if (file != NULL) {
 		text = calloc(1, 16384);
@@ -664,8 +706,17 @@ static float guide_drag_y;
 static float guide_scale = 0.42f, guide_width = BOTTOM_W;
 static int guide_on_main;
 #define GUIDE_SCALE guide_scale
+/* The lower screen's height: 240, or taller in the Reader layout on a phone. */
+static float lower_h(void)
+{
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+	return (float)vn_bottom_height();
+#else
+	return 240.0f;
+#endif
+}
 #define GUIDE_TOP 22.0f
-#define GUIDE_BOTTOM 206.0f
+#define GUIDE_BOTTOM (guide_on_main ? 206.0f : lower_h() - 34.0f)
 #define GUIDE_LINE_H (LINE_UNITS_MAIN * GUIDE_SCALE)
 #define LINE_UNITS_MAIN 30.0f
 
@@ -676,8 +727,8 @@ static void guide_find(void)
 	for (int i = 0; i < 2; ++i) {
 		if (names[i][0] == '\0') continue;
 		char path[256];
-		snprintf(path, sizeof(path), GAMES_DIR "/%s.txt", names[i]);
-		FILE *file = fopen(path, "rb");
+		snprintf(path, sizeof(path), "%s/%s.txt", games_dir, names[i]);
+		FILE *file = vn_open_file(path, "rb");
 		if (file != NULL) {
 			fclose(file);
 			snprintf(guide_file, sizeof(guide_file), "%s", path);
@@ -739,7 +790,7 @@ static int guide_load(void)
 #endif
 	guide_scale = guide_on_main ? 0.32f : 0.42f;
 	guide_width = guide_on_main ? TOP_W : BOTTOM_W;
-	FILE *file = fopen(guide_file, "rb");
+	FILE *file = vn_open_file(guide_file, "rb");
 	if (file == NULL) return 0;
 	fseek(file, 0, SEEK_END);
 	long length = ftell(file);
@@ -1491,10 +1542,59 @@ static void play_audio_event(const GsEvent *e, int is_music)
 	}
 }
 
+static void scan_games_in(const char *base);
+
 static void scan_games(void)
 {
 	game_count = 0;
-	DIR *dir = opendir(GAMES_DIR);
+	scan_games_in(GAMES_DIR);
+	const char *extra = getenv("VN_GAMES_DIRS");
+	while (extra != NULL && *extra) {
+		const char *end = strchr(extra, ';');
+		size_t length = end != NULL ? (size_t)(end - extra) : strlen(extra);
+		char base[200];
+		if (length > 0 && length < sizeof(base)) {
+			memcpy(base, extra, length);
+			base[length] = '\0';
+			scan_games_in(base);
+		}
+		extra = end != NULL ? end + 1 : NULL;
+	}
+	/* Titles for the list: game.3vc in the folder, else in the archive. */
+	for (int i = 0; i < game_count; ++i) {
+		char config_text[2048], path[320];
+		int length = -1;
+		snprintf(path, sizeof(path), "%s/%s/game.3vc", game_bases[i], game_names[i]);
+		FILE *file = fopen(path, "rb");
+		if (file != NULL) {
+			length = (int)fread(config_text, 1, sizeof(config_text) - 1, file);
+			config_text[length > 0 ? length : 0] = '\0';
+			fclose(file);
+		} else {
+			snprintf(path, sizeof(path), "%s/%s" PACK_SUFFIX, game_bases[i], game_names[i]);
+			length = pack_peek_member(path, "game.3vc", config_text, sizeof(config_text));
+		}
+		game_titles[i][0] = '\0';
+		for (char *line = length > 0 ? config_text : NULL; line != NULL && *line; ) {
+			char *next = strchr(line, '\n');
+			if (next != NULL) *next++ = '\0';
+			if (!strncmp(line, "title", 5) && (line[5] == ' ' || line[5] == '\t')) {
+				char *value = line + 6;
+				while (*value == ' ' || *value == '\t') ++value;
+				size_t end = strlen(value);
+				while (end > 0 && (value[end - 1] == '\r' || value[end - 1] == ' ')) value[--end] = '\0';
+				snprintf(game_titles[i], sizeof(game_titles[0]), "%s", value);
+				break;
+			}
+			line = next;
+		}
+	}
+}
+
+/* Adds the games in one folder; a name already listed (from an earlier folder) is skipped. */
+static void scan_games_in(const char *base)
+{
+	DIR *dir = opendir(base);
 	if (dir == NULL) {
 		return;
 	}
@@ -1517,46 +1617,23 @@ static void scan_games(void)
 			for (char *c = name; !lower && *c; ++c) *c = (char)tolower((unsigned char)*c);
 			int listed = 0;
 			for (int i = 0; i < game_count; ++i) listed |= !strcmp(game_names[i], name);
-			if (!listed) snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", name);
+			if (!listed) {
+				snprintf(game_bases[game_count], sizeof(game_bases[0]), "%s", base);
+				snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", name);
+			}
 			continue;
 		}
-		snprintf(path, sizeof(path), GAMES_DIR "/%s/" SCRIPT_FILE, entry->d_name);
+		snprintf(path, sizeof(path), "%s/%s/" SCRIPT_FILE, base, entry->d_name);
 		if (stat(path, &info) == 0) {
 			int listed = 0;
 			for (int i = 0; i < game_count; ++i) listed |= !strcmp(game_names[i], entry->d_name);
-			if (!listed) snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", entry->d_name);
+			if (!listed) {
+				snprintf(game_bases[game_count], sizeof(game_bases[0]), "%s", base);
+				snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", entry->d_name);
+			}
 		}
 	}
 	closedir(dir);
-	/* Titles for the list: game.3vc in the folder, else in the archive. */
-	for (int i = 0; i < game_count; ++i) {
-		char config_text[2048], path[320];
-		int length = -1;
-		snprintf(path, sizeof(path), GAMES_DIR "/%s/game.3vc", game_names[i]);
-		FILE *file = fopen(path, "rb");
-		if (file != NULL) {
-			length = (int)fread(config_text, 1, sizeof(config_text) - 1, file);
-			config_text[length > 0 ? length : 0] = '\0';
-			fclose(file);
-		} else {
-			snprintf(path, sizeof(path), GAMES_DIR "/%s" PACK_SUFFIX, game_names[i]);
-			length = pack_peek_member(path, "game.3vc", config_text, sizeof(config_text));
-		}
-		game_titles[i][0] = '\0';
-		for (char *line = length > 0 ? config_text : NULL; line != NULL && *line; ) {
-			char *next = strchr(line, '\n');
-			if (next != NULL) *next++ = '\0';
-			if (!strncmp(line, "title", 5) && (line[5] == ' ' || line[5] == '\t')) {
-				char *value = line + 6;
-				while (*value == ' ' || *value == '\t') ++value;
-				size_t end = strlen(value);
-				while (end > 0 && (value[end - 1] == '\r' || value[end - 1] == ' ')) value[--end] = '\0';
-				snprintf(game_titles[i], sizeof(game_titles[0]), "%s", value);
-				break;
-			}
-			line = next;
-		}
-	}
 }
 
 /* ---------- backlog ---------- */
@@ -1717,8 +1794,12 @@ static void toggle_display_option_ex(int step, int wrap)
 			return;
 		}
 		next.custom_textbox = !next.custom_textbox;
-	} else if (id == 1) {
-		next.nvl = !next.nvl;
+	} else if (id == 1) {   /* ADV, NVL, and Reader where a phone can be held upright */
+		int style = next.reader ? 2 : next.nvl ? 1 : 0;
+		int styles = reader_possible() ? 3 : 2;
+		style = (style % styles + styles + (step < 0 ? -1 : 1)) % styles;
+		next.nvl = style == 1;
+		next.reader = style == 2;
 	} else if (id == 2) {
 		/* Top -> Top, choices below -> Bottom (and back with Left). */
 		int mode = next.bottom_text ? 2 : next.touch_choices ? 1 : 0;
@@ -2084,7 +2165,7 @@ static int load_slot(int slot)
 	} else if (!gs_state_valid(program, &data->state) || !normalize_save(data)) {
 		problem = "save file is damaged";
 	}
-	if (!problem && (config.num[NUM_NVL_ACCUMULATE] || display_options.nvl) && data->event.type == GS_EV_SAY) {
+	if (!problem && (config.num[NUM_NVL_ACCUMULATE] || text_accumulates()) && data->event.type == GS_EV_SAY) {
 		char prefix[GS_NAME_LEN + 3] = "";   /* as the page was written (nvl_names) */
 		if (data->event.speaker[0] && config.num[NUM_NVL_NAMES])
 			snprintf(prefix, sizeof(prefix), "%s: ", data->event.speaker);
@@ -2288,9 +2369,7 @@ static void load_game_extras(void)
 		free(text);
 	}
 	snprintf(path, sizeof(path), "%s/" EXTRAS_FILE, game_dir);
-	struct stat extras_stat;
-	extras_available = stat(path, &extras_stat) == 0 && S_ISREG(extras_stat.st_mode)
-		&& extras_stat.st_size > 0;
+	extras_available = vn_exists(path);   /* in a folder or inside the game's .3vp */
 }
 
 static void hash_bytes(const unsigned char *data, size_t size)
@@ -2373,7 +2452,11 @@ static void start_game(const char *name)
 	nvl_page_clear(&nvl_page);
 	notice[0] = '\0';
 	snprintf(game_name, sizeof(game_name), "%s", name);
-	snprintf(game_dir, sizeof(game_dir), GAMES_DIR "/%s", name);
+	snprintf(games_dir, sizeof(games_dir), "%s", GAMES_DIR);
+	for (int i = 0; i < game_count; ++i) {
+		if (!strcmp(game_names[i], name)) snprintf(games_dir, sizeof(games_dir), "%s", game_bases[i]);
+	}
+	snprintf(game_dir, sizeof(game_dir), "%s/%s", games_dir, name);
 	{
 		/* games/<name>.3vp: the game's archive. A folder games/<name>/ next to it holds
 		   override files (patches, mods) that replace the archived ones. */
@@ -2704,8 +2787,11 @@ static void advance(void)
 		}
 		switch (event.type) {
 		case GS_EV_PAGE:
-			if (display_options.nvl && config.num[NUM_NVL_ACCUMULATE] && nvl_page.length > 0) {
-				nvl_break_pending = 1;   /* NVL: cleared only if the next line does not fit */
+			if (text_accumulates() && nvl_page.length > 0 && config.default_nvl != 1) {
+				/* NVL, Reader: cleared only if the next line does not fit (the page breaks of
+				   a game written for ADV would leave one paragraph a page). A game written for
+				   NVL (default_display nvl) has real page ends: those clear at once. */
+				nvl_break_pending = 1;
 				continue;
 			}
 			nvl_page_clear(&nvl_page);
@@ -2746,7 +2832,7 @@ static void advance(void)
 			continue;
 		case GS_EV_SAY:
 			/* the page: always in NVL display; in ADV only for games built from pieces */
-			if (config.num[NUM_NVL_ACCUMULATE] || display_options.nvl) {
+			if (config.num[NUM_NVL_ACCUMULATE] || text_accumulates()) {
 				/* a game without its own paragraphs (nvl_accumulate 0): each line on a line of
 				   its own, a new page when the next one does not fit */
 				if (!config.num[NUM_NVL_ACCUMULATE] && nvl_page.length > 0) nvl_break_pending = 1;
@@ -2762,7 +2848,7 @@ static void advance(void)
 				if (nvl_break_pending) {   /* the script's page break, deferred: room for more? */
 					nvl_break_pending = 0;
 					const char *text = event.text[0] == '\n' ? event.text + 1 : event.text;
-					if (display_options.nvl && nvl_next_fits(prefix, text)) {
+					if (text_accumulates() && nvl_next_fits(prefix, text)) {
 						if (event.text[0] != '\n') nvl_page_append_dialogue(&nvl_page, NULL, 0, "\n", 1);
 					} else {
 						nvl_page_clear(&nvl_page);
@@ -3472,6 +3558,10 @@ static void draw_textbox_contents(void)
 		else bx += SCENE_X;
 	}
 	const float bh = display_options.nvl ? 224.0f : (float)n[NUM_TEXTBOX_H];
+	if (top_clip1 > top_clip0 && (bx < top_clip0 - 0.5f || bx + bw > top_clip1 + 0.5f)) {
+		bx = top_clip0 + 6.0f;   /* a phone upright: the picture is all that shows */
+		bw = top_clip1 - top_clip0 - 12.0f;
+	}
 	shown_box_x = bx;
 	shown_box_y = by;
 	shown_box_w = bw;
@@ -3644,7 +3734,9 @@ static void hot_add(float x, float y, float w, float h, int *cursor, int index)
 static void draw_choices(void)
 {
 	const int *n = config.num;
-	const float width = (float)n[NUM_CHOICE_W], height = (float)n[NUM_CHOICE_H];
+	float width = (float)n[NUM_CHOICE_W];
+	const float height = (float)n[NUM_CHOICE_H];
+	if (top_clip1 > top_clip0 && width > top_clip1 - top_clip0 - 12.0f) width = top_clip1 - top_clip0 - 12.0f;
 	const float row = height + (float)n[NUM_CHOICE_GAP];
 	const float scale = (float)n[NUM_CHOICE_SIZE] / 100.0f;
 	rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, (u8)n[NUM_CHOICE_DIM]), Z_BOX);
@@ -3716,11 +3808,23 @@ static void draw_backlog(void)
 
 /* Backlog on the bottom screen: newest line at the bottom, swipe to scroll, tap a line to
    hear its voice again. Rows show the speaker and the start of the line. */
-#define LOG_ROWS 5
+#define LOG_ROWS log_rows()
 #define LOG_ROW_H 36.0f
 #define LOG_TOP 24.0f
 static int log_drag, log_drag_moved;   /* touch drag state */
 static float log_drag_y;
+
+static int log_rows(void)   /* 5 on a 240-tall screen, more on a taller one (Reader) */
+{
+	int fit = (int)((lower_h() - 36.0f - LOG_TOP) / LOG_ROW_H);
+	return fit < 5 ? 5 : fit;
+}
+static int hit_button(const Button *buttons, int count, const touchPosition *touch);
+/* The Close button beside the hint along the bottom edge. */
+static Button log_close_button(void)
+{
+	return (Button){BOTTOM_W - 86.0f, lower_h() - 32.0f, 72.0f, 28.0f, "Close"};
+}
 
 static int backlog_row_age(int row)   /* row 0 is the top one */
 {
@@ -3780,7 +3884,10 @@ static void draw_backlog_touch(void)
 			draw_play_icon(BOTTOM_W - 46, y + 4, LOG_ROW_H - 12);
 		}
 	}
-	draw_line(HINT("Swipe to scroll   Tap a line: voice   B close"), 14, 214, 0.38f, dim, Z_TEXT, BOTTOM_W - 28);
+	draw_line(HINT("Swipe to scroll   Tap a line: voice"), 14, lower_h() - 26.0f, 0.38f, dim, Z_TEXT, BOTTOM_W - 110);
+	Button close = log_close_button();
+	draw_panel(IMG_ITEM, close.x, close.y, close.w, close.h, theme_item(), Z_BOX);
+	draw_line(close.label, close.x + 14.0f, close.y + 5.0f, 0.45f, theme_text(), Z_TEXT, 0.0f);
 }
 
 static void backlog_touch_input(u32 down, u32 held)
@@ -3788,6 +3895,11 @@ static void backlog_touch_input(u32 down, u32 held)
 	touchPosition touch;
 	if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
+		Button close = log_close_button();
+		if (hit_button(&close, 1, &touch) == 0) {
+			close_panel();
+			return;
+		}
 		log_drag = 1;
 		log_drag_moved = 0;
 		log_drag_y = touch.py;
@@ -3862,7 +3974,15 @@ static void draw_game_menu(void)
 #else
 #define OPTION_ROWS 9
 #endif
-#define OPTION_VISIBLE 6
+/* Options rows in view: 6, or all that fit a taller lower screen (a phone upright) */
+#define OPTION_VISIBLE option_visible()
+static int option_rows(void);
+static int option_visible(void)
+{
+	int fit = (int)((lower_h() - 36.0f - 8.0f - 34.0f + 5.0f) / 35.0f);   /* as LIST_EXTRA_Y */
+	if (fit > option_rows()) fit = option_rows();
+	return fit < 6 ? 6 : fit;
+}
 static int option_top;   /* first Options row shown; follows the cursor */
 
 /* Single-screen layouts (PSP, the PC's desktop window, Android) have no lower screen to put
@@ -3914,7 +4034,7 @@ static void option_texts(const char **labels, const char **values)
 	}
 	for (int i = 0; i < OPTION_ROWS; ++i) labels[i] = names[i];
 	values[0] = display_options_use_custom(&display_options, current_textbox_available()) ? "Custom" : "Default";
-	values[1] = display_options.nvl ? "NVL" : "ADV";
+	values[1] = display_options.reader && reader_possible() ? "Reader (upright)" : display_options.nvl ? "NVL" : "ADV";
 	values[2] = display_options.bottom_text ? "Bottom" : display_options.touch_choices ? "Top, choices below" : "Top";
 	values[3] = speeds[display_options.text_speed & 3];
 	values[4] = waits[display_options.auto_speed % 3];
@@ -4125,6 +4245,9 @@ static void draw_title_menu(void)
 #define START_HINT "START exit app"
 #endif
 static int hit_button(const Button *buttons, int count, const touchPosition *touch);
+#ifdef __ANDROID__
+static u32 exit_armed_at;   /* the game list's Exit was chosen once (ms); a second time quits */
+#endif
 static int touch_list_buttons(Button *out, const char *const *labels, int count, const char *extra);
 static void draw_touch_list(const char *header, const char *const *labels, int count, int cursor,
 	const char *extra);
@@ -4228,6 +4351,10 @@ static void draw_exit_bottom(C3D_RenderTarget *target)
 }
 #endif
 
+#ifdef __ANDROID__
+static void draw_drawer(void);
+#endif
+
 static void draw_top(C3D_RenderTarget *target)
 {
 	++frame_counter;
@@ -4272,6 +4399,12 @@ static void draw_top(C3D_RenderTarget *target)
 		return;
 	}
 	draw_scene();
+#ifdef __ANDROID__
+	draw_drawer();   /* sideways: the side panel, after a swipe in from the right edge */
+#endif
+	if (reader_active() && (panel == PANEL_MENU || panel == PANEL_QUIT || panel == PANEL_OPTIONS)) {
+		return;   /* Reader: these are the buttons below the scene; the scene stays as it is */
+	}
 	if (panel == PANEL_BACKLOG) {
 		draw_backlog();
 	} else if (panel == PANEL_QUIT) {
@@ -4361,8 +4494,16 @@ static const Button *play_button_set(int *count)
 	*count = COUNT_OF(play_buttons) - (guide_file[0] == '\0');   /* Guide is the last one */
 	return play_buttons;
 }
-/* Slim strip along the bottom edge when the dialogue is shown on the bottom screen. */
-#define STRIP_Y 208.0f
+/* Slim strip along the bottom edge when the dialogue is shown on the bottom screen (Reader:
+   the bottom of its taller page). */
+static float strip_y(void)
+{
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+	if (reader_active()) return (float)vn_bottom_height() - 40.0f;
+#endif
+	return 208.0f;
+}
+#define STRIP_Y strip_y()
 /* Bottom-screen choice buttons in the bottom-text layout: stacked in the area above
    the strip, as tall as fits (at most 40 px each) and centred vertically. */
 static int choice_buttons(Button *out)
@@ -4386,6 +4527,120 @@ static const Button strip_buttons[] = {
 	{4 + 3 * (BOTTOM_W - 4) / 5, 208, (BOTTOM_W - 4) / 5 - 4, 28, "Quit"},
 	{4 + 4 * (BOTTOM_W - 4) / 5, 208, (BOTTOM_W - 4) / 5 - 4, 28, "Auto"},
 };
+
+/* The strip's buttons and what each does (0 Menu, 1 Log, 2 Hide, 3 Quit, 4 Auto, 5 Skip). */
+#define SKIP_ACTION 8   /* 5 is Guide: an index into the panels a strip button opens */
+static int reader_skip;   /* Reader: fast-forward on until a choice or this is tapped again */
+static int strip_set(Button *out, int *actions)
+{
+	if (!reader_active()) {
+		for (int i = 0; i < COUNT_OF(strip_buttons); ++i) {
+			out[i] = strip_buttons[i];
+			actions[i] = i;
+		}
+		return COUNT_OF(strip_buttons);
+	}
+	static const char *labels[] = {">> Skip", "Auto", "Log", "Guide", "Menu"};
+	static const int does[] = {SKIP_ACTION, AUTO_BUTTON, 1, 5, 0};
+	int count = 0;
+	for (int i = 0; i < 5; ++i) {
+		if (does[i] == 5 && guide_file[0] == '\0') continue;   /* a game without a guide */
+		out[count] = (Button){0, 0, 0, 0, labels[i]};
+		actions[count++] = does[i];
+	}
+	const float y = strip_y() + 4.0f, w = (BOTTOM_W - 4.0f) / (float)count;
+	for (int i = 0; i < count; ++i) {
+		out[i].x = 4.0f + (float)i * w;
+		out[i].y = y;
+		out[i].w = w - 4.0f;
+		out[i].h = 32.0f;
+	}
+	return count;
+}
+
+#ifdef __ANDROID__
+/* Sideways on a phone: a side panel with the Reader strip's buttons and Save / Load, opened by
+   a swipe in from the right edge (sdl_compat), closed by a tap outside it or Back. */
+static int drawer_open;
+static float drawer_shown;   /* 0 hidden .. 1 out: it slides */
+#define DRAWER_W 100.0f
+
+static int drawer_buttons(Button *out, int *actions)
+{
+	static const char *labels[] = {">> Skip", "Auto", "Log", "Guide", "Save", "Load", "Menu"};
+	static const int does[] = {SKIP_ACTION, AUTO_BUTTON, 1, 5, 6, 7, 0};
+	int count = 0;
+	for (int i = 0; i < 7; ++i) {
+		if (does[i] == 5 && guide_file[0] == '\0') continue;
+		out[count] = (Button){0, 0, 0, 0, labels[i]};
+		actions[count++] = does[i];
+	}
+	const float x = TOP_W - DRAWER_W * drawer_shown + 8.0f, gap = 5.0f;
+	const float h = (TOP_H - 16.0f - gap * (float)(count - 1)) / (float)count;
+	for (int i = 0; i < count; ++i) {
+		out[i].x = x;
+		out[i].y = 8.0f + (float)i * (h + gap);
+		out[i].w = DRAWER_W - 16.0f;
+		out[i].h = h;
+	}
+	return count;
+}
+
+static void draw_drawer(void)
+{
+	float target = drawer_open ? 1.0f : 0.0f;
+	drawer_shown += (target - drawer_shown) * 0.35f;
+	if (fabsf(target - drawer_shown) < 0.01f) drawer_shown = target;
+	if (drawer_shown <= 0.0f) return;
+	rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, (u8)(90.0f * drawer_shown)), Z_HEADER - 0.02f);
+	rect(TOP_W - DRAWER_W * drawer_shown, 0, DRAWER_W, TOP_H, theme_panel(240), Z_HEADER - 0.01f);
+	rect(TOP_W - DRAWER_W * drawer_shown, 0, 2.0f, TOP_H, theme_accent(), Z_HEADER);
+	Button buttons[8];
+	int actions[8];
+	int count = drawer_buttons(buttons, actions);
+	for (int i = 0; i < count; ++i) {
+		int on = (actions[i] == AUTO_BUTTON && auto_mode) || (actions[i] == SKIP_ACTION && reader_skip);
+		draw_panel(on ? IMG_ITEM_SEL : IMG_ITEM, buttons[i].x, buttons[i].y, buttons[i].w, buttons[i].h,
+			on ? theme_accent() : theme_item(), Z_HEADER);
+		draw_line(buttons[i].label, buttons[i].x + 10.0f, buttons[i].y + buttons[i].h / 2.0f - 8.0f, 0.46f,
+			on ? theme_dark_text() : theme_text(), Z_HEADER_TEXT, buttons[i].w - 14.0f);
+	}
+}
+
+static void open_panel(Panel which);
+
+/* Drawer open: a tap on a button does it, elsewhere (or Back) closes the panel. */
+static void drawer_input(u32 down)
+{
+	if (down & (KEY_B | KEY_X)) {
+		drawer_open = 0;
+		return;
+	}
+	float mx, my;
+	int moved, clicked;
+	int over = vn_mouse_top(&mx, &my, &moved, &clicked);
+	if (!clicked) return;
+	Button buttons[8];
+	int actions[8];
+	int count = drawer_buttons(buttons, actions);
+	drawer_open = 0;
+	for (int i = 0; over && i < count; ++i) {
+		const Button *b = &buttons[i];
+		if (mx < b->x || my < b->y || mx >= b->x + b->w || my >= b->y + b->h) continue;
+		static const Panel opens[] = {PANEL_MENU, PANEL_BACKLOG, PANEL_NONE, PANEL_QUIT, PANEL_NONE,
+			PANEL_GUIDE, PANEL_SAVE, PANEL_LOAD};
+		if (actions[i] == SKIP_ACTION) {
+			reader_skip = !reader_skip;
+		} else if (actions[i] == AUTO_BUTTON) {
+			auto_mode = !auto_mode;
+			auto_wait = 0.0f;
+		} else {
+			open_panel(opens[actions[i]]);
+		}
+		break;
+	}
+}
+#endif
 
 static void draw_button_box(const Button *button, int selected)
 {
@@ -4460,6 +4715,43 @@ static void draw_bottom_controls(void)
 	}
 }
 
+/* Reader just came on (the phone turned upright): the page still holds what it gathered the
+   last time. Start it again from the recent lines in the backlog, as many as fit, ending with
+   the current one. */
+static int page_rebuild_pending;
+
+static void reader_page_line(const char *speaker, const char *text)
+{
+	char prefix[GS_NAME_LEN + 3] = "";
+	if (speaker[0] && config.num[NUM_NVL_NAMES]) snprintf(prefix, sizeof(prefix), "%s: ", speaker);
+	if (nvl_page.length > 0 && text[0] != '\n') nvl_page_append_dialogue(&nvl_page, NULL, 0, "\n", 1);
+	nvl_page_append_dialogue(&nvl_page, prefix, strlen(prefix), text, strlen(text));
+}
+
+static void rebuild_reader_page(float width, float height, float scale)
+{
+	page_rebuild_pending = 0;
+	nvl_page_clear(&nvl_page);
+	nvl_break_pending = 0;
+	if (waiting != PLAY_TEXT || backlog.count <= 0) return;
+	nvl_box_width = width;   /* the page's box, for nvl_next_fits */
+	nvl_box_height = height;
+	nvl_box_scale = scale;
+	char prefix[GS_NAME_LEN + 3] = "";
+	if (event.speaker[0] && config.num[NUM_NVL_NAMES]) snprintf(prefix, sizeof(prefix), "%s: ", event.speaker);
+	int older = backlog.count - 1;   /* the backlog's newest entry is the current line */
+	if (older > 24) older = 24;
+	for (int k = older; k >= 0; --k) {
+		nvl_page_clear(&nvl_page);
+		for (int age = k; age >= 1; --age) {
+			const BacklogEntry *entry = &backlog.entries[backlog_slot(age)];
+			reader_page_line(entry->speaker, entry->text);
+		}
+		if (k == 0 || nvl_next_fits(prefix, event.text)) break;
+	}
+	reader_page_line(event.speaker, event.text);
+}
+
 /* Dialogue panel filling the bottom screen above the button strip (bottom-text layout). */
 static void draw_bottom_dialogue(void)
 {
@@ -4479,6 +4771,15 @@ static void draw_bottom_dialogue(void)
 	if (waiting == PLAY_MENU) {
 		draw_choice_buttons();
 		(void)dim;
+		return;
+	}
+	if (reader_active()) {   /* the page: lines gather downwards, as in NVL, in large type */
+		float page_scale = (float)n[NUM_TEXT_SIZE] / 100.0f * 1.22f;   /* about as large as a reading app */
+		if (page_rebuild_pending) rebuild_reader_page(bw - 28.0f, bh - 20.0f, page_scale);
+		if (waiting == PLAY_TEXT || (nvl_page.length && (waiting == PLAY_TIMER || waiting == PLAY_WAITBG))) {
+			u32 page_color = custom && config.has_text ? theme_text() : C2D_Color32(235, 235, 235, 255);
+			draw_nvl_page(14.0f, 12.0f, bw - 28.0f, bh - 20.0f, page_scale, page_color);
+		}
 		return;
 	}
 	if (waiting != PLAY_TEXT) {
@@ -4559,7 +4860,7 @@ static void draw_list_row(float y, const char *label, int selected)
 		Z_OVERLAY_TEXT, TOP_W - 96);
 }
 
-/* "N   MM-DD HH:MM   preview" for a save slot, or "N   - empty -". */
+/* "N   YYYY-MM-DD HH:MM   preview" for a save slot, or "N   - empty -". */
 static void slot_label(int slot, char *label, size_t size, size_t preview_chars)
 {
 	if (slots[slot].used) {
@@ -4567,7 +4868,7 @@ static void slot_label(int slot, char *label, size_t size, size_t preview_chars)
 		time_t saved = (time_t)slots[slot].saved_at;
 		struct tm *parts = localtime(&saved);
 		if (parts != NULL) {
-			strftime(when, sizeof(when), "%m-%d %H:%M", parts);
+			strftime(when, sizeof(when), "%Y-%m-%d %H:%M", parts);
 		}
 		char preview[96];
 		size_t length = utf8_prefix(slots[slot].preview, preview_chars);
@@ -4580,10 +4881,12 @@ static void slot_label(int slot, char *label, size_t size, size_t preview_chars)
 	}
 }
 
+static const char *slot_panel_header(void);
+
 static void draw_slot_list(void)
 {
 	draw_backdrop(IMG_MENU_BG, 225);
-	draw_line(panel == PANEL_SAVE ? "Save to which slot?" : "Load which slot?", 40, 6, 0.55f,
+	draw_line(slot_panel_header(), 40, 6, 0.55f,
 		theme_accent(), Z_OVERLAY_TEXT, TOP_W - 80);
 	int first = list_first(panel_cursor, SAVE_SLOTS);
 	for (int slot = first; slot < first + LIST_ROWS; ++slot) {
@@ -4593,7 +4896,7 @@ static void draw_slot_list(void)
 		hot_add(40, 30.0f + (float)(slot - first) * 25.0f, TOP_W - 80, 22, &panel_cursor, slot);
 	}
 	char footer[48];
-	snprintf(footer, sizeof(footer), HINT("A select   B back   %d/%d"), panel_cursor + 1, SAVE_SLOTS);
+	snprintf(footer, sizeof(footer), HINT("A select   Y delete   B back   %d/%d"), panel_cursor + 1, SAVE_SLOTS);
 	draw_line(footer, 40, 224, 0.4f, C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
 
@@ -4618,7 +4921,7 @@ static void draw_quit_confirm(void)
 
 /* Menus as touch buttons on the bottom screen (title menu, in-game menu): `count` item
    rows under a header, plus one `extra` button (Game list / Close) at the bottom edge. */
-#define LIST_EXTRA_Y 204.0f
+#define LIST_EXTRA_Y (lower_h() - 36.0f)
 
 /* With VN_DPAD_EXTRA_BUTTON (PSP: no touch screen) the D-pad also stops on a list's bottom
    button (Back, Close, Game list, Exit) and A presses it. A flag rather than a cursor value,
@@ -4707,17 +5010,23 @@ static int list_extra_chosen(u32 down)
 static int touch_list_buttons(Button *out, const char *const *labels, int count, const char *extra)
 {
 	const float top = 34.0f, bottom = LIST_EXTRA_Y - 8.0f, gap = 5.0f;
-	int columns = count > 6 ? 2 : 1;   /* long menus in two columns, so the buttons stay big */
+	/* long menus in two columns, so the buttons stay big enough to tap; a tall screen (Reader)
+	   fits them in one, with room for their text */
+	int columns = count > 6 && (bottom - top - gap * (float)(count - 1)) / (float)count < 28.0f ? 2 : 1;
 	int rows = (count + columns - 1) / columns;
-	float h = rows > 0 ? fminf(34.0f, (bottom - top - gap * (float)(rows - 1)) / (float)rows) : 0.0f;
+	int tall = lower_h() > 240.0f;   /* a phone upright: bigger buttons, near the thumb */
+	float h = rows > 0 ? fminf(tall ? 52.0f : 34.0f, (bottom - top - gap * (float)(rows - 1)) / (float)rows) : 0.0f;
 	float w = (BOTTOM_W - 40.0f - gap * (float)(columns - 1)) / (float)columns;
+	float first_y = tall ? bottom - ((float)rows * h + gap * (float)(rows - 1)) : top;
 	for (int index = 0; index < count; ++index) {
 		int column = index % columns, row = index / columns;
-		out[index] = (Button){20.0f + (float)column * (w + gap), top + (float)row * (h + gap), w, h, labels[index]};
+		out[index] = (Button){20.0f + (float)column * (w + gap), first_y + (float)row * (h + gap), w, h, labels[index]};
 	}
 	out[count] = (Button){20.0f, LIST_EXTRA_Y, BOTTOM_W - 40.0f, 30.0f, extra};
 	return count + 1;
 }
+
+static void draw_touch_buttons(const char *header, const Button *buttons, int total, int cursor);
 
 static void draw_touch_list(const char *header, const char *const *labels, int count, int cursor,
 	const char *extra)
@@ -4725,6 +5034,11 @@ static void draw_touch_list(const char *header, const char *const *labels, int c
 	Button buttons[LABEL_COUNT + 2];
 	int total = touch_list_buttons(buttons, labels, count, extra);
 	if (list_extra_focus) cursor = count;
+	draw_touch_buttons(header, buttons, total, cursor);
+}
+
+static void draw_touch_buttons(const char *header, const Button *buttons, int total, int cursor)
+{
 	draw_line(header, 20, 6, 0.6f, theme_accent(), Z_TEXT, BOTTOM_W - 40);
 	for (int index = 0; index < total; ++index) {
 		const Button *b = &buttons[index];
@@ -4737,7 +5051,7 @@ static void draw_touch_list(const char *header, const char *const *labels, int c
 			rect(b->x, b->y, b->w, 1.0f, edge, Z_BOX + 0.006f);
 			rect(b->x, b->y + b->h - 1.0f, b->w, 1.0f, edge, Z_BOX + 0.006f);
 		}
-		float scale = fminf(0.55f, b->h / 42.0f);
+		float scale = lower_h() > 240.0f ? fminf(0.66f, b->h / 44.0f) : fminf(0.55f, b->h / 42.0f);
 		draw_line(b->label, b->x + 12.0f, b->y + (b->h - 30.0f * scale) / 2.0f, scale,
 			selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(), Z_TEXT, b->w - 24.0f);
 	}
@@ -4751,7 +5065,13 @@ static int title_touch_labels(const char **labels)
 	return title_count;
 }
 
-#define SLOT_VISIBLE 6
+/* Save slots shown on the lower screen: 6, or as many as fit a taller one (Reader). */
+static int slot_visible(void)
+{
+	int fit = (int)((LIST_EXTRA_Y - 8.0f - 34.0f + 5.0f) / 35.0f);   /* rows of 30 px and more */
+	return fit < 6 ? 6 : fit > SAVE_SLOTS ? SAVE_SLOTS : fit;
+}
+#define SLOT_VISIBLE slot_visible()
 static int slot_top;   /* first save slot shown on the bottom screen; follows the cursor */
 
 static int slot_first(void)
@@ -4766,13 +5086,70 @@ static int slot_first(void)
 /* Bottom-screen buttons for the save slots in view. */
 static int slot_touch_labels(const char **labels)
 {
-	static char rows[SLOT_VISIBLE][160];
+	static char rows[SAVE_SLOTS][160];
 	int first = slot_first();
 	for (int i = 0; i < SLOT_VISIBLE; ++i) {
 		slot_label(first + i, rows[i], sizeof(rows[i]), 18);
 		labels[i] = rows[i];
 	}
 	return SLOT_VISIBLE;
+}
+
+static void draw_touch_scrollbar(int first, int visible, int total);
+
+/* Deleting a save: Delete (touch) then the save, or Y on it; then a confirmation. */
+static int slot_delete_mode;   /* the next save tapped is the one to delete */
+static int slot_deleting = -1; /* this save waits for "Delete" / "Cancel" */
+
+/* The save / load list's buttons: the slots in view, then Delete and Back side by side; while
+   a deletion waits: "Delete save N" (0) and "Cancel" (1). Returns how many. */
+static int slot_panel_buttons(Button *out, const char **labels, int *slot_count)
+{
+	if (slot_deleting >= 0) {
+		static char ask[48];
+		snprintf(ask, sizeof(ask), "Delete save %d", slot_deleting + 1);
+		labels[0] = ask;
+		*slot_count = 0;
+		return touch_list_buttons(out, labels, 1, "Cancel");
+	}
+	int count = slot_touch_labels(labels);
+	touch_list_buttons(out, labels, count, "Back");
+	Button back = out[count];
+	float half = (back.w - 6.0f) / 2.0f;
+	out[count] = (Button){back.x, back.y, half, back.h, slot_delete_mode ? "Delete: tap a save" : "Delete"};
+	out[count + 1] = (Button){back.x + half + 6.0f, back.y, half, back.h, "Back"};
+	*slot_count = count;
+	return count + 2;
+}
+
+static const char *slot_panel_header(void)
+{
+	if (slot_deleting >= 0) return "Delete this save? It can't be undone.";
+	if (slot_delete_mode) return "Tap the save to delete";
+	if (notice[0] != '\0') return notice;
+	return panel == PANEL_SAVE ? "Save to which slot?" : "Load which slot?";
+}
+
+static void draw_slot_panel(void)
+{
+	const char *labels[SAVE_SLOTS];
+	Button buttons[SAVE_SLOTS + 2];
+	int slot_count;
+	int total = slot_panel_buttons(buttons, labels, &slot_count);
+	draw_touch_buttons(slot_panel_header(), buttons, total,
+		slot_deleting >= 0 ? -1 : panel_cursor - slot_first());
+	if (slot_deleting < 0) draw_touch_scrollbar(slot_first(), SLOT_VISIBLE, SAVE_SLOTS);
+}
+
+static void delete_slot(int slot)
+{
+	char path[200], backup[210];
+	save_path(slot, path, sizeof(path));
+	snprintf(backup, sizeof(backup), "%s.bak", path);
+	remove(path);
+	remove(backup);
+	refresh_slots();
+	snprintf(notice, sizeof(notice), "Save %d deleted", slot + 1);
 }
 
 /* A thin scrollbar along the right edge of a bottom-screen touch list. */
@@ -4788,7 +5165,7 @@ static void draw_touch_scrollbar(int first, int visible, int total)
 /* Bottom-screen buttons for the Options rows in view (same window as the top screen). */
 static int option_touch_labels(const char **labels)
 {
-	static char rows[OPTION_VISIBLE][64];
+	static char rows[OPTION_ROWS][64];
 	const char *names[OPTION_ROWS], *values[OPTION_ROWS];
 	option_texts(names, values);
 	int first = option_first();
@@ -4854,7 +5231,8 @@ static void draw_stroke(float x0, float y0, float x1, float y1, float thickness,
 }
 
 /* Endings checklist; the same list on both screens (`width` wide from `x`). */
-#define ENDING_ROWS 8
+/* endings in view: 8 on a 240-tall screen, as many as fit a taller one */
+#define ENDING_ROWS ((int)((LIST_EXTRA_Y - 44.0f) / 20.0f))
 static void draw_endings_list(float x, float width, int touch)
 {
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
@@ -4922,7 +5300,7 @@ static void draw_guide(void)
 	}
 	/* bars over the text that scrolls under them */
 	rect(0, 0, W, GUIDE_TOP, bar, Z_TEXT + 0.02f + dz);
-	rect(0, GUIDE_BOTTOM, W, TOP_H - GUIDE_BOTTOM, bar, Z_TEXT + 0.02f + dz);
+	rect(0, GUIDE_BOTTOM, W, (guide_on_main ? TOP_H : lower_h()) - GUIDE_BOTTOM, bar, Z_TEXT + 0.02f + dz);
 	rect(0, GUIDE_TOP - 1.0f, W, 1.0f, theme_accent(), Z_TEXT + 0.03f + dz);
 	draw_line(config.labels[LABEL_GUIDE], 14, 3, 0.45f, theme_accent(), Z_TEXT + 0.04f + dz, 0.0f);
 	char where[32];
@@ -5203,7 +5581,7 @@ static unsigned char *portable_save(const unsigned char *data, size_t size)
 /* Endings and unlocks: every flag keeps its highest value from either side. */
 static char *merge_globals_text(const char *a, const char *b)
 {
-	enum { MAX_FLAGS = 256 };
+	enum { MAX_FLAGS = GS_MAX_VARS };
 	static char names[MAX_FLAGS][GS_NAME_LEN];
 	static long values[MAX_FLAGS];
 	int count = 0;
@@ -5444,7 +5822,8 @@ static void sync_scan(const FtpConn *connected)
 		else if (item.local_time == item.remote_time) {
 			/* the same save in the other byte order (an older Wii U save) */
 			unsigned char *a = portable_save(local, local_size), *b = portable_save(item.remote, item.remote_size);
-			item.status = a && b && !memcmp(a, b, local_size) ? SYNC_SAME : SYNC_LOCAL_NEWER;
+			item.status = a && b && local_size == item.remote_size && !memcmp(a, b, local_size)
+				? SYNC_SAME : SYNC_LOCAL_NEWER;
 			free(a);
 			free(b);
 		} else {
@@ -5746,7 +6125,7 @@ static void format_time(long long when, char *out, size_t size)
 	time_t t = (time_t)when;
 	struct tm *parts = when ? localtime(&t) : NULL;
 	if (parts == NULL) snprintf(out, size, "-");
-	else strftime(out, size, "%m-%d %H:%M", parts);
+	else strftime(out, size, "%Y-%m-%d %H:%M", parts);
 }
 
 static void draw_sync_top(void)
@@ -6273,6 +6652,25 @@ static void autosync_finish(void)
 	autosync_poll();
 }
 
+static float select_pitch(void)
+{
+	return lower_h() > 240.0f ? 52.0f : 28.0f;
+}
+
+static int select_rows(void)
+{
+	if (lower_h() <= 240.0f) return 6;
+	int fit = (int)((SELECT_EXIT_Y - 8.0f - 34.0f) / select_pitch());
+	return fit < 1 ? 1 : fit;
+}
+
+static float select_top(void)
+{
+	if (lower_h() <= 240.0f) return 30.0f;
+	int shown = game_count < SELECT_ROWS ? game_count : SELECT_ROWS;
+	return SELECT_EXIT_Y - 8.0f - (float)shown * select_pitch();   /* stacked from the bottom */
+}
+
 static void draw_bottom(C3D_RenderTarget *target)
 {
 	C2D_TargetClear(target, config.has_bg ? rgb_color(config.bg, 255) : C2D_Color32(17, 29, 34, 255));
@@ -6282,7 +6680,9 @@ static void draw_bottom(C3D_RenderTarget *target)
 	const u32 white = C2D_Color32(235, 235, 235, 255);
 
 	if (mode == MODE_SELECT) {
-		draw_line("Choose a game", 14, 6, 0.55f, COLOR_ACCENT, Z_TEXT, 0.0f);
+		const float pitch = select_pitch(), top = select_top();
+		const float row_scale = pitch > 28.0f ? 0.6f : 0.45f;
+		draw_line("Choose a game", 14, 6, pitch > 28.0f ? 0.65f : 0.55f, COLOR_ACCENT, Z_TEXT, 0.0f);
 		if (game_count == 0) {
 			draw_wrapped("No games found. Put each game in sd:/3ds/3dvn/games/NAME/ with a main.3vs script.",
 				14, 40, BOTTOM_W - 28, 0.45f, dim, Z_TEXT);
@@ -6290,10 +6690,11 @@ static void draw_bottom(C3D_RenderTarget *target)
 		int first = select_cursor >= SELECT_ROWS ? select_cursor - SELECT_ROWS + 1 : 0;
 		for (int index = first; index < game_count && index < first + SELECT_ROWS; ++index) {
 			int selected = index == select_cursor && !list_extra_focus;
-			rect(14, 30.0f + (float)(index - first) * 28.0f, BOTTOM_W - 28, 24,
+			float y = top + (float)(index - first) * pitch;
+			rect(14, y, BOTTOM_W - 28, pitch - 4.0f,
 				selected ? COLOR_ACCENT : C2D_Color32(40, 62, 66, 255), Z_BOX);
 			draw_line(game_titles[index][0] ? game_titles[index] : game_names[index], 22,
-				33.0f + (float)(index - first) * 28.0f, 0.45f,
+				y + (pitch - 4.0f) / 2.0f - 30.0f * row_scale / 2.0f, row_scale,
 				selected ? C2D_Color32(10, 16, 18, 255) : C2D_Color32(220, 230, 225, 255),
 				Z_TEXT, BOTTOM_W - 44);
 		}
@@ -6340,10 +6741,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		return;
 	}
 	if (mode == MODE_TITLE && panel == PANEL_LOAD) {
-		const char *labels[SLOT_VISIBLE];
-		int count = slot_touch_labels(labels);
-		draw_touch_list(notice[0] != '\0' ? notice : "Load which slot?", labels, count, panel_cursor - slot_first(), "Back");
-		draw_touch_scrollbar(slot_first(), SLOT_VISIBLE, SAVE_SLOTS);
+		draw_slot_panel();
 		return;
 	}
 	if (mode == MODE_TITLE && panel == PANEL_NONE) {
@@ -6396,11 +6794,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		return;
 	}
 	if (panel == PANEL_SAVE || panel == PANEL_LOAD) {
-		const char *labels[SLOT_VISIBLE];
-		int count = slot_touch_labels(labels);
-		draw_touch_list(notice[0] != '\0' ? notice : panel == PANEL_SAVE ? "Save to which slot?" : "Load which slot?",
-			labels, count, panel_cursor - slot_first(), "Back");
-		draw_touch_scrollbar(slot_first(), SLOT_VISIBLE, SAVE_SLOTS);
+		draw_slot_panel();
 		return;
 	}
 	if (panel != PANEL_NONE) {
@@ -6421,8 +6815,13 @@ static void draw_bottom(C3D_RenderTarget *target)
 		} else {
 			draw_bottom_controls();
 		}
-		for (int index = 0; index < COUNT_OF(strip_buttons); ++index) {
-			draw_strip_button(&strip_buttons[index], index == AUTO_BUTTON && auto_mode);
+		Button strip[8];
+		int strip_actions[8];
+		int strip_count = strip_set(strip, strip_actions);
+		for (int index = 0; index < strip_count; ++index) {
+			int on = (strip_actions[index] == AUTO_BUTTON && auto_mode)
+				|| (strip_actions[index] == SKIP_ACTION && reader_skip);
+			draw_strip_button(&strip[index], on);
 		}
 		return;
 	}
@@ -6490,6 +6889,8 @@ static void leave_game(void)
 
 static void open_panel(Panel which)
 {
+	slot_delete_mode = 0;
+	slot_deleting = -1;
 	panel_return = panel == PANEL_MENU ? PANEL_MENU : PANEL_NONE;
 	panel = which;
 	ui_hidden = 0;
@@ -6537,6 +6938,8 @@ static void open_panel(Panel which)
 /* Goes back to the menu if the panel was opened from it, otherwise back to the game. */
 static void close_panel(void)
 {
+	slot_delete_mode = 0;
+	slot_deleting = -1;
 	panel = panel_return;
 	panel_return = PANEL_NONE;
 }
@@ -6663,6 +7066,58 @@ static void confirm_slot(void)
 	}
 }
 
+/* Touch lists longer than their screen (Options, saves): dragging scrolls them a row at a time;
+   a touch that does not move is a tap, acted on when it lifts. Returns 1 for a tap (at *tap);
+   *rows: rows to scroll (a drag upwards shows later rows). */
+static int list_drag, list_drag_moved;
+static float list_drag_y, list_drag_start;
+static touchPosition list_drag_at;
+
+static int list_touch(u32 down, float pitch, int *rows, touchPosition *tap)
+{
+	touchPosition t;
+	*rows = 0;
+	if (down & KEY_TOUCH) {
+		hidTouchRead(&t);
+		list_drag = 1;
+		list_drag_moved = 0;
+		list_drag_y = list_drag_start = (float)t.py;
+		list_drag_at = t;
+		return 0;
+	}
+	if (list_drag && (hidKeysHeld() & KEY_TOUCH)) {
+		hidTouchRead(&t);
+		if (fabsf((float)t.py - list_drag_start) > 8.0f) list_drag_moved = 1;
+		float d = list_drag_y - (float)t.py;
+		while (pitch > 0.0f && d >= pitch) { ++*rows; list_drag_y -= pitch; d -= pitch; }
+		while (pitch > 0.0f && d <= -pitch) { --*rows; list_drag_y += pitch; d += pitch; }
+		return 0;
+	}
+	if (list_drag) {
+		list_drag = 0;
+		if (!list_drag_moved) {
+			*tap = list_drag_at;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Moves a list's window by `rows`, keeping the cursor inside it. */
+static void scroll_list_window(int *top, int *cursor, int visible, int total, int rows)
+{
+	*top += rows;
+	if (*top > total - visible) *top = total - visible;
+	if (*top < 0) *top = 0;
+	if (*cursor < *top) *cursor = *top;
+	if (*cursor >= *top + visible) *cursor = *top + visible - 1;
+}
+
+static float button_pitch(const Button *buttons, int count)
+{
+	return count >= 2 && buttons[1].y > buttons[0].y ? buttons[1].y - buttons[0].y : 30.0f;
+}
+
 static void handle_panel_input(u32 down, u32 repeat)
 {
 	switch (panel) {
@@ -6755,13 +7210,19 @@ static void handle_panel_input(u32 down, u32 repeat)
 			toggle_display_option_ex(1, !is_volume);
 		} else if (sideways & KEY_DLEFT) {
 			toggle_display_option_ex(-1, !is_volume);
-		} else if (down & KEY_TOUCH) {
-			touchPosition touch;
-			hidTouchRead(&touch);
-			const char *labels[OPTION_VISIBLE];
-			Button buttons[OPTION_VISIBLE + 1];
+		} else {
+			const char *labels[OPTION_ROWS];
+			Button buttons[OPTION_ROWS + 1];
 			int count = option_touch_labels(labels);
-			int hit = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Back"), &touch);
+			int total = touch_list_buttons(buttons, labels, count, "Back");
+			int rows;
+			touchPosition touch;
+			int tapped = list_touch(down, button_pitch(buttons, count), &rows, &touch);
+			if (rows != 0) {
+				option_first();
+				scroll_list_window(&option_top, &panel_cursor, OPTION_VISIBLE, option_rows(), rows);
+			}
+			int hit = tapped ? hit_button(buttons, total, &touch) : -1;
 			if (hit >= 0 && hit < count) {
 				panel_cursor = option_first() + hit;
 				if (volume_field(&display_options, option_id(panel_cursor)) != NULL) {
@@ -6797,8 +7258,32 @@ static void handle_panel_input(u32 down, u32 repeat)
 	}
 	case PANEL_SAVE:
 	case PANEL_LOAD: {
+		if (slot_deleting >= 0) {   /* "Delete save N?" waits: A / Delete yes, B / Cancel no */
+			int yes = (down & KEY_A) != 0, no = (down & (KEY_B | KEY_Y)) != 0;
+			if (down & KEY_TOUCH) {
+				touchPosition touch;
+				hidTouchRead(&touch);
+				const char *labels[SAVE_SLOTS];
+				Button buttons[SAVE_SLOTS + 2];
+				int slot_count;
+				int hit = hit_button(buttons, slot_panel_buttons(buttons, labels, &slot_count), &touch);
+				yes = hit == 0;
+				no = hit == 1;
+			}
+			if (yes) delete_slot(slot_deleting);
+			if (yes || no) slot_deleting = -1;
+			break;
+		}
 		if (down & KEY_B) {
+			if (slot_delete_mode) {
+				slot_delete_mode = 0;
+				break;
+			}
 			close_panel();
+			break;
+		}
+		if ((down & KEY_Y) && slots[panel_cursor].used) {
+			slot_deleting = panel_cursor;
 			break;
 		}
 		if (list_extra_chosen(down)) {
@@ -6808,17 +7293,32 @@ static void handle_panel_input(u32 down, u32 repeat)
 		list_nav(&panel_cursor, SAVE_SLOTS, repeat);
 		if (down & KEY_A) {
 			confirm_slot();
-		} else if (down & KEY_TOUCH) {
+		} else {
+			const char *labels[SAVE_SLOTS];
+			Button buttons[SAVE_SLOTS + 2];
+			int count;
+			int total = slot_panel_buttons(buttons, labels, &count);
+			int rows;
 			touchPosition touch;
-			hidTouchRead(&touch);
-			const char *labels[SLOT_VISIBLE];
-			Button buttons[SLOT_VISIBLE + 1];
-			int count = slot_touch_labels(labels);
-			int hit = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Back"), &touch);
+			int tapped = list_touch(down, button_pitch(buttons, count), &rows, &touch);
+			if (rows != 0) {
+				slot_first();
+				scroll_list_window(&slot_top, &panel_cursor, SLOT_VISIBLE, SAVE_SLOTS, rows);
+			}
+			int hit = tapped ? hit_button(buttons, total, &touch) : -1;
 			if (hit >= 0 && hit < count) {
 				panel_cursor = slot_first() + hit;
-				confirm_slot();
+				if (!slot_delete_mode) {
+					confirm_slot();
+				} else if (slots[panel_cursor].used) {
+					slot_delete_mode = 0;
+					slot_deleting = panel_cursor;
+				} else {
+					snprintf(notice, sizeof(notice), "Save %d is empty", panel_cursor + 1);
+				}
 			} else if (hit == count) {
+				slot_delete_mode = !slot_delete_mode;
+			} else if (hit == count + 1) {
 				close_panel();
 			}
 		}
@@ -6932,7 +7432,11 @@ static void handle_play_input(u32 down, u32 held, float dt)
 		const Button *buttons = play_button_set(&button_count);
 		int button;
 		if (touch_layout_active()) {
-			button = hit_button(strip_buttons, COUNT_OF(strip_buttons), &touch);
+			Button strip[8];
+			int strip_actions[8];
+			int strip_count = strip_set(strip, strip_actions);
+			button = hit_button(strip, strip_count, &touch);
+			if (button >= 0) button = strip_actions[button];
 		} else if (waiting == PLAY_MENU && !ui_hidden && event.choice_count > 0) {
 			button = -1;   /* choices own the screen */
 		} else {
@@ -6946,6 +7450,10 @@ static void handle_play_input(u32 down, u32 held, float dt)
 		if (button == AUTO_BUTTON) {
 			auto_mode = !auto_mode;
 			auto_wait = 0.0f;
+			return;
+		}
+		if (button == SKIP_ACTION) {
+			reader_skip = !reader_skip;
 			return;
 		}
 		if (button >= 0) {
@@ -6967,7 +7475,8 @@ static void handle_play_input(u32 down, u32 held, float dt)
 		}
 		return;
 	}
-	fast_forward = (held & KEY_R) != 0;
+	if (waiting == PLAY_MENU) reader_skip = 0;   /* Skip (Reader strip, side panel) stops at a choice */
+	fast_forward = (held & KEY_R) != 0 || reader_skip;
 	if (!fast_forward) {
 		ff_wait = 0.0f;
 	}
@@ -7131,6 +7640,18 @@ int main(int argc, char **argv)
 		hidScanInput();
 		u32 down = hidKeysDown();
 		u32 repeat = hidKeysDownRepeat();
+#ifdef __ANDROID__
+		if (mode == MODE_PLAY && panel == PANEL_NONE && vn_desktop_mode() && waiting != PLAY_VIDEO) {
+			if (vn_take_edge_swipe()) drawer_open = 1;
+			if (drawer_open) {   /* the side panel has the touches and Back */
+				drawer_input(down);
+				down = repeat = 0;
+			}
+		} else {
+			drawer_open = 0;
+			vn_take_edge_swipe();
+		}
+#endif
 #if defined(VN_SDL) && !defined(__ANDROID__) && !defined(__WIIU__) && !defined(__PSP__)
 		{   /* PC: the mouse over a menu row on the main screen selects it; a click chooses it */
 			float mx, my;
@@ -7159,10 +7680,10 @@ int main(int argc, char **argv)
 			if (mode == MODE_PLAY && panel == PANEL_NONE) down |= KEY_A;   /* tap: next line */
 		}
 #endif
-#ifdef START_OPENS_MENU
-		/* PSP: HOME leaves the app (the system's own menu), so START is free: it opens the game
-		   menu while reading and backs out of an open panel. The game list's Exit button still
-		   sends START below. */
+#if defined(START_OPENS_MENU) || defined(__ANDROID__)
+		/* PSP, Android: HOME leaves the app (the system's own), so START never quits: it opens
+		   the game menu while reading and backs out of an open panel. Quitting is the game
+		   list's Exit button (start_requested, below) or Quit in the game menu, which asks. */
 		if (down & KEY_START) {
 			down &= ~KEY_START;
 			repeat &= ~KEY_START;
@@ -7170,8 +7691,24 @@ int main(int argc, char **argv)
 			else if (panel != PANEL_NONE) down |= KEY_B;
 		}
 #endif
+#ifdef __ANDROID__
+		/* Android TV: the remote's Back arrives as a controller's B, and Android's Back means
+		   "menu": while reading, B opens the game menu (it still brings hidden text back) */
+		if (mode == MODE_PLAY && panel == PANEL_NONE && !ui_hidden && (down & KEY_B)
+			&& vn_desktop_mode()) {
+			down = (down & ~(u32)KEY_B) | KEY_X;
+			repeat &= ~(u32)KEY_B;
+		}
+#endif
 		if (start_requested) {   /* e.g. the game list's Exit button */
 			start_requested = 0;
+#ifdef __ANDROID__
+			/* a TV remote's A lands on Exit easily: quit only when it is chosen twice */
+			if (now_ms() - exit_armed_at > 4000) {
+				exit_armed_at = now_ms();
+				snprintf(notice, sizeof(notice), "Press Exit again to quit 3DVN");
+			} else
+#endif
 			down |= KEY_START;
 		}
 		u32 now = now_ms();
@@ -7249,8 +7786,9 @@ int main(int argc, char **argv)
 					touchPosition touch;
 					hidTouchRead(&touch);
 					int first = select_cursor >= SELECT_ROWS ? select_cursor - SELECT_ROWS + 1 : 0;
-					int index = first + ((int)touch.py - 30) / 28;
-					if (touch.py >= 30 && touch.py < 30 + SELECT_ROWS * 28 && index < game_count) {
+					float top = select_top(), pitch = select_pitch();
+					int index = first + (int)(((float)touch.py - top) / pitch);
+					if (touch.py >= top && touch.py < top + (float)SELECT_ROWS * pitch && index < game_count) {
 						select_cursor = index;
 						down |= KEY_A;
 					}
@@ -7339,10 +7877,52 @@ int main(int argc, char **argv)
 		}
 #endif
 		if (panel == PANEL_GUIDE && guide_on_main) lower_screen_shown = menu_on_main = 0;
+#ifdef __ANDROID__
+		if (drawer_open) {   /* the side panel: taps are the engine's (vn_mouse_top), Back closes it */
+			lower_screen_shown = 0;
+			menu_on_main = 1;
+		}
+#endif
 		vn_desktop_overlay(panel == PANEL_GUIDE && guide_on_main ? 2 : lower_screen_shown ? 1 : menu_on_main ? 3 : 0);
 #endif
 #ifdef __ANDROID__
 		if (vn_layout_changed()) apply_screen_options();   /* the phone was turned */
+#endif
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+		{   /* a phone upright: lists and menus take the whole height (any display style); while
+			   reading, Reader puts the scene above its page, ADV / NVL keep the two screens */
+			int layout = 0;
+			if (vn_phone_portrait()) {
+				int listing = mode == MODE_SELECT || (mode == MODE_TITLE && panel != PANEL_SYNC)
+					|| (mode == MODE_PLAY && panel != PANEL_NONE && panel != PANEL_SYNC && panel != PANEL_GLOSSARY);
+				if (listing && waiting != PLAY_GALLERY) layout = 2;
+				else if (reader_active() && mode == MODE_PLAY) layout = 1;
+			}
+			vn_set_reader_layout(layout);
+			/* a phone upright: a picture narrower than the screen (4:3) fills the phone's width; the
+			   text box and choices keep to it (top_clip) */
+			float crop0 = 0.0f, crop1 = 0.0f;
+			if (vn_phone_portrait() && mode == MODE_PLAY && layout != 2 && scene.bg[0]
+				&& strcmp(scene.bg, "black") && strcmp(scene.bg, "white")) {
+				Picture *bg = get_picture("bg", scene.bg);
+				if (bg != NULL && (float)bg->width < TOP_W - 1.0f) {
+					crop0 = (TOP_W - (float)bg->width) / 2.0f;
+					crop1 = crop0 + (float)bg->width;
+				}
+			}
+			if (vn_phone_portrait() && mode == MODE_PLAY && (crop1 > crop0 || scene.bg[0] == '\0'
+				|| !strcmp(scene.bg, "black") || !strcmp(scene.bg, "white"))) {
+				/* black / white screens keep the last crop, so the layout does not jump */
+				if (crop1 <= crop0) crop0 = top_clip0, crop1 = top_clip1;
+			}
+			top_clip0 = crop0;
+			top_clip1 = crop1;
+			vn_set_top_crop(crop0, crop1);
+			static int reading_before;
+			int reading = reader_active() && mode == MODE_PLAY;
+			if (reading && !reading_before) page_rebuild_pending = 1;
+			reading_before = reading;
+		}
 #endif
 #ifdef VN_SDL
 		frame_mark = cache_clock;   /* see free_unused_pictures */

@@ -45,3 +45,6 @@ __pycache__/
 *.pyc
 /release/
 /build-psp*/
+tools/gs_lines
+tools/make_3vsav
+build-appimage/

@@ -28,6 +28,12 @@ make -f platform/sdl/Makefile.pc          # -> ./3dvn-pc, games in ./3dvn/games/
 ./3dvn-pc --dual                          # the classic two-screen window
 ```
 
+**Linux AppImage**: `platform/linux/make_appimage.sh 1.2.0` builds
+`build-appimage/3DVN-1.2.0-x86_64.AppImage` (podman; Ubuntu 22.04 inside, so it runs on Ubuntu
+22.04, Debian 12, Fedora 36 and newer) with SDL2, SDL2_ttf and DejaVu Sans inside. It needs
+linuxdeploy and its AppImage runtime in `build-appimage/tools/` (see the script). An AppImage
+keeps games, saves and settings in `~/.local/share/3dvn/` (`$XDG_DATA_HOME/3dvn`).
+
 **Desktop mode** (the default): one resizable window showing the main screen in the wide
 16:9 layout, rendered sharply for your screen. Menus, save slots, options, choices, the title
 menu and the game list appear as a clickable overlay over the dimmed scene, only while needed.
@@ -143,7 +149,7 @@ would change; a mounted SD card folder works in place of either console. The gam
 have the same name on both (`games/<name>.3vp`). PC saves use a different layout and are
 not shared.
 
-## PSP (`psp-port` branch, in progress)
+## PSP
 
 Needs a PSP with custom firmware (any that runs homebrew from `PSP/GAME/`, e.g. ARK-4 or
 6.61 PRO-C / LME), or PPSSPP. Built with [pspdev](https://github.com/pspdev/pspdev):
@@ -202,6 +208,9 @@ also logs start-up details, slow frames and slow loads, and on consoles reads an
 Sync Saves talks to the server over unencrypted FTP: saves, the user name and the password
 cross the network in plain text. Use it on your home network only, and don't reuse a
 password you use elsewhere.
+
+**Phone layouts on a PC:** `VN_PORTRAIT=540x1200 ./3dvn-pc` opens a window shaped like a phone
+held upright, with the Android app's stacked layout and its Reader display style, to try them.
 
 ## Unattended tests (PC and Wii U)
 

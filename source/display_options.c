@@ -24,6 +24,11 @@ void display_options_defaults(DisplayOptions *options)
 {
 	options->custom_textbox = true;
 	options->nvl = false;
+#ifdef __ANDROID__
+	options->reader = true;   /* phones: the Reader style when held upright (ADV sideways) */
+#else
+	options->reader = false;
+#endif
 	options->bottom_text = false;
 	options->text_speed = 1;
 	options->auto_speed = 1;
@@ -73,7 +78,7 @@ DisplayOptionsResult display_options_load(const char *path, DisplayOptions *opti
 	size_t length, pos;
 	int seen_custom = 0, seen_nvl = 0, seen_bottom = 0, seen_speed = 0, seen_auto = 0, seen_skip = 0, seen_touch = 0;
 	int seen_volume[3] = {0, 0, 0};
-	int seen_stretch = 0;
+	int seen_stretch = 0, seen_reader = 0;
 	DisplayOptions parsed;
 	display_options_defaults(&parsed);
 	FILE *file;
@@ -162,6 +167,10 @@ DisplayOptionsResult display_options_load(const char *path, DisplayOptions *opti
 			|| strcmp(data + start, "tv_wide=1") == 0)) {
 			parsed.tv_wide = data[start + 8] == '1';
 			seen_stretch = 1;
+		} else if (!seen_reader && (strcmp(data + start, "reader=0") == 0
+			|| strcmp(data + start, "reader=1") == 0)) {
+			parsed.reader = data[start + 7] == '1';
+			seen_reader = 1;
 		} else if (parse_volume(data + start, seen_volume, &parsed)) {
 			/* master_volume / music_volume / voice_volume = 0..10 */
 		} else {
@@ -209,6 +218,13 @@ DisplayOptionsResult display_options_save(const char *path, const DisplayOptions
 		options->text_speed, options->auto_speed, options->skip_read ? 1 : 0,
 		options->touch_choices ? 1 : 0, options->master_volume, options->music_volume,
 		options->voice_volume, options->tv_wide ? 1 : 0) < 0;
+#ifdef __ANDROID__   /* on by default there: off must be written down */
+	if (!failed)
+		failed = fprintf(file, "reader=%d\n", options->reader ? 1 : 0) < 0;
+#else   /* only when on: older versions reject unknown lines */
+	if (!failed && options->reader)
+		failed = fprintf(file, "reader=1\n") < 0;
+#endif
 	if (fclose(file) != 0)
 		failed = 1;
 	if (!failed) {

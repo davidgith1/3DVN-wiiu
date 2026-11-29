@@ -15,6 +15,8 @@ typedef struct {
 	int music_volume;   /* 0..10 */
 	int voice_volume;   /* 0..10, sounds under audio/v/ */
 	bool tv_wide;       /* Wii U: widescreen layout on the TV (UI uses 16:9, images keep their shape) */
+	bool reader;        /* phones held upright: the Reader display style (the scene above a text
+	                       page); written only when on, so older versions still read the file */
 } DisplayOptions;
 
 typedef enum {

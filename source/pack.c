@@ -83,12 +83,63 @@ void pack_close(void)
 
 int pack_active(void) { return archive != NULL; }
 
+#ifdef __ANDROID__
+#include <unistd.h>
+/* Android: games in a folder chosen with the folder picker are linked from the app's own
+   folder as name -> /proc/self/fd/N, a file Android opened for the app (the app may not open
+   it again by path). They are read through that descriptor with pread, which keeps a position
+   of its own per FILE, so several readers never disturb each other. */
+typedef struct { int fd; off_t pos; } LinkedFile;
+
+static int linked_read(void *cookie, char *out, int length)
+{
+	LinkedFile *f = cookie;
+	ssize_t got = pread(f->fd, out, (size_t)length, f->pos);
+	if (got > 0) f->pos += got;
+	return (int)got;
+}
+
+static fpos_t linked_seek(void *cookie, fpos_t offset, int whence)
+{
+	LinkedFile *f = cookie;
+	off_t base = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? f->pos : lseek(f->fd, 0, SEEK_END);
+	if (base < 0 || base + offset < 0) return -1;
+	f->pos = base + offset;
+	return (fpos_t)f->pos;
+}
+
+static int linked_close(void *cookie)
+{
+	free(cookie);   /* the descriptor stays open: it belongs to the app's Java side */
+	return 0;
+}
+#endif
+
+FILE *vn_open_file(const char *path, const char *mode)
+{
+#ifdef __ANDROID__
+	char target[64];
+	ssize_t n = mode[0] == 'r' && strchr(mode, '+') == NULL ? readlink(path, target, sizeof(target) - 1) : -1;
+	if (n > 14 && !strncmp(target, "/proc/self/fd/", 14)) {
+		target[n] = '\0';
+		LinkedFile *f = malloc(sizeof(LinkedFile));
+		if (f == NULL) return NULL;
+		f->fd = atoi(target + 14);
+		f->pos = 0;
+		FILE *file = funopen(f, linked_read, NULL, linked_seek, linked_close);
+		if (file == NULL) free(f);
+		return file;
+	}
+#endif
+	return fopen(path, mode);
+}
+
 /* After the PSP sleeps (or the PSP Go's Pause Game), files open before it are dead: the
    archive is opened again in place, under the lock music streaming uses. */
 int pack_reopen(void)
 {
 	if (archive == NULL || archive_path[0] == '\0') return 1;
-	FILE *file = fopen(archive_path, "rb");
+	FILE *file = vn_open_file(archive_path, "rb");
 	if (file == NULL) return 0;
 	setvbuf(file, NULL, _IOFBF, STREAM_BUFFER);
 	archive_enter();
@@ -102,7 +153,7 @@ int pack_reopen(void)
 int pack_open(const char *path, const char *game_root, int overrides)
 {
 	pack_close();
-	FILE *file = fopen(path, "rb");
+	FILE *file = vn_open_file(path, "rb");
 	if (file == NULL) return 0;
 	setvbuf(file, NULL, _IOFBF, STREAM_BUFFER);   /* fewer, larger reads from the SD card */
 	/* End of central directory: last record with signature 0x06054b50 (comment <= 64 KiB). */
@@ -243,7 +294,7 @@ FILE *vn_fopen(const char *path, const char *mode)
 {
 	if (mode[0] == 'r' && strchr(mode, '+') == NULL) {
 		if (use_overrides) {
-			FILE *loose = fopen(path, mode);
+			FILE *loose = vn_open_file(path, mode);
 			if (loose != NULL) return loose;
 		}
 		Entry *e = find(path);
@@ -276,7 +327,7 @@ FILE *vn_fopen(const char *path, const char *mode)
 			return NULL;
 		}
 	}
-	return fopen(path, mode);
+	return vn_open_file(path, mode);
 }
 
 unsigned char *vn_read_whole(const char *path, size_t *size, int *handled)
@@ -293,6 +344,8 @@ unsigned char *vn_read_whole(const char *path, size_t *size, int *handled)
 		return NULL;
 	}
 	*handled = 1;
+	/* a damaged or crafted archive: on 32-bit consoles size + 1 would wrap to 0 */
+	if (e->size >= 0x40000000u) return NULL;
 	unsigned char *data = malloc((size_t)e->size + 1);
 	if (data == NULL) return NULL;
 	archive_enter();
@@ -311,7 +364,7 @@ int pack_peek_member(const char *archive_path, const char *member, char *out, si
 {
 	/* make_pack.py stores a game's top-level files first, so game.3vc is found after a few
 	   local headers; reading the whole central directory would be slow on consoles. */
-	FILE *file = fopen(archive_path, "rb");
+	FILE *file = vn_open_file(archive_path, "rb");
 	if (file == NULL || out_size == 0) {
 		if (file != NULL) fclose(file);
 		return -1;

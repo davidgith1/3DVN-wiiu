@@ -44,6 +44,16 @@ void vn_desktop_overlay(int visible);
 /* Desktop mode 3: the mouse over the main screen, in its units (x 0..its width, y 0..240).
    Returns 0 when it is elsewhere; `moved`: since the last call, `clicked`: a left click. */
 int vn_mouse_top(float *x, float *y, int *moved, int *clicked);
+/* A phone held upright (Android; VN_PORTRAIT on a PC): the reader layout puts the scene across
+   the top and the lower screen below it, as tall as the rest of the display (vn_bottom_height,
+   in its units; 240 otherwise). */
+int vn_phone_portrait(void);
+/* Android sideways: 1 once after a swipe in from the right edge (the engine shows its side
+   panel of buttons). A touch that starts at the edge and does not swipe is still a tap. */
+int vn_take_edge_swipe(void);
+void vn_set_reader_layout(int on);
+void vn_set_top_crop(float x0, float x1);   /* Reader: show only this much of the scene's width */
+int vn_bottom_height(void);
 /* Mouse wheel notches (fractions too, from fine-grained wheels and touchpads) since the last
    call, in overlay mode 2; positive = towards the user (down the text). */
 float vn_wheel_take(void);

@@ -1,4 +1,4 @@
-# 3DVN for Android (colour phones and tablets)
+# 3DVN for Android (colour phones, tablets and Android TV)
 
 The 3DS / Wii U / PC engine running on Android through SDL2: the same game folders, saves,
 Continue and save sync, full screen. Landscape uses the PC's single-screen layout; portrait
@@ -40,6 +40,11 @@ Turn the phone to change the layout (it follows the phone's auto-rotate setting)
   over it when needed;
 - **upright**: the two screens stacked, as on a 3DS: the story on top, the touch screen with
   its buttons (Menu, Backlog, Save, Load, Hide text, Auto, Quit) below.
+- **upright, Reader** (Options > Display style > Reader): for reading on a phone, as in an
+  e-book app. The scene across the top; below it the text as a page in large type that fills
+  up line by line (with the speakers' names) and turns when the next line would not fit; a
+  strip at the bottom with Skip (fast-forward until a choice), Auto, Log and Menu. Tap the
+  page or the scene for the next line; choices are buttons on the page. Sideways it is ADV.
 
 The game carries on where it is when the phone is turned.
 
@@ -50,7 +55,29 @@ The game carries on where it is when the phone is turned.
 - Back: the menu (Save, Load, Backlog, Sync Saves, Options, Quit), or back out of it.
 - Leaving the app (Home, switching apps) saves where you are; Continue on the title
   brings you back.
-- Exit on the game list closes the app.
+- Sideways: swipe in from the right edge for a side panel (Skip, Auto, Log, Guide, Save,
+  Load, Menu). Lists (Options, saves) scroll by dragging.
+- Exit on the game list closes the app (press it twice). START on a controller never quits:
+  it opens the menu.
+
+## Android TV (NVIDIA Shield and others)
+
+The app is in the TV launcher (with a banner) and is played from the sofa:
+
+| Remote | | Controller | |
+|---|---|---|---|
+| centre | next line, choose | A | next line, choose |
+| Back, Menu | the game menu, back | B, X, START | the menu (B: back) |
+| D-pad | move | Y | auto mode |
+| play / pause | auto mode | left shoulder | backlog |
+| fast-forward (hold) | skip | right shoulder / trigger (hold) | fast-forward |
+| rewind | backlog | | |
+
+Games on a **USB drive or SD card**: put them in `3dvn/games/` on the drive. With a drive
+plugged in, the app opens Android's folder picker once per drive: choose that folder, and the
+app may read that folder only (no storage permission). Or put them in
+`Android/data/io.github.davidgith1.threedvn/files/3dvn/games/` on the drive, which needs no
+question at all. Saves and settings stay on the TV.
 
 Save sync needs the server's address in Sync Saves; on Android 17 the app asks for the
 "nearby devices" (local network) permission it needs to reach it.

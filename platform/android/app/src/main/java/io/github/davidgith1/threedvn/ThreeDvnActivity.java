@@ -1,9 +1,16 @@
 package io.github.davidgith1.threedvn;
 
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowInsets;
+
+import java.io.File;
 
 import org.libsdl.app.SDLActivity;
 
@@ -11,6 +18,12 @@ import org.libsdl.app.SDLActivity;
  * 3DVN for colour phones and tablets: the 3DS / Wii U / PC engine (libmain.so) running in SDL.
  * Games, saves and settings live in this app's files folder, under 3dvn/ (reachable over USB
  * as Android/data/io.github.davidgith1.threedvn/files/3dvn).
+ *
+ * Games can also be on a USB drive or SD card (Android TV boxes such as the Shield): in a
+ * folder you choose once per drive in Android's folder picker (only that folder is shared with
+ * the app), or in Android/data/io.github.davidgith1.threedvn/files/3dvn/games on the drive (no
+ * permission needed). The engine lists them with the internal ones (VN_GAMES_DIRS); saves and
+ * settings stay in the internal folder.
  */
 public class ThreeDvnActivity extends SDLActivity {
 
@@ -28,12 +41,176 @@ public class ThreeDvnActivity extends SDLActivity {
         if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{LOCAL_NETWORK}, 37);
         }
+        // The status bar (and a camera cutout) at the top and the gesture bar at the bottom stay
+        // over the app on recent Android: tell the engine how tall they are (VN_INSET_TOP /
+        // VN_INSET_BOTTOM, window pixels), so the upright layouts keep clear of them.
+        View decor = getWindow().getDecorView();
+        decor.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top, bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.statusBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.navigationBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            SDLActivity.nativeSetenv("VN_INSET_TOP", String.valueOf(top));
+            SDLActivity.nativeSetenv("VN_INSET_BOTTOM", String.valueOf(bottom));
+            return view.onApplyWindowInsets(insets);
+        });
+        askForDrives();
         // Back opens 3DVN's menu (or backs out of it). Android 13+ handles Back itself
         // ("predictive back") and would just close the app: take it and pass it on.
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::sendBack);
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        publishGameFolders();   // a drive plugged in since, or the permission just granted
+    }
+
+    /** VN_GAMES_DIRS: the game folders on removable drives, ";"-separated: the links to the
+     * folders chosen in the folder picker (see linkPickedGames), then each drive's own app
+     * folder (Android/data/<app>/files/3dvn/games, readable without any permission). */
+    private void publishGameFolders() {
+        StringBuilder dirs = new StringBuilder();
+        File links = linkPickedGames();
+        if (links != null) append(dirs, links);
+        File[] appDirs = getExternalFilesDirs(null);
+        for (int i = 1; i < appDirs.length; ++i) {   // [0] is the internal storage
+            if (appDirs[i] == null) continue;
+            File inApp = new File(appDirs[i], "3dvn/games");
+            inApp.mkdirs();   // so it can be found when the drive is plugged into a computer
+            if (inApp.isDirectory()) append(dirs, inApp);
+        }
+        SDLActivity.nativeSetenv("VN_GAMES_DIRS", dirs.toString());
+    }
+
+    private static void append(StringBuilder dirs, File dir) {
+        if (dirs.length() > 0) dirs.append(';');
+        dirs.append(dir.getAbsolutePath());
+    }
+
+    private static final int PICK_FOLDER = 3901;
+    /** Files of the picked folders, open for as long as the app runs (the engine reads them
+     * through /proc/self/fd links: a number must not be reused while a link points to it). */
+    private static final java.util.Map<String, android.os.ParcelFileDescriptor> OPEN =
+            new java.util.HashMap<>();
+
+    /** The games in the folders granted with the folder picker (Android's access to one folder,
+     * instead of all files): each .3vp and .txt in them is opened here, and linked by name from
+     * files/usb-games/ (name -> /proc/self/fd/N), a folder the engine reads like any other.
+     * Returns that folder, or null with nothing granted. */
+    private File linkPickedGames() {
+        java.util.List<android.content.UriPermission> granted =
+                getContentResolver().getPersistedUriPermissions();
+        if (granted.isEmpty()) return null;
+        File links = new File(getFilesDir(), "usb-games");
+        links.mkdirs();
+        java.util.Set<String> listed = new java.util.HashSet<>();
+        for (android.content.UriPermission permission : granted) {
+            if (!permission.isReadPermission()) continue;
+            Uri tree = permission.getUri();
+            Uri children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,
+                    android.provider.DocumentsContract.getTreeDocumentId(tree));
+            String[] columns = {android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME};
+            try (android.database.Cursor cursor = getContentResolver().query(children, columns, null, null, null)) {
+                while (cursor != null && cursor.moveToNext()) {
+                    String id = cursor.getString(0), name = cursor.getString(1);
+                    String lower = name.toLowerCase(java.util.Locale.ROOT);
+                    if (!(lower.endsWith(".3vp") || lower.endsWith(".txt")) || name.contains("/")
+                            || name.startsWith(".") || !listed.add(name)) continue;
+                    try {
+                        android.os.ParcelFileDescriptor fd = OPEN.get(id);
+                        if (fd == null) {
+                            fd = getContentResolver().openFileDescriptor(
+                                    android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), "r");
+                            if (fd == null) continue;
+                            OPEN.put(id, fd);
+                        }
+                        File link = new File(links, name);
+                        String target = "/proc/self/fd/" + fd.getFd();
+                        String now = null;
+                        try {
+                            now = android.system.Os.readlink(link.getPath());
+                        } catch (Exception none) {
+                            // no link yet
+                        }
+                        if (!target.equals(now)) {
+                            link.delete();
+                            android.system.Os.symlink(target, link.getPath());
+                        }
+                    } catch (Exception unreadable) {
+                        // a file that cannot be opened is left out
+                    }
+                }
+            } catch (Exception gone) {
+                // the drive is not plugged in: its games are not listed
+            }
+        }
+        File[] old = links.listFiles();   // games no longer in the folder (or a drive unplugged)
+        for (int i = 0; old != null && i < old.length; ++i) {
+            if (!listed.contains(old[i].getName())) old[i].delete();
+        }
+        return links;
+    }
+
+    /** A USB drive or SD card plugged in: ask once per drive (folder picker) for the folder
+     * with the games, 3dvn/games, so that only that folder is shared with the app. */
+    private void askForDrives() {
+        if (Build.VERSION.SDK_INT < 24) return;
+        android.os.storage.StorageManager storage = getSystemService(android.os.storage.StorageManager.class);
+        SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        for (android.os.storage.StorageVolume volume : storage.getStorageVolumes()) {
+            if (!volume.isRemovable() || volume.getUuid() == null) continue;
+            String key = "asked_" + volume.getUuid();
+            if (prefs.getBoolean(key, false)) continue;
+            prefs.edit().putBoolean(key, true).apply();
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            if (Build.VERSION.SDK_INT >= 26) {   // start in the drive's 3dvn/games (or its root)
+                pick.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                        android.provider.DocumentsContract.buildDocumentUri(
+                                "com.android.externalstorage.documents", volume.getUuid() + ":3dvn/games"));
+            }
+            try {
+                startActivityForResult(pick, PICK_FOLDER);
+            } catch (Exception noPicker) {
+                // no folder picker on this device: the drive's Android/data folder still works
+            }
+            return;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == PICK_FOLDER && result == RESULT_OK && data != null && data.getData() != null) {
+            getContentResolver().takePersistableUriPermission(data.getData(),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            publishGameFolders();
+        }
+    }
+
+    /** A TV remote's Menu button (Shield): Android would open its own menu; it is 3DVN's game
+     * menu instead (SDL passes it on as the MENU key). */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_MENU);
+            } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_MENU);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override

@@ -21,6 +21,9 @@ int pack_reopen(void);
 /* fopen for game files: read from the open archive when the path is inside it,
    otherwise (or for writing) the real file system. */
 FILE *vn_fopen(const char *path, const char *mode);
+/* fopen for a file on disk, which on Android may be a link to a file the app was given
+   access to (a folder chosen in the folder picker): read through that. */
+FILE *vn_open_file(const char *path, const char *mode);
 /* 1 if the game file exists (in the archive or on disk). */
 int vn_exists(const char *path);
 /* Reads a small stored file (e.g. "game.3vc") from near the start of a .3vp archive without

@@ -106,8 +106,11 @@ if args.ogg:
 if len(files) >= 65535:
     sys.exit("too many files for a ZIP without ZIP64")
 total = sum(os.path.getsize(path) for _, path in files)
-if total >= 0xFFFFFFFF - 64 * 1024 * 1024:
-    sys.exit("game is too large for one archive (4 GB limit)")
+# 2 GB: a ZIP without ZIP64 (Python's zipfile asks for ZIP64 past 2 GB), and what the 32-bit
+# consoles (3DS, PSP, Wii U) can seek in; checked before writing anything
+if total >= 0x7FFFFFFF - 64 * 1024 * 1024:
+    sys.exit(f"game is too large for one archive: {total / 1e9:.2f} GB of files, the limit is 2 GB "
+             "(e.g. Ogg music: --ogg, or e17_soundtrack.py --format ogg)")
 tmp = args.out + ".part"
 with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as archive:
     for rel, path in files:

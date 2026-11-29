@@ -34,5 +34,13 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- KiriKiri games (branch kirikiri-engine): Kirikiri SDL2 in a process of its own -->
+        <activity
+            android:name=".KiriKiriActivity"
+            android:process=":kirikiri"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="true" />
     </application>
 </manifest>

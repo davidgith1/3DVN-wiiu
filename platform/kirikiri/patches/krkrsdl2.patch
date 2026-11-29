@@ -80,10 +80,27 @@ index 836c0f4..88fe4a0 100644
  	// load plugin
  	if(TVPPluginLoading)
 diff --git a/src/core/base/sdl2/SysInitImpl.cpp b/src/core/base/sdl2/SysInitImpl.cpp
-index dca49d8..40ca922 100644
+index dca49d8..00d0657 100644
 --- a/src/core/base/sdl2/SysInitImpl.cpp
 +++ b/src/core/base/sdl2/SysInitImpl.cpp
-@@ -1350,7 +1350,7 @@ void TVPBeforeSystemInit()
+@@ -1299,7 +1299,15 @@ void TVPBeforeSystemInit()
+ #endif
+ 	tjs_string base_path_utf16;
+ 	TVPUtf8ToUtf16(base_path_utf16, base_path_utf8);
+-	if (base_path_utf16.length() && !TVPGetCommandLine(TJS_W("-nosel")))
++	// 3DVN: a game folder given on the command line wins over the search next to the engine
++	// (on Android that search starts at "/" and would take the system's /data)
++	bool tvp3dvn_folder_argument = false;
++	for (tjs_int i = 1; i < _argc; i += 1)
++	{
++		if (_wargv[i][0] == TJS_W('-') && _wargv[i][1] == TJS_W('-') && _wargv[i][2] == 0) break;
++		if (_wargv[i][0] != TJS_W('-')) tvp3dvn_folder_argument = true;
++	}
++	if (base_path_utf16.length() && !TVPGetCommandLine(TJS_W("-nosel")) && !tvp3dvn_folder_argument)
+ 	{
+ 		tjs_string found_dir;
+ 		if (!found_dir.length())
+@@ -1350,7 +1358,7 @@ void TVPBeforeSystemInit()
  				found_dir = tmp_search_dir + TJS_W(">");
  			}
  		}
@@ -105,3 +122,37 @@ index 73d3aee..52ac172 100644
  #endif
  #if 0
  #ifdef _DEBUG
+diff --git a/src/core/sdl2/SDLApplication.cpp b/src/core/sdl2/SDLApplication.cpp
+index 5c16a31..3211fb5 100644
+--- a/src/core/sdl2/SDLApplication.cpp
++++ b/src/core/sdl2/SDLApplication.cpp
+@@ -43,6 +43,21 @@
+ 
+ #ifdef __SWITCH__
+ #include <switch.h>
++
++// 3DVN: the game's picture (e.g. 1280x720) on a screen an exact multiple of it (2x at 1440p,
++// 3x at 4K): every game pixel becomes a sharp block (text stays crisp) instead of a bilinear
++// blur; any other size keeps smooth scaling (uneven pixel blocks would make text wobble).
++static void TVP3dvnSharpScaling(SDL_Renderer *renderer, SDL_Texture *texture)
++{
++#if SDL_VERSION_ATLEAST(2, 0, 12)
++	int lw = 0, lh = 0, ow = 0, oh = 0;
++	SDL_RenderGetLogicalSize(renderer, &lw, &lh);
++	if (lw <= 0 || lh <= 0 || SDL_GetRendererOutputSize(renderer, &ow, &oh) != 0) return;
++	int k = (ow / lw < oh / lh) ? ow / lw : oh / lh;   // whole times the picture fits
++	bool exact = k >= 1 && (lw * k == ow || lh * k == oh);   // and it fills one side exactly
++	SDL_SetTextureScaleMode(texture, exact ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
++#endif
++}
+ #endif
+ 
+ #ifdef __EMSCRIPTEN__
+@@ -1734,6 +1749,7 @@ void TVPWindowWindow::TickBeat()
+ #elif defined(KRKRSDL2_RENDERER_FULL_UPDATES)
+ 					SDL_RenderCopy(this->renderer, this->texture, nullptr, nullptr);
+ #else
++					TVP3dvnSharpScaling(this->renderer, this->texture);
+ 					SDL_RenderCopy(this->renderer, this->texture, &rect, &rect);
+ #endif
+ 				}

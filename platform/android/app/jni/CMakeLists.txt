@@ -2,7 +2,7 @@
 # source (run platform/android/get-deps.sh first). The engine runs as on the PC, through
 # platform/sdl/sdl_compat.c, in its single-screen ("desktop") layout.
 cmake_minimum_required(VERSION 3.18)
-project(threedvn C)
+project(threedvn C CXX)
 
 set(DEPS ${CMAKE_CURRENT_SOURCE_DIR}/../../deps)
 set(ENGINE ${CMAKE_CURRENT_SOURCE_DIR}/../../../..)
@@ -27,3 +27,16 @@ if(VN_DEBUG)
 	target_compile_definitions(main PRIVATE VN_DEBUG)
 endif()
 target_link_libraries(main PRIVATE SDL2::SDL2 SDL2_ttf::SDL2_ttf m log)
+
+# KiriKiri games (branch kirikiri-engine): Kirikiri SDL2 as a second engine, libkrkr.so, on this
+# app's SDL, with the KAGParser plugin (libkagparser.so). Present after
+# platform/kirikiri/build_linux.sh has fetched and patched the sources into build-kirikiri/.
+set(KIRIKIRI ${ENGINE}/build-kirikiri)
+if(EXISTS ${KIRIKIRI}/krkrsdl2/src/3dvn/Builtin3dvn.cpp AND EXISTS ${KIRIKIRI}/stub/tp_stub.cpp)
+	set(KRKRSDL2_ANDROID_LIBRARY_NAME krkr)
+	add_subdirectory(${KIRIKIRI}/krkrsdl2 ${CMAKE_BINARY_DIR}/krkrsdl2)
+	add_library(kagparser SHARED ${KIRIKIRI}/KAGParser/Main.cpp ${KIRIKIRI}/KAGParser/KAGParser.cpp
+		${KIRIKIRI}/stub/tp_stub.cpp)
+	target_include_directories(kagparser PRIVATE ${KIRIKIRI}/KAGParser ${KIRIKIRI}/stub)
+	set_target_properties(kagparser PROPERTIES CXX_STANDARD 14)
+endif()

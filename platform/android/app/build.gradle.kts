@@ -37,6 +37,13 @@ android {
     // SDL's own Java side (SDLActivity and friends), straight from the downloaded source
     sourceSets["main"].java.srcDir("../deps/SDL/android-project/app/src/main/java")
 
+    // native libraries as files on the device: the KiriKiri engine loads its KAGParser plugin
+    // (libkagparser.so) by path, from the app's native library folder
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
     externalNativeBuild {
         cmake {
             path = file("jni/CMakeLists.txt")

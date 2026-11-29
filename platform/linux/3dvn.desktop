@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=3DVN
+GenericName=Visual novel player
+Comment=Play visual novels converted for 3DVN
+Icon=3dvn
+Exec=3dvn
+StartupWMClass=3dvn
+Categories=Game;
+Actions=fullscreen;
+
+[Desktop Action fullscreen]
+Name=Fullscreen
+Exec=3dvn --fullscreen

@@ -220,6 +220,12 @@ static const char TVP3dvnPrelude[] =
 	"	if(tvp3dvnLacks('HWND')) Window.HWND = 0;\n"
 	"}\n"
 	"if(typeof global.layeredwindow == 'undefined') global.layeredwindow = function() {};\n"
+	"// windowEx.dll's monitor queries (games check a saved window position is still on screen):\n"
+	"// one monitor, the whole screen\n"
+	"function tvp3dvnMonitor() { var w = System.screenWidth, h = System.screenHeight;\n"
+	"	return %[ x:0, y:0, w:w, h:h, primary:true, monitor:%[ x:0, y:0, w:w, h:h ], work:%[ x:0, y:0, w:w, h:h ] ]; }\n"
+	"if(typeof System.getDisplayMonitors == 'undefined') System.getDisplayMonitors = function() { return [ tvp3dvnMonitor() ]; };\n"
+	"if(typeof System.getMonitorInfo == 'undefined') System.getMonitorInfo = function() { return tvp3dvnMonitor(); };\n"
 	"{\n"
 	"}\n";
 

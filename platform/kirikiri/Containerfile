@@ -1,6 +1,6 @@
 # Build environment for the KiriKiri engine (platform/kirikiri/build_linux.sh)
 FROM docker.io/library/fedora:latest
-RUN dnf install -y -q gcc-c++ cmake ninja-build nasm python3 dejavu-sans-fonts \
+RUN dnf install -y -q gcc-c++ cmake ninja-build nasm python3 dejavu-sans-fonts liberation-serif-fonts \
 	libX11-devel libXext-devel libXcursor-devel libXi-devel libXrandr-devel libXfixes-devel \
 	libXScrnSaver-devel libxkbcommon-devel wayland-devel wayland-protocols-devel \
 	mesa-libGL-devel mesa-libEGL-devel alsa-lib-devel pulseaudio-libs-devel dbus-devel \

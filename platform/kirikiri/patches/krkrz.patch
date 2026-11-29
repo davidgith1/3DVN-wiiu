@@ -11,3 +11,61 @@ index 76ffe10..9347447 100644
  	TVPExecuteStartupScript();
  	if(TVPTerminateOnNoWindowStartup && TVPGetWindowCount() == 0 ) {
  		// no window is created and main window is invisible
+diff --git a/visual/FreeType.cpp b/visual/FreeType.cpp
+index ed71dd3..8065ae9 100644
+--- a/visual/FreeType.cpp
++++ b/visual/FreeType.cpp
+@@ -23,6 +23,7 @@
+ #include "MsgIntf.h"
+ #include "SysInitIntf.h"
+ #include "ComplexRect.h"
++extern const tjs_char *TVPGetDefaultFontName();   // 3DVN: the fallback face
+ 
+ #include <algorithm>
+ #include <vector>
+@@ -742,6 +743,10 @@ tFreeTypeFace::tFreeTypeFace(const std::vector<tjs_string> &fontname, tjs_uint32
+ 		if( ( options & TVP_FACE_OPTIONS_FILE ) == 0 )
+ 		{
+ 			Faces[i]->Face.reset( FreeTypeFaceList->GetFace( fontname[i], options ) );
++			// 3DVN: a face the game names but the system lacks (Windows fonts) is drawn with the
++			// default font instead of failing
++			if( Faces[i]->Face == nullptr )
++				Faces[i]->Face.reset( FreeTypeFaceList->GetFace( tjs_string(TVPGetDefaultFontName()), options ) );
+ 		}
+ #ifdef _WIN32
+ #endif
+@@ -918,7 +923,16 @@ void tFreeTypeFace::SetHeight(int height)
+ {
+ 	Height = height;
+ 	for( auto face = Faces.begin(); face != Faces.end(); face++ ) {
+-		FT_Error err = FT_Set_Pixel_Sizes( (*face)->FTFace, 0, Height );
++		// 3DVN: -realfontscale=N scales real fonts (games sized their text for pre-rendered
++		// bitmap fonts, which measure larger than a TrueType font of the same nominal height)
++		static double scale = -1;
++		if(scale < 0)
++		{
++			tTJSVariant v;
++			scale = TVPGetCommandLine(TJS_W("-realfontscale"), &v) ? (double)v : 1.0;
++			if(scale < 0.5 || scale > 3.0) scale = 1.0;
++		}
++		FT_Error err = FT_Set_Pixel_Sizes( (*face)->FTFace, 0, (FT_UInt)(Height * scale + 0.5) );
+ 		if(err)
+ 		{
+ 			// TODO: Error ハンドリング
+diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
+index f871955..ea9dfff 100644
+--- a/visual/LayerIntf.cpp
++++ b/visual/LayerIntf.cpp
+@@ -4798,6 +4798,12 @@ void tTJSNI_BaseLayer::GetFontList(tjs_uint32 flags, std::vector<ttstr> & list)
+ //---------------------------------------------------------------------------
+ void tTJSNI_BaseLayer::MapPrerenderedFont(const ttstr & storage)
+ {
++	// 3DVN: draw text with the real (scalable) font rather than the game's pre-rendered
++	// bitmap font, unless -realfont=no
++	{
++		tTJSVariant v;
++		if(!TVPGetCommandLine(TJS_W("-realfont"), &v) || ttstr(v) != TJS_W("no")) return;
++	}
+ 	ApplyFont();
+ 
+ 	MainImage->MapPrerenderedFont(storage);

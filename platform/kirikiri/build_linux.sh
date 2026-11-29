@@ -7,7 +7,7 @@
 # Output, build-kirikiri/dist/:
 #   krkrsdl2           the engine: krkrsdl2 GAME_FOLDER/
 #   libkagparser.so    KAGParser (loaded by the engine at start, from next to it)
-#   font.ttf           DejaVu Sans, the default font (games' own .tft fonts map onto it)
+#   font.ttf           Liberation Serif (SIL OFL), the default font: games' text is drawn with it
 #
 # Sources are fetched at fixed versions (MIT: Kirikiri SDL2 / Kirikiri Z; KAGParser: W.Dee's
 # KiriKiri license). 3DVN's changes are platform/kirikiri/patches/*.patch and src/.
@@ -53,6 +53,6 @@ podman run --rm -v "$OUT:/b:Z" -w /b localhost/3dvn-krkr-build sh -ec '
 	cmake --build kagbuild/build | tail -1
 	rm -rf dist && mkdir dist
 	cp krkrsdl2/build/krkrsdl2 kagbuild/build/libkagparser.so dist/
-	cp /usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf dist/font.ttf
+	cp /usr/share/fonts/liberation-serif-fonts/LiberationSerif-Regular.ttf dist/font.ttf
 '
 ls -la "$OUT/dist"

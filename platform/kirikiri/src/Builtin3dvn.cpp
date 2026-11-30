@@ -5,8 +5,9 @@
 //   wuvorbis.dll      Ogg Vorbis music and voices: a wave decoder built on stb_vorbis
 //   windowEx.dll, layeredwindow.dll, MenuFocus.dll, fftgraph.dll, kagexopt.dll
 //                     Windows window handling: nothing to do here
-//   extrans.dll, krmovie.dll, layerExImage.dll
-//                     stand-ins for now (plain transitions, no movie, no image effects)
+//   extrans.dll, layerExImage.dll
+//                     transitions and image effects, built in (Effects3dvn.cpp)
+//   krmovie.dll       stand-in for now (no movie)
 //
 // A plugin a game links that is neither built in nor present is logged and skipped instead
 // of stopping the game (TVP3dvnPluginMissing).
@@ -117,6 +118,8 @@ static std::string TVP3dvnPluginKey(const ttstr &name)
 	return s;
 }
 
+bool TVP3dvnBuiltinEffects(const std::string &key);   // Effects3dvn.cpp
+
 // Returns true when the plugin is handled here (built in, or a stand-in).
 bool TVP3dvnBuiltinPlugin(const ttstr &name)
 {
@@ -131,9 +134,10 @@ bool TVP3dvnBuiltinPlugin(const ttstr &name)
 		TVPAddLog(TJS_W("(3DVN) wuvorbis.dll: built-in Ogg Vorbis decoder"));
 		return true;
 	}
+	if (TVP3dvnBuiltinEffects(key)) return true;   // extrans.dll, layerExImage.dll: Effects3dvn.cpp
 	static const char *const standins[] = {
 		"windowex.dll", "layeredwindow.dll", "menufocus.dll", "fftgraph.dll", "kagexopt.dll",
-		"extrans.dll", "krmovie.dll", "layereximage.dll", "sys.tpm",
+		"krmovie.dll", "sys.tpm",
 	};
 	for (const char *s : standins)
 	{

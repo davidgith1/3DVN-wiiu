@@ -271,9 +271,15 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
   (English) shows no speaker names in the text window (only the face); the names in Config ->
   Text Color are stretchCopy'd from a temporary layer (not followed: shown scaled).
 - Status: G-Senjou at 2x (2560x1440) and 1.5x: checked in screenshots against `-hirestext=no`:
-  narration and speaker-coloured text, menus, dialogs and history over the text. Not yet tested
-  on real GPUs / Android. `copyRect` and `stretchCopy` from text layers aren't followed (logged;
-  shown scaled).
+  narration and speaker-coloured text, menus, dialogs and history over the text; 3x (4K) and a
+  4K window of another size too. `copyRect` and `stretchCopy` from text layers aren't followed
+  (logged; shown scaled).
+- ARM (Android): KiriKiri's pixel routines there are the C ones (x86 uses SSE2), and they differ:
+  the C Photoshop-style blends return alpha 0, so G-Senjou's speaker tint (omPsMultiplicative
+  over the line layer's add-alpha text) leaves white with alpha 0, which the add-alpha layer
+  still shows as added light (and the dark shadow disappears: the game itself shows no text
+  shadow in adventure mode on ARM). The overlay keeps such pixels. Test the ARM path on PC with
+  `-cpusse2=no -cpusse=no -cpummx=no -cpussse3=no`.
 - Debugging: `KRKR_HIRES_DUMP=DIR` checks each frame that the text-free picture differs from the
   game's only where text was drawn (logs "hires BAD" and writes PPMs otherwise);
   `KRKR_HIRES_NOOV=1` shows the text-free picture without the text. krkr bitmaps are bottom-up:

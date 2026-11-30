@@ -83,6 +83,13 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
   game's only where text was drawn (logs "hires BAD" and writes PPMs otherwise);
   `KRKR_HIRES_NOOV=1` shows the text-free picture without the text. krkr bitmaps are bottom-up:
   read them row by row with `GetScanLine`, never with a pitch from one row.
+- Speed: a present compares the runs (each change gives a run a new serial), layers, places and the
+  game's picture in U with last time's: nothing changed -> only G is uploaded again; only runs
+  added/changed/removed or the picture changed in part -> G, the mask and the overlay are redone
+  only there (D); the window is drawn once per frame (Linux/Android draw every frame whole) and
+  the overlay only where it has text. `KRKR_HIRES_PROF=1` logs per-phase ms every 2 s (also with
+  `-hirestext=no`); `KRKR_HIRES_DUMP` also checks each partial present against a whole one.
+  Untracked: a change of the layers under the text wholly hidden under opaque text pixels.
 
 ### Original design notes
 

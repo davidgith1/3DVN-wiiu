@@ -85,6 +85,9 @@ struct LayerRuns
 	// from the last verification: the layer's pixels in ubox with all valid runs taken out
 	tTVPRect ubox;
 	std::vector<tjs_uint32> textfree;
+	// the layer's pixels in ubox and the runs' serials then (when both are the same, so is the result)
+	std::vector<tjs_uint32> raw;
+	std::vector<tjs_uint64> rawSer;
 };
 
 std::map<tTJSNI_BaseLayer *, LayerRuns> Layers;
@@ -199,9 +202,20 @@ bool tTVP3dvnHires::Impl::Verify(tTJSNI_BaseLayer *l, LayerRuns &lr)
 		++it;
 	}
 	if (lr.runs.empty()) return false;
+	if (u == lr.ubox && lr.rawSer.size() == lr.runs.size() && lr.raw.size() == (size_t)u.get_width() * u.get_height())
+	{
+		bool same = true;
+		for (size_t i = 0; i < lr.runs.size() && same; i++) same = lr.runs[i].serial == lr.rawSer[i];
+		tjs_int w = u.get_width();
+		for (tjs_int y = u.top; y < u.bottom && same; y++)
+			same = !memcmp(&lr.raw[(size_t)(y - u.top) * w], (const tjs_uint32 *)img->GetScanLine(y) + u.left, w * 4);
+		if (same) return true;
+	}
 	lr.ubox = u;
 	ReadPatch(img, u, lr.textfree);
-	std::vector<bool> ok(lr.runs.size());
+	lr.raw = lr.textfree;
+	static std::vector<bool> ok;
+	ok.assign(lr.runs.size(), false);
 	for (size_t i = lr.runs.size(); i-- > 0; )
 	{
 		Run &r = lr.runs[i];
@@ -212,6 +226,8 @@ bool tTVP3dvnHires::Impl::Verify(tTJSNI_BaseLayer *l, LayerRuns &lr)
 	for (size_t i = 0; i < lr.runs.size(); i++)
 		if (ok[i]) { if (j != i) lr.runs[j] = std::move(lr.runs[i]); j++; }
 	lr.runs.resize(j);
+	lr.rawSer.clear();
+	for (const Run &r : lr.runs) lr.rawSer.push_back(r.serial);
 	return j > 0;
 }
 
@@ -802,7 +818,8 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		delete G;
 		G = new tTVPBaseBitmap(lw, lh, 32);
 	}
-	std::vector<std::vector<tjs_uint32>> saved(shown.size());
+	static std::vector<std::vector<tjs_uint32>> saved;   // (buffers kept from frame to frame)
+	saved.resize(shown.size());
 	for (size_t i = 0; i < shown.size(); i++)
 	{
 		LayerRuns &lr = Layers[shown[i].layer];

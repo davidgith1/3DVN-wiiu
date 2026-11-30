@@ -1,7 +1,71 @@
 diff --git a/src/core/environ/sdl2/Application.cpp b/src/core/environ/sdl2/Application.cpp
 --- a/src/core/environ/sdl2/Application.cpp
 +++ b/src/core/environ/sdl2/Application.cpp
-@@ -802,6 +802,15 @@
+@@ -762,6 +762,56 @@
+ }
+ #endif
+ 
++#ifdef __ANDROID__
++// 3DVN: SDL has no event wait on Android: SDL_WaitEvent polls every 1 ms (1000 wake-ups a second
++// while the game only waits for a tap). Every event pushed (input from the Java side, the
++// engine's timers, the app's pause / resume) posts a semaphore that the main loop waits on.
++static SDL_sem *TVP3dvnEventSem = nullptr;
++static int SDLCALL TVP3dvnEventWatch(void *, SDL_Event *)
++{
++	SDL_SemPost(TVP3dvnEventSem);
++	return 1;
++}
++static void TVP3dvnWaitEvent(int timeout)   // ms, -1: till an event
++{
++	if (!TVP3dvnEventSem)
++	{
++		TVP3dvnEventSem = SDL_CreateSemaphore(0);
++		if (!TVP3dvnEventSem)
++		{
++			if (timeout < 0) SDL_WaitEvent(NULL); else SDL_WaitEventTimeout(NULL, timeout);
++			return;
++		}
++		SDL_AddEventWatch(TVP3dvnEventWatch, nullptr);
++	}
++	while (SDL_SemTryWait(TVP3dvnEventSem) == 0) {}   // posts for events already handled
++	Uint32 end = SDL_GetTicks() + (timeout < 0 ? 0 : (Uint32)timeout);
++	for (;;)
++	{
++		SDL_PumpEvents();
++		if (SDL_HasEvents(SDL_FIRSTEVENT, SDL_LASTEVENT)) return;
++		Uint32 slice = 100;   // and pump now and then all the same
++		if (timeout >= 0)
++		{
++			Uint32 now = SDL_GetTicks();
++			if (SDL_TICKS_PASSED(now, end)) return;
++			if (end - now < slice) slice = end - now;
++		}
++		if (SDL_SemWaitTimeout(TVP3dvnEventSem, slice) == 0)
++		{
++			// the watch runs just before the event is queued: a moment for it to arrive
++			for (int i = 0; i < 4; i++)
++			{
++				SDL_PumpEvents();
++				if (SDL_HasEvents(SDL_FIRSTEVENT, SDL_LASTEVENT)) return;
++				SDL_Delay(1);
++			}
++			return;
++		}
++	}
++}
++#endif
++
+ void tTVPApplication::Run() {
+ #if 0
+ 	TVPTerminateCode = 0;
+@@ -798,10 +848,25 @@
+ 	}
+ 	if (done && SDL_WasInit(SDL_INIT_EVENTS) != 0)
+ 	{
+-#ifndef __EMSCRIPTEN__
++#if defined(__ANDROID__)
++		TVP3dvnWaitEvent(-1);
++#elif !defined(__EMSCRIPTEN__)
  		SDL_WaitEvent(NULL);
  #endif
  	}
@@ -11,7 +75,11 @@ diff --git a/src/core/environ/sdl2/Application.cpp b/src/core/environ/sdl2/Appli
 +		// 3DVN: continuous handlers registered: till they are due (SystemControl.cpp), not a spin
 +		extern int TVP3dvnContinuousWaitMs();
 +		int ms = TVP3dvnContinuousWaitMs();
++#ifdef __ANDROID__
++		if (ms > 0) TVP3dvnWaitEvent(ms);
++#else
 +		if (ms > 0) SDL_WaitEventTimeout(NULL, ms);
++#endif
 +	}
 +#endif
  }

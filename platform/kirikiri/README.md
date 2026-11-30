@@ -540,6 +540,11 @@ The handlers go by the tick they are given, so durations do not change (a transi
 the first frame after its time, as with vsync before). `-krkrfps=N` / `KRKR_FPS=N` sets the rate,
 `-krkrfps=no` (or 0) brings back the old spin (to compare).
 
+On Android SDL has no real event wait (`SDL_WaitEvent` polls every 1 ms: a thousand wake-ups
+a second while the game only waits for a tap); there the loop waits on a semaphore that an
+SDL event watch posts for every event pushed (touches and keys from the Java side, the
+engine's timers, pause / resume), pumping at least every 100 ms all the same.
+
 ## Plan
 
 1. **PC prototype**: build krkrsdl2 on Linux, run the test games unmodified, list what fails.

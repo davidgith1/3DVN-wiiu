@@ -458,6 +458,19 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
   the overlay only where it has text. `KRKR_HIRES_PROF=1` logs per-phase ms every 2 s (also with
   `-hirestext=no`); `KRKR_HIRES_DUMP` also checks each partial present against a whole one.
   Untracked: a change of the layers under the text wholly hidden under opaque text pixels.
+- The overlay on the GPU (whole multiples: 2x, 3x; render targets and custom blend modes): each
+  run's picture is a texture of its own, uploaded once (premultiplied); G has a texture of its own
+  (the window's texture keeps the game's picture: nothing put back, nothing uploaded when nothing
+  changed) and only its changed part is uploaded; the mask is a game-size texture per text layer
+  (alpha 255 where that layer's text shows, so a layer over another's text still hides it). When
+  something changed, a screen-size render target is drawn again: per layer its runs (into a scratch
+  target for the second and later layers), times its mask (blend: destination times source
+  alpha), over the overlay. Every frame the window gets the picture, G over U, then the overlay.
+  The CPU no longer composes or uploads a screen-size overlay. Same pixels as the CPU overlay
+  except where two runs' pixels overlap (the GPU rounds the blend, the CPU truncated): +-1 in a
+  few dozen pixels a page. `KRKR_HIRES_CPUOV=1` keeps the CPU overlay (also used at other scales,
+  and when a texture can't be made). The text-free pixels are swapped into the text layers only
+  where the present composes (a typed character's box, not the whole text box).
 
 ### Original design notes
 

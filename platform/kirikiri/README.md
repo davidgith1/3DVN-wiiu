@@ -21,9 +21,10 @@ Haze, Collage, Summer Cicadas and the Girl, Until We Meet Again):
 |---|---|
 | data in the game's `.exe` (XP3 appended) | supported by the XP3 reader |
 | `wuvorbis.dll` (Ogg Vorbis music and voices) | **built in** (stb_vorbis), under that name |
-| `extrans.dll` (rotating, ripple, mosaic ... transitions) | to add, or fall back to cross-fades |
+| `extrans.dll` (mosaic, wave, turn, ripple, rotatezoom / rotatevanish / rotateswap transitions) | **built in** (`src/Effects3dvn.cpp`, ported from KiriKiri 2's plugin) |
+| `layerExImage.dll` (Layer.light, colorize, modulate, noise, gaussianBlur ...) | **built in** (`src/Effects3dvn.cpp`) |
 | `wump3.dll` (MP3) | to add (dr_mp3), or convert the files |
-| `krmovie.dll` (movies) | later |
+| `krmovie.dll` (movies) | **built in** for MPEG-1 `.mpg` (pl_mpeg): `src/Movie3dvn.cpp` |
 | Windows-only plugins (DirectX, custom DLLs) | not supported: per game |
 | encrypted `.xp3` (many commercial games, G-Senjou) | unpack your own copy once (e.g. KrkrExtract), then `prepare_game.py` |
 
@@ -53,8 +54,87 @@ Since then: the game's text is drawn in a real font (Liberation Serif, `-realfon
 for G-Senjou's sizes) instead of its pre-rendered bitmap fonts; fullscreen at an exact multiple
 of the game's size (2x at 1440p) scales with sharp pixels.
 
-Still to do for G-Senjou: text at screen resolution (below), `layerExImage` effects and
-`extrans` transitions (stand-ins now), the opening movie (`krmovie`), a full play-through.
+Still to do for G-Senjou: text at screen resolution (below), a full play-through. (`extrans`
+and `layerExImage` are built in: G-Senjou's scenario uses the mosaic transition 54 times,
+`bg_mosaic` / `ev_mosaic` / `displeasure`; its other extrans macros and the layerExImage calls
+are defined but not reached by the scenario. The opening movie plays: see Movies.)
+
+## Movies (`src/Movie3dvn.cpp`)
+
+KiriKiri's `VideoOverlay` (krmovie.dll on Windows; Kirikiri SDL2's own does nothing elsewhere)
+is replaced by one built on [pl_mpeg](../../third_party/pl_mpeg/) (MIT): MPEG-1 video + MP2
+sound in `.mpg` files, which is what KiriKiri 2 games of that era ship. Same code on Linux,
+Windows and Android, no FFmpeg. Other codecs (WMV, MPEG-4) are not supported: such a game
+would need its movies converted (`ffmpeg -i in.wmv -c:v mpeg1video -q:v 2 -c:a mp2 out.mpg`).
+
+- **layer mode** (KAG `[video mode=layer]` + `[videolayer]`): every frame is drawn into the
+  game's layer, as krmovie does; **overlay / mixer modes**: into a layer of our own on top
+  (clicks pass through to the game).
+- Sound: a `WaveSoundBuffer` with a decoder for the movie's MP2 stream (the engine's sound
+  device and volume; KAG's `[video volume=]` applies).
+- Events as on Windows: `onStatusChanged` (`play`, `stop` at the end), `onPeriod` (prepare,
+  loop, segment loop, period frame), `onFrameUpdate`; so `[preparevideo]`, `[wp]`, `[wv]`,
+  `[stopvideo]` and click-to-skip work. Video runs on the main thread against a clock (a
+  dropped frame is decoded but not drawn when the device is slow).
+- Not done: play rate, the mixer's picture/colour controls, seeking the sound to other than
+  the start (`frame=` on a playing movie keeps the sound going).
+
+G-Senjou plays `video/op_movie.mpg` (1280x720, 30 fps, MP2 44.1 kHz, 97 s) at the end of the
+prologue (scenario `g06.ks`, macro `play_movie` in `macro.ks`); the movie is a plain file in
+the game's `video/` folder (not in an archive): put that folder into the unpacked folder
+before `prepare_game.py`, or next to the engine. To test without playing that far:
+`-3dvn-test-eval=kag.process('title.ks','*extra_movie')` (the game's unused movie-test label;
+`-3dvn-test-evaldelay=MS` after start, default 10000, when the title screen is up).
+
+## In 3DVN's game list (PC)
+
+3DVN's PC build lists KiriKiri games next to its own, marked "(KiriKiri)": a folder in
+`games/` (or the `VN_GAMES_DIRS` folders) with `data.xp3`, a `startup.tjs` (laid out by
+`prepare_game.py`), or a Windows `.exe` with its XP3 data appended. A converted copy of the
+same game shows as a separate entry. Picking one opens 3DVN's menu for it:
+
+- **Play (KiriKiri)**: starts `krkrsdl2` as a separate program and hides 3DVN's window until
+  it exits. The engine is `$VN_KIRIKIRI`, else `krkrsdl2` next to the 3DVN program, else in
+  its `kirikiri/` folder (with `libkagparser.so` and `font.ttf` beside it). It is handed the
+  game folder (prepared folder), `data.xp3` or the `.exe`, and `-datapath=`
+  `saves/kirikiri/<name>/` in 3DVN's folder: every KiriKiri game keeps its saves there, in
+  one place that Sync Saves syncs. (A Windows install's own `savedata/` is no longer used in
+  place: Import saves copies from it.) With auto sync on, Play syncs the saves first and
+  again when the engine exits (below).
+- **Endings**: the checklist, ticked from the game's system save (below).
+- **Guide**: `games/<name>.txt`, or the one named in `<name>.kirikiri.txt`.
+- **Sync Saves**: the game's save folder with the sync server (below).
+- **Import saves** (shown when there is something to import): copies the game's saves into
+  `saves/kirikiri/<name>/` from the game's own `savedata/` (a Windows install, saves made on
+  Windows or under Wine), a folder named by `saves` in `<name>.kirikiri.txt`, or Kirikiri
+  SDL2's own folder (`~/.local/share/krkrsdl2/`, `$XDG_DATA_HOME/krkrsdl2/`; macOS
+  `~/Library/Application Support/krkrsdl2/`; `$VN_KIRIKIRI_IMPORT` instead, for tests),
+  which all games share: only this game's files are taken, by its save name (KAG's
+  `dataName`, read from the game's scripts, e.g. `dataName = "gsst"` in G-Senjou's
+  `main_setting.tjs`; else the folder's only one; else `savename` in `<name>.kirikiri.txt`).
+  The review lists each slot with its date here and in the import ("new", "replaces an
+  older one", "replaces a newer one"); Import copies them (a replaced slot is kept as
+  `.bak`), merges the system flags as sync does and adds the slots' bookmark entries. The
+  source folder is only read. Never automatic.
+
+Optional files next to the game folder (examples for G-Senjou in `games/` here):
+
+```
+games/<name>.kirikiri.txt     title G-Senjou no Maou
+                              args -realfontscale=1.17       (engine options)
+                              guide g-senjou-no-maou         (games/g-senjou-no-maou.txt)
+                              converted g-senjou-no-maou     (its 3DVN conversion: saves carry over)
+                              savename gsst                  (only if it can't be found)
+                              saves /path/to/savedata        (another folder to import from)
+games/<name>.endings.txt      Kanon - good end = kanon_clear gked.trail_p154
+```
+
+An ending's names are numbers in the system save's `sflags` (KAG's `sf`): `kanon_clear` is
+`sf.kanon_clear`; `gked.trail_p154` is how often label `*p154` of `gked.ks` was passed (KAG's
+read marks; G-Senjou keeps them per scenario file). Any non-zero one ticks the ending.
+
+Not yet: Android (the plan below), Windows (starting a process differs), Continue / Load
+from 3DVN's menu (the game's own title screen does that).
 
 ## Android (branch `kirikiri-android`)
 
@@ -126,7 +206,57 @@ video (`krmovie`), effects and hi-res text as on the PC (other branches); launch
 game list and save sync (integration); the device itself (Shield: arm64, Android 11, games on
 its USB drive).
 
-## Text at screen resolution (design, not started)
+## Text at screen resolution (work in progress)
+
+Implemented in `src/HiresText3dvn.cpp` (hooks in `patches/`), on by default, `-hirestext=no` turns
+it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As built:
+
+- every `drawText` is recorded as a run (text, font, colours, shadow, before/after pixels of what
+  it touched); runs are **verified at present time** newest first (pixels must still be "after",
+  then "before" is put back in a scratch copy), so no other drawing op needs intercepting: drawn
+  over = forgotten = shown scaled as before. The unwound copy is the layer without its text.
+- `operateRect` from a layer with runs carries them to the destination (KAG's line layer ->
+  message layer) when the text-free source blends as a no-op (checked with krkr's own Blt);
+  `operateRect` onto a layer's own text (G-Senjou tints every character with the speaker colour,
+  `omPsMultiplicative`) is applied to the runs' pixels and replayed on the high-res text.
+- present: text-free layers swapped in, the text region composed again (G), mask = where the
+  normal frame differs from G, runs drawn with krkr's DrawText at k x into a premultiplied overlay
+  over G; whole-window redraw while active; off during transitions / cached layers.
+- Text is replayed the way the layer drew it: `drawText`'s method follows the layer's draw face
+  (add-alpha layers are premultiplied, as G-Senjou's are), and such runs go into the overlay as
+  premultiplied pixels.
+- Menus, dialogs, history over the text: where visible layers drawn after a text layer overlap
+  its text, the screen is composed once more with each text layer's text box filled with a
+  marker colour (W); where the marker doesn't come out unchanged the text is covered (also by
+  a translucent or fading screen, which the F/G mask alone lets through) and the game's pixels
+  are shown there. Strings of several characters (G-Senjou's history draws whole lines) are
+  drawn a character at a time at the game's advances, so they don't drift from the game's text.
+  Checked at 2x: config / save / load screens and their fades, history open / close, hiding
+  the message window, the Yes/No dialog (a separate window, shown at 1x).
+- Speaker colours (G-Senjou): every character is multiplied with a 28x30 block of the speaker's
+  colour, which also reaches the next character; items are numbered in the order they happened,
+  and runs merged into the message layer replay each drawText / tint once, in that order. Checked
+  at 2x and 1.5x against `-hirestext=no` (same colours, shadow, borders option on). G-Senjou
+  (English) shows no speaker names in the text window (only the face); the names in Config ->
+  Text Color are stretchCopy'd from a temporary layer (not followed: shown scaled).
+- Status: G-Senjou at 2x (2560x1440) and 1.5x: checked in screenshots against `-hirestext=no`:
+  narration and speaker-coloured text, menus, dialogs and history over the text. Not yet tested
+  on real GPUs / Android. `copyRect` and `stretchCopy` from text layers aren't followed (logged;
+  shown scaled).
+- Debugging: `KRKR_HIRES_DUMP=DIR` checks each frame that the text-free picture differs from the
+  game's only where text was drawn (logs "hires BAD" and writes PPMs otherwise);
+  `KRKR_HIRES_NOOV=1` shows the text-free picture without the text. krkr bitmaps are bottom-up:
+  read them row by row with `GetScanLine`, never with a pitch from one row.
+- Speed: a present compares the runs (each change gives a run a new serial), layers, places and the
+  game's picture in U with last time's: nothing changed -> only G is uploaded again; only runs
+  added/changed/removed or the picture changed in part -> G, the mask and the overlay are redone
+  only there (D); the window is drawn once per frame (Linux/Android draw every frame whole) and
+  the overlay only where it has text. `KRKR_HIRES_PROF=1` logs per-phase ms every 2 s (also with
+  `-hirestext=no`); `KRKR_HIRES_DUMP` also checks each partial present against a whole one.
+  Untracked: a change of the layers under the text wholly hidden under opaque text pixels.
+
+### Original design notes
+
 
 Real fonts are drawn at the game's size (1280x720) and the whole picture is scaled, so text
 is at best sharp-but-blocky (exact multiples) or soft. To draw it at the screen's resolution:
@@ -155,11 +285,149 @@ Start with KAG's message layers (the reading view), then the history layer.
    plugin names games link.
 3. **3DVN integration (PC)**: the game list shows KiriKiri games (a folder or archive with a
    KiriKiri `.exe` or `data.xp3`) and starts them in the KiriKiri engine; guides and the
-   endings checklist from 3DVN.
+   endings checklist from 3DVN. *Done on Linux (above); Windows still to do.*
 4. **Android**: the KiriKiri engine as a second native library in the 3DVN app (one SDL),
    an activity of its own; games from the same folders (USB drives included); remote and
    controller mapped to KiriKiri's keys and mouse.  *Runs on the emulator (see Android above).*
 5. **Save sync**: KiriKiri keeps its saves as files (`savedata/`): sync that folder per game
-   through the existing sync server.
+   through the existing sync server.  *Done on PC (below), with saves carried to and from
+   the 3DVN conversion of G-Senjou.*
 6. **Endings / progress per game**: read the "seen" flags from KiriKiri's system save, with a
-   small per-game table (like `endings.txt`).
+   small per-game table (like `endings.txt`).  *Done (above).*
+
+## KiriKiri save files
+
+What KAG games keep in the save folder (`<dataName>` is the game's, G-Senjou: `gsst`):
+
+| file | what |
+|---|---|
+| `<dataName>sc.ksd` | system settings (`kag.scflags`): text speed, volumes, fullscreen, the bookmark list (`bookMarkNames`, `bookMarkDates`, ...) |
+| `<dataName>su.ksd` | system flags (`kag.sflags`, `sf` in scripts): flags that outlive a play-through (`kanon_clear`), read marks, CG / music unlocks |
+| `<dataName><n>.bmp` / `.kdt` | save slot `n`: a thumbnail BMP (when the game saves thumbnails, as G-Senjou does) followed by the data, or the data alone |
+| `<dataName>999.ksd` ... | special slots (quick save, the "continue" save; per game) |
+| `<exe name>.cfu` | the engine's per-user options (rare) |
+
+Each data file is `Dictionary.saveStruct` output: TJS2 source text of a structure, read
+back with `Scripts.evalStorage`. Its encoding is given by a 5-byte header:
+
+```
+FE FE mode FF FE      (FF FE: UTF-16LE byte order mark)
+mode 0: UTF-16LE text, each unit >= 0x20 XOR-ed: c ^= ((c & 0xFE) << 8) ^ 1
+mode 1: UTF-16LE text, odd and even bits swapped: c = ((c & 0xAAAA) >> 1) | ((c & 0x5555) << 1)
+        (also the scenario files of G-Senjou's Steam release)
+mode 2: int64 compressed size, int64 original size (little-endian), then zlib data of
+        UTF-16LE text (G-Senjou writes this)
+```
+
+Without the header (a plain `FF FE` text file) KiriKiri reads it too. The text, e.g. from
+`gsstsu.ksd`:
+
+```
+(const) %[
+ "kanon_clear" => 1,
+ "vol椿姫" => 0x1.CCCCCCCCCCCCDp-1 /* 0.900000000000000 */,
+ "g01" => (const) %[ "trail_p1" => 4, "trail_p6" => 4, ... ],
+ ...
+]
+```
+
+Dictionaries `%[ "key" => value, ... ]`, arrays `[ ... ]`, strings, integers, reals as
+C99 hex floats with the decimal in a comment, `void`, octets `<% .. %>`. KAG's read marks
+are `sflags["trail_<storage>_<label>"]`; G-Senjou's `override.tjs` keeps them per scenario
+instead: `sflags[<storage without .ks>]["trail_<label>"]`, counting each pass.
+
+A save slot holds `"core"` (layers, sounds, message layers, `mainConductor` with
+`storageName` "g01.ks", `curLabel` "*p20", `curLine`, `callStack`, `lineBuffer`), `"user"`
+(the game flags, `f`: `flag_tubaki`, `flag_kanon`, `badflag_kanon`, ...; G-Senjou keeps
+the time saved in `core.storeTime`, ms since 1970), `"history"` (the backlog) and `"id"` (the game's `saveDataID`, a GUID).
+KAG saves only at "saveable" labels (`*p20|`): loading restarts the scenario at that label
+with the saved layers, sounds and flags.
+
+`source/kirikiri.c` reads all of these (`kirikiri_read_save`, `kirikiri_save_number`);
+`source/kirikiri_save.c` reads them into a tree, writes them back (as plain UTF-16 text with
+a byte order mark, which KiriKiri reads like its own encodings), merges and imports them.
+
+## Save sync (PC)
+
+### (a) KiriKiri saves through the sync server
+
+**Sync Saves** in a KiriKiri game's menu, and around **Play** when auto sync is on (before
+the engine starts, and when it exits; nothing while it runs: it rewrites `sc` / `su` when
+it quits), syncs `saves/kirikiri/<name>/` with `/3dvn/kirikiri/<name>/` on the server in
+`sync-server/`, with 3DVN's review screen (Pull / Push / Newest of each):
+
+- **Slots** (`<dataName><n>.bmp|.kdt|.ksd`): whole files. The newer one by the time in the
+  save (`core.storeTime`, or `user.storeTime`), else the bookmark's date in `sc.ksd`. The
+  review lists them by the game's slot number (G-Senjou's quick save is 174).
+- **`su.ksd`** (system flags): merged both ways. Dictionaries by key from both sides; a
+  number in a nested dictionary (G-Senjou's read marks per scenario: pass counts) is the
+  larger; a top-level number that is 0 / void on one side takes the other's (an ending or
+  unlock seen on either side stays seen); otherwise this computer's value (volumes,
+  colours, key settings stay per computer). `newest_save` (G-Senjou's Continue) is pointed
+  at each side's newest slot.
+- **`sc.ksd`** (settings, bookmark list): each side keeps its own settings and takes the
+  bookmark entries (`bookMark*[n]`) of every slot it received from the other side.
+- Both are written as plain UTF-16 text; replaced files keep a `.bak` (here and on the
+  server). When nothing differs, the review is skipped (the flags are still merged).
+
+Tests: `tests/test_kirikiri_save.c` (reader / writer, encodings, merge, bookmarks; give it
+copies of real saves to round-trip, `--import SOURCE WORK` for the importer).
+
+### (b) Continue a save on the other side (KiriKiri G-Senjou <-> converted G-Senjou)
+
+With `converted <name>` in `<name>.kirikiri.txt` (the 3DVN conversion, listed in 3DVN's game
+list on the same PC: a folder or `.3vp`), the review has a **3DVN** row: the newest
+KiriKiri save (here or on the server) against the converted game's resume
+(`saves/<converted>_resume.3vsav`, here or on the server). All conversion runs on the PC,
+in the sync step; the consoles just sync and Continue as usual.
+
+**KiriKiri -> 3DVN** (KiriKiri newer; Push or Newest): the newest slot's
+`core.mainConductor` (`storageName` "g01.ks", `curLabel` "*p20", `curLine`) and its flags
+become the converted game's resume, written here and uploaded:
+
+1. The label is found in `scenario/<storage>` of the KiriKiri game folder (a prepared
+   folder: the scenario files must be loose; nearest `curLine` when a label repeats).
+2. The scenario is read the way `tools/import_gsenjou.py` reads it (text split at
+   `[l]` / `[wvl]` / `[np]` / `[nm]`, untranslated lines dropped) and the first line after
+   the label is looked up in `ch/<storage>.3vs` by its text (`gs_find_say`'s comparison; a
+   long line split into sentences matches by its first one), confirmed by the next five
+   lines following in the same order; ties go to the nearer relative position.
+3. The 3DVN save: the chapter replayed from its start to that line (choices: the first
+   option, or the next if that never gets there) for the background, sprites, music and
+   the backlog; variables from the existing resume (`nonero`: adult scenes or not), then
+   the KAG flags `user.flag_*` / `user.badflag_*` (the same names in the conversion); the
+   time saved is the slot's. Its script fingerprint is 0, so 3DVN finds the line by its text
+   when loading (as for a save from another version of the game).
+
+Checked on all 83 chapters (`tests/test_kirikiri_bridge.c`): of 34708 saveable labels,
+34559 (99.6%) are found, and 34456 of those (99.7%) map back to the same label (below). Not found:
+labels whose page has no translated text, the end of a chapter.
+
+**3DVN -> KiriKiri** (3DVN resume newer; Pull or Newest): a start request.
+
+1. The resume's chapter (`_script` "ch/g23" -> `g23.ks`) and its line on screen (at a
+   choice: the backlog's last), with the backlog's lines before it, are looked up in the
+   scenario; the saveable label (`*pNN|`) before that line is where KAG continues (KAG can
+   only restart at a label: the player may see a few lines again).
+2. `3dvn-start.ks` is written into the save folder: G-Senjou's own new-game set-up
+   (`@full_clear`, `@call storage="gameinit.ks"`, as its chapter select does), the flags
+   (`f.flag_* = ...`), `@black`, the display mode, BGM and the last `@bg` / `@ev` the
+   scenario had before the label, `@show`, then `@jump storage=... target=...`.
+3. On the next Play, 3DVN's TJS prelude (`src/Builtin3dvn.cpp`) waits until the game sits
+   on `title.ks` waiting for the player, then `kag.process()`es that file. 3DVN moves it
+   to `.bak` when the engine exits; `3dvn-bridge.txt` remembers which resume was used, so
+   it is not offered again.
+
+**Limits**: G-Senjou only (the importer's text rules, the start request's set-up macros and
+`title.ks`); the scenario files must be loose (not inside an `.xp3`); only the newest save
+and the 3DVN resume are carried, not every slot; sprites, effects, voices and the BGM's
+position are not carried to KiriKiri (the scene's next commands set them), nor `sf` flags
+(endings) between the two games; a 3DVN save in the middle of a label goes back to the
+label; a 3DVN save on a choice menu restarts at the label before the choice.
+
+Verified end to end on Linux (Xvfb in podman, local sync server): G-Senjou's slot 0 at
+`*p20` -> 3DVN Continue shows "Breakfast is always milk with toast." over the same
+background; 3DVN played on to "Now, it's time for school." -> KiriKiri opened there (`*p23`,
+same background); a quick save there at "Well, I'm ready to go." -> 3DVN Continue at that
+line.
+

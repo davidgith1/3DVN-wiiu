@@ -5,8 +5,9 @@
 //   wuvorbis.dll      Ogg Vorbis music and voices: a wave decoder built on stb_vorbis
 //   windowEx.dll, layeredwindow.dll, MenuFocus.dll, fftgraph.dll, kagexopt.dll
 //                     Windows window handling: nothing to do here
-//   extrans.dll, krmovie.dll, layerExImage.dll
-//                     stand-ins for now (plain transitions, no movie, no image effects)
+//   extrans.dll, layerExImage.dll
+//                     transitions and image effects, built in (Effects3dvn.cpp)
+//   krmovie.dll       stand-in for now (no movie)
 //
 // A plugin a game links that is neither built in nor present is logged and skipped instead
 // of stopping the game (TVP3dvnPluginMissing).
@@ -117,6 +118,8 @@ static std::string TVP3dvnPluginKey(const ttstr &name)
 	return s;
 }
 
+bool TVP3dvnBuiltinEffects(const std::string &key);   // Effects3dvn.cpp
+
 // Returns true when the plugin is handled here (built in, or a stand-in).
 bool TVP3dvnBuiltinPlugin(const ttstr &name)
 {
@@ -131,9 +134,10 @@ bool TVP3dvnBuiltinPlugin(const ttstr &name)
 		TVPAddLog(TJS_W("(3DVN) wuvorbis.dll: built-in Ogg Vorbis decoder"));
 		return true;
 	}
+	if (TVP3dvnBuiltinEffects(key)) return true;   // extrans.dll, layerExImage.dll: Effects3dvn.cpp
 	static const char *const standins[] = {
 		"windowex.dll", "layeredwindow.dll", "menufocus.dll", "fftgraph.dll", "kagexopt.dll",
-		"extrans.dll", "krmovie.dll", "layereximage.dll", "sys.tpm",
+		"krmovie.dll", "sys.tpm",
 	};
 	for (const char *s : standins)
 	{
@@ -226,6 +230,25 @@ static const char TVP3dvnPrelude[] =
 	"	return %[ x:0, y:0, w:w, h:h, primary:true, monitor:%[ x:0, y:0, w:w, h:h ], work:%[ x:0, y:0, w:w, h:h ] ]; }\n"
 	"if(typeof System.getDisplayMonitors == 'undefined') System.getDisplayMonitors = function() { return [ tvp3dvnMonitor() ]; };\n"
 	"if(typeof System.getMonitorInfo == 'undefined') System.getMonitorInfo = function() { return tvp3dvnMonitor(); };\n"
+	"// 3DVN's start request: 3dvn-start.ks in the save folder (written by 3DVN to continue one\n"
+	"// of its saves here; it removes the file when the engine exits) runs once the game waits\n"
+	"// on its first screen (title) for the player\n"
+	"if(Storages.isExistentStorage(System.dataPath + '3dvn-start.ks'))\n"
+	"{\n"
+	"	global.tvp3dvnStart = new Timer(function() {\n"
+	"		try {\n"
+	"			if(typeof global.kag == 'undefined' || global.kag === null || !isvalid global.kag) return;\n"
+	"			var c = kag.conductor;\n"
+	"			if(c === void || c.status != c.mStop) return;\n"
+	"			if(c.curStorage == '' || Storages.extractStorageName(c.curStorage) != 'title.ks') return;\n"
+	"			tvp3dvnStart.enabled = false;\n"
+	"			Debug.message('(3DVN) start request: ' + System.dataPath + '3dvn-start.ks');\n"
+	"			kag.process(System.dataPath + '3dvn-start.ks', '*start');\n"
+	"		} catch(e) { tvp3dvnStart.enabled = false; Debug.message('(3DVN) start request failed: ' + e.message); }\n"
+	"	}, '');\n"
+	"	tvp3dvnStart.interval = 500;\n"
+	"	tvp3dvnStart.enabled = true;\n"
+	"}\n"
 	"{\n"
 	"}\n";
 

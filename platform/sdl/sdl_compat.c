@@ -1850,6 +1850,23 @@ int vn_desktop_mode(void)
 	return desktop;
 }
 
+#if !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__)
+/* PC: hide the windows while another program (the KiriKiri engine) runs, show them after. */
+void vn_hide_windows(int hidden)
+{
+	for (int i = 0; i < 2; ++i) {
+		if (outputs[i].window == NULL) continue;
+		if (hidden) {
+			SDL_HideWindow(outputs[i].window);
+		} else {
+			SDL_ShowWindow(outputs[i].window);
+			SDL_RaiseWindow(outputs[i].window);
+		}
+	}
+	if (!hidden) touch_held = 0;
+}
+#endif
+
 int vn_layout_changed(void)
 {
 	int changed = layout_changed;

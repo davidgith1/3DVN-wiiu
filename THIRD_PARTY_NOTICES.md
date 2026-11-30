@@ -35,6 +35,12 @@ licenses. No game content is included anywhere in this repository or its release
   Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org).
   All rights reserved.
 
+## KiriKiri engine (`kirikiri-engine` branch, PC and Android)
+
+- **pl_mpeg** (`third_party/pl_mpeg/pl_mpeg.h`, by Dominic Szablewski; MPEG-1 video and MP2
+  audio for KiriKiri games' movies, compiled into the engine): MIT license (text in
+  `third_party/pl_mpeg/README.md`). No FFmpeg is used.
+
 ## PSP build (`psp-port` branch)
 
 Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licenses/` folder
@@ -79,6 +85,22 @@ Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licen
 
 - **pyftpdlib** 2.0.1 (MIT), installed by its Dockerfile when you build the image, on the
   official Python image (PSF license). Neither is included in this repository.
+
+## KiriKiri engine: built-in extrans and layerExImage (`platform/kirikiri/src/Effects3dvn.cpp`)
+
+- Ported from the **extrans** plugin of KiriKiri 2 (`src/plugins/win32/extrans/` in
+  <https://github.com/krkrz/krkr2>), Copyright (C) W.Dee <dee@kikyou.info>, and the
+  **layerExImage** plugin (`src/plugins/win32/layerExImage/`, by Go Watanabe), both under the
+  KiriKiri 2 license: a dual license, the KiriKiri license (free for any use; copyright notices
+  must be kept) or the GNU GPL, at the user's choice. Used here under the KiriKiri license.
+- layerExImage contains code from **CxImage** 7.0.2, Copyright (C) 2001 - 2011, Davide
+  Pizzolato; original CImage and CImageIterator implementation Copyright (C) 1995, Alejandro
+  Aguilar Sierra. CxImage license: permission is granted to use, copy, modify, and distribute
+  this source code, or portions hereof, for any purpose, including commercial applications,
+  freely and without fee, subject to: 1. the origin of this software must not be
+  misrepresented; 2. altered source versions must be plainly marked as such (the 3DVN file is
+  altered: ported into the engine); 3. this notice may not be removed or altered from any
+  source distribution. Provided "as is", without warranty of any kind.
 
 ## zlib license (SDL2, SDL2_ttf, zlib, libctru, citro2d, citro3d, wut)
 

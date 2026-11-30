@@ -2,6 +2,7 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include <dirent.h>
+#include <unistd.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stddef.h>
@@ -28,6 +29,8 @@
 #include "pack.h"
 #include "ftp.h"
 #include "savefile.h"
+#include "kirikiri.h"
+#include "kirikiri_bridge.h"
 #ifndef VN_SDL   /* 3DS: no boot.log (the SDL platform layer's) */
 #define vn_log(...) ((void)0)
 #define vn_debug(...) ((void)0)
@@ -142,7 +145,7 @@ typedef enum {
 
 typedef enum { MODE_SELECT, MODE_TITLE, MODE_PLAY, MODE_ERROR } Mode;
 typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDINGS, TITLE_GUIDE, TITLE_SYNC,
-	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER } TitleItem;
+	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT } TitleItem;
 typedef enum {
 	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY
 } Wait;
@@ -157,6 +160,15 @@ static float select_top(void), select_pitch(void);
 static int start_requested;    /* acts like START on the next frame */
 static char game_names[MAX_GAMES][64];
 static char game_titles[MAX_GAMES][64];   /* "title" from each game's game.3vc, or empty */
+/* KiriKiri games (PC): a folder with a KiriKiri game, played in the KiriKiri engine (a
+   separate program, see kirikiri.h). 3DVN shows its menu for it: play, endings, guide.
+   games/<name>.kirikiri.txt (optional) has lines "title ...", "args ..." (engine options,
+   e.g. -realfontscale=1.17) and "guide <name>" (games/<name>.txt is the guide); for saves
+   (KiriKiri save sync, below): "converted <name>", "savename <prefix>", "saves <folder>". */
+static unsigned char game_is_kirikiri[MAX_GAMES];
+static int kirikiri_game;      /* the chosen game is a KiriKiri game */
+static int kirikiri_playing;   /* the engine runs (3DVN's window is hidden meanwhile) */
+static char *kirikiri_system_save;   /* its system save (the "sf" flags) as text, or NULL */
 /* The folder each listed game is in: GAMES_DIR, or one of the extra folders in VN_GAMES_DIRS
    ("dir1;dir2": Android's USB drives and SD cards). Saves and settings stay under ROOT_DIR. */
 static char game_bases[MAX_GAMES][200];
@@ -437,6 +449,8 @@ static int autosync_resume_written;   /* the next auto sync uploads the resume w
 static int autosync_resume_ended;     /* the story ended: the next auto sync retires the server's resume */
 static void draw_sync_top(void);
 static void sync_open(void);
+static int kirikiri_import_sources(char folders[][400], int max);
+static void kirikiri_import_open(int source);
 static void draw_guide_top(void);
 static void close_panel(void);
 
@@ -594,7 +608,9 @@ static void clock_battery_text(char *out, size_t size)
        Sora - good ending = g_0a g_10
    An ending counts as seen when any of the globals after "=" is non-zero. When a story
    ends ("stop", or a "return" with nothing to return to) the engine itself sets
-   g_end_<chapter file>, e.g. g_end_gm04, so games without their own flags can use that. */
+   g_end_<chapter file>, e.g. g_end_gm04, so games without their own flags can use that.
+   A KiriKiri game's names are flags in its system save (see kirikiri_flag_seen):
+       Kanon - good end = kanon_clear gked.trail_p154 */
 #define MAX_ENDINGS 40
 #define ENDING_VARS 6
 typedef struct {
@@ -629,7 +645,7 @@ static void endings_parse(const char *text)
 		ending->var_count = 0;
 		for (char *word = strtok(equals + 1, " \t\r,|"); word != NULL && ending->var_count < ENDING_VARS;
 			word = strtok(NULL, " \t\r,|")) {
-			if (is_global_name(word)) {
+			if (is_global_name(word) || kirikiri_game) {
 				snprintf(ending->vars[ending->var_count++], GS_NAME_LEN, "%s", word);
 			}
 		}
@@ -664,8 +680,22 @@ static void endings_load(void)
 	free(text);
 }
 
+/* KiriKiri: a flag is a number in the system save's sflags (KAG's "sf"): "kanon_clear" is
+   sf.kanon_clear; "gked.trail_p154" counts the times label *p154 of gked.ks was passed. */
+static int kirikiri_flag_seen(const char *name)
+{
+	double value = 0.0;
+	return kirikiri_save_number(kirikiri_system_save, name, &value) && value != 0.0;
+}
+
 static int ending_seen(const Ending *ending)
 {
+	if (kirikiri_game) {
+		for (int v = 0; v < ending->var_count; ++v) {
+			if (kirikiri_flag_seen(ending->vars[v])) return 1;
+		}
+		return 0;
+	}
 	for (int v = 0; v < ending->var_count; ++v) {
 		for (int g = 0; g < global_count; ++g) {
 			if (globals[g].number != 0 && strcmp(globals[g].name, ending->vars[v]) == 0) return 1;
@@ -1544,6 +1574,28 @@ static void play_audio_event(const GsEvent *e, int is_music)
 
 static void scan_games_in(const char *base);
 
+/* A line "<key> <value>" of games/<name>.kirikiri.txt (next to the KiriKiri game's folder). */
+static int kirikiri_setting(const char *base, const char *name, const char *key, char *out, size_t size)
+{
+	char path[400], line[512];
+	size_t key_length = strlen(key);
+	snprintf(path, sizeof(path), "%s/%s.kirikiri.txt", base, name);
+	FILE *file = vn_open_file(path, "rb");
+	if (file == NULL) return 0;
+	int found = 0;
+	while (!found && fgets(line, sizeof(line), file) != NULL) {
+		if (strncmp(line, key, key_length) != 0 || (line[key_length] != ' ' && line[key_length] != '\t')) continue;
+		char *value = line + key_length;
+		while (*value == ' ' || *value == '\t') ++value;
+		size_t end = strlen(value);
+		while (end > 0 && (value[end - 1] == '\r' || value[end - 1] == '\n' || value[end - 1] == ' ')) value[--end] = '\0';
+		snprintf(out, size, "%s", value);
+		found = 1;
+	}
+	fclose(file);
+	return found;
+}
+
 static void scan_games(void)
 {
 	game_count = 0;
@@ -1564,6 +1616,14 @@ static void scan_games(void)
 	for (int i = 0; i < game_count; ++i) {
 		char config_text[2048], path[320];
 		int length = -1;
+		if (game_is_kirikiri[i]) {   /* its title (or folder name), marked as played in KiriKiri */
+			char title[48];
+			if (!kirikiri_setting(game_bases[i], game_names[i], "title", title, sizeof(title))) {
+				snprintf(title, sizeof(title), "%s", game_names[i]);
+			}
+			snprintf(game_titles[i], sizeof(game_titles[0]), "%s (KiriKiri)", title);
+			continue;
+		}
 		snprintf(path, sizeof(path), "%s/%s/game.3vc", game_bases[i], game_names[i]);
 		FILE *file = fopen(path, "rb");
 		if (file != NULL) {
@@ -1618,16 +1678,27 @@ static void scan_games_in(const char *base)
 			int listed = 0;
 			for (int i = 0; i < game_count; ++i) listed |= !strcmp(game_names[i], name);
 			if (!listed) {
+				game_is_kirikiri[game_count] = 0;
 				snprintf(game_bases[game_count], sizeof(game_bases[0]), "%s", base);
 				snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", name);
 			}
 			continue;
 		}
 		snprintf(path, sizeof(path), "%s/%s/" SCRIPT_FILE, base, entry->d_name);
-		if (stat(path, &info) == 0) {
+		int kirikiri = 0;
+		if (stat(path, &info) != 0) {
+#ifdef VN_KIRIKIRI
+			char target[400];
+			snprintf(path, sizeof(path), "%s/%s", base, entry->d_name);
+			kirikiri = kirikiri_game_target(path, target, sizeof(target));
+#endif
+			if (!kirikiri) continue;
+		}
+		{
 			int listed = 0;
 			for (int i = 0; i < game_count; ++i) listed |= !strcmp(game_names[i], entry->d_name);
 			if (!listed) {
+				game_is_kirikiri[game_count] = (unsigned char)kirikiri;
 				snprintf(game_bases[game_count], sizeof(game_bases[0]), "%s", base);
 				snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", entry->d_name);
 			}
@@ -2436,6 +2507,139 @@ static int switch_script(const char *name)
 	return 1;
 }
 
+/* ---------- KiriKiri games ---------- */
+
+/* Where the engine keeps the game's saves: <saves>/kirikiri/<name>/, for every KiriKiri
+   game (one place, synced). A Windows install's own savedata/ folder is not used in place:
+   Import saves copies from it. Absolute. */
+static void kirikiri_datapath(char *out, size_t size)
+{
+	char path[400];
+	mkdir(ROOT_DIR, 0777);
+	mkdir(SAVES_DIR, 0777);
+	mkdir(SAVES_DIR "/kirikiri", 0777);
+	snprintf(path, sizeof(path), SAVES_DIR "/kirikiri/%s", game_name);
+	mkdir(path, 0777);
+	char here[300] = "";
+	if (path[0] != '/' && getcwd(here, sizeof(here)) != NULL) {
+		snprintf(out, size, "%s/%s/", here, path[0] == '.' && path[1] == '/' ? path + 2 : path);
+	} else {
+		snprintf(out, size, "%s/", path);
+	}
+}
+
+/* Reads the game's system save (<dataName>su.ksd: KAG's sflags) for the endings checklist.
+   Its file name prefix is the game's own: the newest *su.ksd in the save folder. */
+static void kirikiri_load_system_save(void)
+{
+	free(kirikiri_system_save);
+	kirikiri_system_save = NULL;
+	char folder[400], best[700] = "";
+	kirikiri_datapath(folder, sizeof(folder));
+	DIR *dir = opendir(folder);
+	if (dir == NULL) return;
+	struct dirent *entry;
+	time_t newest = 0;
+	while ((entry = readdir(dir)) != NULL) {
+		size_t length = strlen(entry->d_name);
+		if (length < 6 || strcasecmp(entry->d_name + length - 6, "su.ksd") != 0) continue;
+		char path[700];
+		struct stat info;
+		snprintf(path, sizeof(path), "%s%s", folder, entry->d_name);
+		if (stat(path, &info) == 0 && (best[0] == '\0' || info.st_mtime > newest)) {
+			newest = info.st_mtime;
+			snprintf(best, sizeof(best), "%s", path);
+		}
+	}
+	closedir(dir);
+	if (best[0] != '\0') kirikiri_system_save = kirikiri_read_save(best);
+}
+
+/* The KiriKiri game's menu in 3DVN (the title screen's place): play, endings, guide. */
+static void start_kirikiri_menu(void)
+{
+	config_defaults(&config);
+	set_game_font("");
+	char title[48];
+	if (kirikiri_setting(games_dir, game_name, "title", title, sizeof(title))) {
+		snprintf(config.title, sizeof(config.title), "%s", title);
+	}
+	extras_available = 0;
+	endings_load();
+	kirikiri_load_system_save();
+	guide_find();
+	char guide[64];
+	if (guide_file[0] == '\0' && kirikiri_setting(games_dir, game_name, "guide", guide, sizeof(guide))) {
+		snprintf(guide_file, sizeof(guide_file), "%s/%s.txt", games_dir, guide);
+		FILE *file = vn_open_file(guide_file, "rb");
+		if (file != NULL) fclose(file);
+		else guide_file[0] = '\0';
+	}
+	panel = panel_return = PANEL_NONE;
+	ui_hidden = 0;
+	waiting = PLAY_NONE;
+	build_title_items();
+	mode = MODE_TITLE;
+}
+
+static void kirikiri_sync_begin(int then_play);
+static void kirikiri_start_request_done(void);
+
+/* Play: the KiriKiri engine on the game, in its own window; 3DVN waits, hidden. With auto
+   sync on, the game's saves are synced first (and again when the engine exits). */
+static void launch_kirikiri(void);
+static void play_kirikiri(void)
+{
+	if (sync_configured()) {
+		kirikiri_sync_begin(1);
+		return;
+	}
+	launch_kirikiri();
+}
+
+static void launch_kirikiri(void)
+{
+#ifdef VN_KIRIKIRI
+	char target[400], datapath[400], args[256] = "", error[160];
+	if (!kirikiri_game_target(game_dir, target, sizeof(target))) {
+		snprintf(notice, sizeof(notice), "No KiriKiri game in %.60s", game_dir);
+		return;
+	}
+	kirikiri_datapath(datapath, sizeof(datapath));
+	kirikiri_setting(games_dir, game_name, "args", args, sizeof(args));
+	if (!kirikiri_launch(target, datapath, args, error, sizeof(error))) {
+		snprintf(notice, sizeof(notice), "%.90s", error);
+		return;
+	}
+	audio_stop_music(0.0f);
+	audio_stop_sfx();
+	kirikiri_playing = 1;
+	vn_hide_windows(1);
+#else
+	snprintf(notice, sizeof(notice), "KiriKiri games play on PC");
+#endif
+}
+
+/* Each frame while the engine runs: 1 (nothing else to do). Once it exits: back to the menu. */
+static int kirikiri_wait(void)
+{
+	if (!kirikiri_playing) return 0;
+	int status = 0;
+	if (kirikiri_running(&status)) {
+		svcSleepThread(100 * 1000000LL);
+		return 1;
+	}
+	kirikiri_playing = 0;
+#ifdef VN_KIRIKIRI
+	vn_hide_windows(0);
+#endif
+	kirikiri_load_system_save();   /* endings seen meanwhile */
+	kirikiri_start_request_done();
+	if (status != 0) snprintf(notice, sizeof(notice), "The KiriKiri engine stopped (%d)", status);
+	if (sync_configured()) kirikiri_sync_begin(0);   /* the saves made meanwhile */
+	return 0;
+}
+
 static void start_game(const char *name)
 {
 	extras_mode = 0;
@@ -2457,6 +2661,15 @@ static void start_game(const char *name)
 		if (!strcmp(game_names[i], name)) snprintf(games_dir, sizeof(games_dir), "%s", game_bases[i]);
 	}
 	snprintf(game_dir, sizeof(game_dir), "%s/%s", games_dir, name);
+	kirikiri_game = 0;
+	for (int i = 0; i < game_count; ++i) {
+		if (!strcmp(game_names[i], name)) kirikiri_game = game_is_kirikiri[i];
+	}
+	if (kirikiri_game) {
+		pack_close();
+		start_kirikiri_menu();
+		return;
+	}
 	{
 		/* games/<name>.3vp: the game's archive. A folder games/<name>/ next to it holds
 		   override files (patches, mods) that replace the archived ones. */
@@ -2510,6 +2723,15 @@ static void start_game(const char *name)
 static void build_title_items(void)
 {
 	title_count = 0;
+	if (kirikiri_game) {
+		title_items[title_count++] = TITLE_KIRIKIRI;
+		if (ending_count > 0) title_items[title_count++] = TITLE_ENDINGS;
+		if (guide_file[0] != '\0') title_items[title_count++] = TITLE_GUIDE;
+		title_items[title_count++] = TITLE_SYNC;
+		if (kirikiri_import_sources(NULL, 0) > 0) title_items[title_count++] = TITLE_KIRIKIRI_IMPORT;
+		title_cursor = 0;
+		return;
+	}
 	/* Continue: a resume here, or one perhaps on the server (auto sync) */
 	if (resume_exists() || sync_configured()) title_items[title_count++] = TITLE_CONTINUE;
 	title_items[title_count++] = TITLE_START;
@@ -4145,6 +4367,8 @@ static const char *title_item_label(int item)
 	case TITLE_GUIDE: return config.labels[LABEL_GUIDE];
 	case TITLE_SYNC: return config.labels[LABEL_SYNC];
 	case TITLE_CONTINUE: return "Continue";
+	case TITLE_KIRIKIRI: return "Play (KiriKiri)";
+	case TITLE_KIRIKIRI_IMPORT: return "Import saves";
 	case TITLE_WAIT: return "Checking the server...";
 	case TITLE_HERE: return continue_here_label;
 	case TITLE_SERVER: return continue_server_label;
@@ -4379,6 +4603,8 @@ static void draw_top(C3D_RenderTarget *target)
 			draw_endings_top();
 		} else if (panel == PANEL_SYNC) {
 			draw_sync_top();
+		} else if (panel == PANEL_GUIDE) {
+			draw_guide_top();
 		} else {
 			draw_title_menu();
 		}
@@ -5439,12 +5665,22 @@ typedef struct {
 	long long local_time, remote_time;
 	unsigned char *remote;
 	size_t remote_size;
+	char file[64];   /* a KiriKiri game's: the save file's name (slot: its number, or KSYNC_BRIDGE) */
 } SyncItem;
 
 static int sync_step, sync_cursor, sync_work, sync_wait;
 static char sync_address[64], sync_user[48], sync_password[64], sync_folder[64] = "/3dvn";
 static char sync_message[220];
-static SyncItem sync_items[SAVE_SLOTS + 1];   /* the slots and the resume */
+#define SYNC_ITEMS_MAX 128   /* 3DVN: the slots and the resume; KiriKiri: its save files */
+static SyncItem sync_items[SYNC_ITEMS_MAX > SAVE_SLOTS + 1 ? SYNC_ITEMS_MAX : SAVE_SLOTS + 1];
+/* A KiriKiri game (see "KiriKiri save sync" below): its save folder against the server's
+   /3dvn/kirikiri/<name>/, or Import saves (ksync_import >= 0: against a folder on this
+   computer). The bridge row: its newest save against the converted game's resume. */
+#define KSYNC_BRIDGE (-100)
+static int ksync_import = -1, ksync_import_count, ksync_then_play;
+static void sync_start(int work, const char *message);
+static void open_panel(Panel which);
+static char ksync_source[400], ksync_prefix[64];
 static int sync_item_count, sync_differ;
 static const char *const sync_keys[SYNC_KEYS] = {"1", "2", "3", "Delete", "4", "5", "6", ".", "7", "8", "9", ":",
 	"Back", "0", "Connect"};
@@ -5514,6 +5750,8 @@ static void sync_open(void)
 	sync_cursor = 14;   /* Connect */
 	sync_work = WORK_NONE;
 	sync_message[0] = '\0';
+	ksync_import = -1;
+	ksync_then_play = 0;
 }
 
 static unsigned char *read_local(const char *path, size_t *size)
@@ -5784,9 +6022,617 @@ static int in_listing(const char *listing, const char *line)
 	return 0;
 }
 
+/* ---- KiriKiri save sync (platform/kirikiri/README.md, "Save sync") ----
+   A KiriKiri game's save folder (kirikiri_datapath) against the server's
+   /3dvn/kirikiri/<name>/, file by file: slots whole, the newer one by the time stored in it;
+   the system flags (<prefix>su.ksd: endings, read marks) merged both ways; the settings
+   (<prefix>sc.ksd) keep each side's own and take the bookmark entries of the slots that came
+   from the other side. Import saves is the same review against a folder on this computer
+   (a Windows install's savedata/, Kirikiri SDL2's own folder): its slots are copied in, the
+   flags merged; the source is only read.
+   The bridge row, for a game with "converted <name>" in its .kirikiri.txt (the 3DVN
+   conversion, in the game list too): the newest KiriKiri save against the converted game's
+   resume (here and on the server). KiriKiri newer: a 3DVN resume is made at the same line
+   (Continue there, on any console, after its sync). 3DVN newer: a start request
+   (3dvn-start.ks in the save folder) makes the engine continue there on the next Play. */
+static void ksync_local_path(const char *name, char *out, size_t size)
+{
+	char folder[400];
+	kirikiri_datapath(folder, sizeof(folder));   /* ends with '/' */
+	snprintf(out, size, "%s%s", folder, name);
+}
+
+static void ksync_remote_path(const char *name, char *out, size_t size)
+{
+	snprintf(out, size, "%s/kirikiri/%s/%s", sync_folder, game_name, name);
+}
+
+static TjsValue *ksync_parse(const unsigned char *data, size_t size)
+{
+	char *text = data != NULL ? kirikiri_decode_save(data, size) : NULL;
+	TjsValue *tree = tjs_parse(text);
+	free(text);
+	return tree;
+}
+
+static SyncItem *ksync_item(const char *file, int number)
+{
+	for (int i = 0; i < sync_item_count; ++i) {
+		if (!strcmp(sync_items[i].file, file)) return &sync_items[i];
+	}
+	if (sync_item_count >= SYNC_ITEMS_MAX) return NULL;
+	SyncItem *item = &sync_items[sync_item_count++];
+	memset(item, 0, sizeof(*item));
+	item->slot = number;
+	snprintf(item->file, sizeof(item->file), "%s", file);
+	return item;
+}
+
+/* The other side's file: from the server, or the import folder. 0 on success. */
+static int ksync_get(FtpConn *ftp, const char *name, unsigned char **data, size_t *size)
+{
+	char path[600];
+	if (ftp == NULL) {
+		snprintf(path, sizeof(path), "%s/%s", ksync_source, name);
+		*data = kirikiri_read_file(path, size);
+		return *data != NULL ? 0 : -1;
+	}
+	ksync_remote_path(name, path, sizeof(path));
+	return ftp_get(ftp, path, data, size);
+}
+
+/* The game's conversion: its name and folder (or .3vp archive's folder), 1 if listed. */
+static int bridge_converted(char *name, size_t name_size, char *dir, size_t dir_size)
+{
+	if (!kirikiri_setting(games_dir, game_name, "converted", name, name_size)) return 0;
+	for (int i = 0; i < game_count; ++i) {
+		if (!strcmp(game_names[i], name) && !game_is_kirikiri[i]) {
+			snprintf(dir, dir_size, "%s/%s", game_bases[i], name);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static char *bridge_load(const char *name, void *context)
+{
+	char path[600];
+	size_t size;
+	if (strstr(name, "..") != NULL || name[0] == '/') return NULL;
+	snprintf(path, sizeof(path), "%s/%s", (const char *)context, name);
+	return (char *)read_file(path, &size);
+}
+
+/* A chapter of the converted game (folder or .3vp), compiled. */
+static GsProgram *bridge_chapter(const char *dir, const char *chapter)
+{
+	char path[600], error[GS_TEXT_LEN];
+	struct stat info;
+	size_t size;
+	snprintf(path, sizeof(path), "%s" PACK_SUFFIX, dir);
+	int packed = stat(path, &info) == 0 && pack_open(path, dir, stat(dir, &info) == 0 && S_ISDIR(info.st_mode));
+	snprintf(path, sizeof(path), "%s/%s.3vs", dir, chapter);
+	char *source = (char *)read_file(path, &size);
+	GsProgram *program = source != NULL ? gs_compile_ex(source, bridge_load, (void *)dir, error, sizeof(error)) : NULL;
+	if (source != NULL && program == NULL) vn_log("bridge: %s: %s", chapter, error);
+	free(source);
+	if (packed) pack_close();
+	return program;
+}
+
+/* The KiriKiri game's scenario file (a prepared folder: scenario/<storage>), as text. */
+static char *bridge_scenario(const char *storage)
+{
+	char path[600];
+	size_t size = 0;
+	if (strchr(storage, '/') != NULL || strstr(storage, "..") != NULL) return NULL;
+	snprintf(path, sizeof(path), "%s/scenario/%s", game_dir, storage);
+	unsigned char *data = kirikiri_read_file(path, &size);
+	char *text = data != NULL ? kirikiri_decode_save(data, size) : NULL;
+	free(data);
+	return text;
+}
+
+static long long bridge_consumed(void)
+{
+	char path[600];
+	long long when = 0;
+	ksync_local_path("3dvn-bridge.txt", path, sizeof(path));
+	FILE *file = fopen(path, "rb");
+	if (file != NULL) {
+		if (fscanf(file, "%lld", &when) != 1) when = 0;
+		fclose(file);
+	}
+	return when;
+}
+
+/* The bridge row: the newest KiriKiri save (here or on the server) against the converted
+   game's resume. */
+static void bridge_scan(FtpConn *ftp)
+{
+	char name[64], dir[300], path[600];
+	if (ftp == NULL || !bridge_converted(name, sizeof(name), dir, sizeof(dir))) return;
+	long long kirikiri = 0;
+	for (int i = 0; i < sync_item_count; ++i) {
+		if (sync_items[i].local_time > kirikiri) kirikiri = sync_items[i].local_time;
+		if (sync_items[i].remote_time > kirikiri) kirikiri = sync_items[i].remote_time;
+	}
+	size_t local_size = 0, remote_size = 0;
+	snprintf(path, sizeof(path), SAVES_DIR "/%s_resume" SAVE_EXT, name);
+	unsigned char *local = read_local(path, &local_size), *remote = NULL;
+	snprintf(path, sizeof(path), "%s/saves/%s_resume" SAVE_EXT, sync_folder, name);
+	if (ftp_get(ftp, path, &remote, &remote_size) != 0) remote = NULL;
+	long long here = save_data_time(local, local_size), there = save_data_time(remote, remote_size);
+	SyncItem *item = ksync_item("3DVN", KSYNC_BRIDGE);
+	if (item == NULL) {
+		free(local);
+		free(remote);
+		return;
+	}
+	item->local_time = kirikiri;
+	item->remote_time = here > there ? here : there;
+	if (here > there) {   /* the newer resume, for a start request */
+		free(remote);
+		item->remote = local;
+		item->remote_size = local_size;
+	} else {
+		free(local);
+		item->remote = remote;
+		item->remote_size = remote_size;
+	}
+	long long resume = item->remote_time > bridge_consumed() ? item->remote_time : 0;   /* not used up yet */
+	if (kirikiri > item->remote_time) item->status = SYNC_LOCAL_NEWER;
+	else if (resume > kirikiri && item->remote != NULL) item->status = SYNC_REMOTE_NEWER;
+	else item->status = SYNC_SAME;
+	if (item->status != SYNC_SAME) ++sync_differ;
+}
+
+/* KiriKiri -> 3DVN: the newest slot here as the converted game's resume (here and on the
+   server). 1 done; else 0 and why. */
+static int bridge_to_3dvn(FtpConn *ftp, char *why, size_t why_size)
+{
+	char name[64], dir[300], folder[400], path[600], storage[64], label[64];
+	static KirikiriFolder here;
+	if (!bridge_converted(name, sizeof(name), dir, sizeof(dir))) return 0;
+	kirikiri_datapath(folder, sizeof(folder));
+	kirikiri_folder_scan(folder, ksync_prefix, &here);
+	const KirikiriFile *newest = NULL;
+	for (int i = 0; i < here.count; ++i) {
+		if (here.files[i].kind == KIRIKIRI_FILE_SLOT && (newest == NULL || here.files[i].time > newest->time)) newest = &here.files[i];
+	}
+	if (newest == NULL) return 0;
+	size_t size = 0;
+	snprintf(path, sizeof(path), "%s%s", folder, newest->name);
+	unsigned char *data = kirikiri_read_file(path, &size);
+	TjsValue *slot = ksync_parse(data, size);
+	free(data);
+	int line = 0, ok = 0;
+	char *ks = NULL;
+	GsProgram *chapter = NULL;
+	SaveData *save = calloc(2, sizeof(SaveData)), *previous = save != NULL ? save + 1 : NULL;
+	if (!kirikiri_slot_position(slot, storage, sizeof(storage), label, sizeof(label), &line)) {
+		snprintf(why, why_size, "%s: no position in it", newest->name);
+	} else if ((ks = bridge_scenario(storage)) == NULL) {
+		snprintf(why, why_size, "scenario/%s not in the game folder", storage);
+	} else {
+		char chapter_name[80];
+		snprintf(chapter_name, sizeof(chapter_name), "ch/%.*s", (int)strcspn(storage, "."), storage);
+		chapter = bridge_chapter(dir, chapter_name);
+		int pc = chapter != NULL ? kirikiri_find_in_program(chapter, ks, label, line) : -1;
+		/* the 3DVN side's own variables (adult scenes or not) from its resume */
+		snprintf(path, sizeof(path), SAVES_DIR "/%s_resume" SAVE_EXT, name);
+		size_t old_size = 0;
+		unsigned char *old = read_local(path, &old_size);
+		int has_previous = old != NULL && previous != NULL && save_decode(old, old_size, previous);
+		free(old);
+		if (chapter == NULL) {
+			snprintf(why, why_size, "%s is not in %s", chapter_name, name);
+		} else if (pc < 0) {
+			snprintf(why, why_size, "%s %s not found in %s", storage, label, chapter_name);
+		} else if (save != NULL && kirikiri_build_save(chapter, chapter_name, pc, slot, has_previous ? &previous->state : NULL,
+			newest->time, 0, save)) {
+			/* script fingerprint 0: 3DVN finds the line by its text when it loads it */
+			size_t cap = SAVE_FILE_SIZE + (size_t)(GS_MAX_VARS - SAVE_FILE_VARS) * (GS_NAME_LEN + GS_STR_LEN + 8) + 8;
+			unsigned char *encoded = malloc(cap);
+			if (encoded != NULL) {
+				save_encode(save, encoded);
+				size_t total = SAVE_FILE_SIZE;
+				if (save->state.var_count > SAVE_FILE_VARS) {
+					unsigned char loop[GS_BGLOOP_SAVE_SIZE];
+					GsBgLoop none = {0};
+					gs_bgloop_encode(&none, loop);   /* the variables block follows the loop block */
+					memcpy(encoded + total, loop, sizeof(loop));
+					total += sizeof(loop);
+					total += save_encode_vars(save, encoded + total, cap - total);
+				}
+				snprintf(path, sizeof(path), SAVES_DIR "/%s_resume" SAVE_EXT, name);
+				ok = write_local(path, encoded, total) == 0;
+				snprintf(path, sizeof(path), "%s/saves/%s_resume" SAVE_EXT, sync_folder, name);
+				if (ok && ftp != NULL) {
+					snprintf(folder, sizeof(folder), "%s/saves", sync_folder);
+					ftp_mkdir(ftp, folder);
+					ok = ftp_put(ftp, path, encoded, total) == 0;
+				}
+				if (!ok) snprintf(why, why_size, "could not write the 3DVN resume");
+				vn_log("bridge: %s %s %s -> %s pc %d \"%.40s\"", newest->name, storage, label, chapter_name, pc, save->event.text);
+				free(encoded);
+			}
+		}
+	}
+	free(save);
+	gs_free(chapter);
+	free(ks);
+	tjs_free(slot);
+	return ok;
+}
+
+/* 3DVN -> KiriKiri: a start request from the converted game's resume (the bridge row's
+   data): KiriKiri continues at the label before its line on the next Play. */
+static int bridge_to_kirikiri(const unsigned char *data, size_t size, long long when, char *why, size_t why_size)
+{
+	char name[64], dir[300], storage[80], label[64], path[600];
+	SaveData *save = malloc(sizeof(*save));
+	if (save == NULL || !bridge_converted(name, sizeof(name), dir, sizeof(dir)) || !save_decode(data, size, save)) {
+		free(save);
+		return 0;
+	}
+	const char *script = gs_variable_text(&save->state, "_script");
+	const char *stem = script != NULL ? strrchr(script, '/') : NULL;
+	stem = stem != NULL ? stem + 1 : script;
+	int ok = 0, line = 0;
+	char *ks = NULL;
+	if (stem == NULL || stem[0] == '\0') {
+		snprintf(why, why_size, "the 3DVN resume is not in a chapter");
+	} else {
+		snprintf(storage, sizeof(storage), "%.60s.ks", stem);
+		ks = bridge_scenario(storage);
+		GsProgram *chapter = ks != NULL ? bridge_chapter(dir, script) : NULL;
+		if (ks == NULL) {
+			snprintf(why, why_size, "scenario/%s not in the game folder", storage);
+		} else if (!kirikiri_find_label(ks, save, chapter, label, sizeof(label), &line)) {
+			snprintf(why, why_size, "the 3DVN line is not in %s", storage);
+		} else {
+			char *start = kirikiri_start_script(ks, storage, label, line, &save->state);
+			size_t file_size = 0;
+			unsigned char *file = start != NULL ? kirikiri_encode_text(start, &file_size) : NULL;
+			ksync_local_path("3dvn-start.ks", path, sizeof(path));
+			ok = file != NULL && kirikiri_write_file(path, file, file_size) == 0;
+			if (ok) {
+				ksync_local_path("3dvn-bridge.txt", path, sizeof(path));
+				FILE *marker = fopen(path, "wb");
+				if (marker != NULL) {
+					fprintf(marker, "%lld\n", when);   /* this resume is used up */
+					fclose(marker);
+				}
+				vn_log("bridge: 3DVN %s \"%.40s\" -> %s %s", script, save->event.text, storage, label);
+			}
+			free(file);
+			free(start);
+		}
+		gs_free(chapter);
+	}
+	free(ks);
+	free(save);
+	return ok;
+}
+
+/* The engine has exited: the start request (if any) has been used. */
+static void kirikiri_start_request_done(void)
+{
+	char path[600], kept[620];
+	ksync_local_path("3dvn-start.ks", path, sizeof(path));
+	snprintf(kept, sizeof(kept), "%s.bak", path);
+	remove(kept);
+	rename(path, kept);
+}
+
+/* The review's rows: the bridge, then what differs, then by slot */
+static int ksync_order(const void *a, const void *b)
+{
+	const SyncItem *x = a, *y = b;
+	if ((x->slot == KSYNC_BRIDGE) != (y->slot == KSYNC_BRIDGE)) return x->slot == KSYNC_BRIDGE ? -1 : 1;
+	if ((x->status == SYNC_SAME) != (y->status == SYNC_SAME)) return x->status == SYNC_SAME ? 1 : -1;
+	return x->slot != y->slot ? (x->slot < y->slot ? -1 : 1) : strcmp(x->file, y->file);
+}
+
+/* Lists the other side (server or import folder) and compares every save file. */
+static void kirikiri_sync_scan(FtpConn *ftp)
+{
+	static KirikiriFolder here;
+	static char listing[16384];
+	char folder[400], path[600];
+	sync_free_items();
+	sync_differ = 0;
+	listing[0] = '\0';
+	if (ftp == NULL) {   /* Import saves: the folder's files */
+		DIR *source = opendir(ksync_source);
+		struct dirent *entry;
+		size_t used = 0;
+		while (source != NULL && (entry = readdir(source)) != NULL) {
+			size_t length = strlen(entry->d_name);
+			if (used + length + 2 >= sizeof(listing)) break;
+			memcpy(listing + used, entry->d_name, length);
+			used += length;
+			listing[used++] = '\n';
+			listing[used] = '\0';
+		}
+		if (source != NULL) closedir(source);
+	} else {
+		snprintf(folder, sizeof(folder), "%s/kirikiri/%s", sync_folder, game_name);
+		if (ftp_list(ftp, folder, listing, sizeof(listing)) < 0) {
+			snprintf(sync_message, sizeof(sync_message), "%s", ftp->error);
+			ftp_close(ftp);
+			ftp_net_exit();
+			sync_step = SYNC_ADDRESS;
+			return;
+		}
+	}
+	kirikiri_datapath(folder, sizeof(folder));
+	if (ftp != NULL) {   /* the game's save name: from the files here, else the server's */
+		ksync_prefix[0] = '\0';
+		char found[1][64];
+		if (kirikiri_folder_prefixes(folder, found, 1) == 1) snprintf(ksync_prefix, sizeof(ksync_prefix), "%s", found[0]);
+		for (const char *line = listing; ksync_prefix[0] == '\0' && *line; line += strcspn(line, "\n") + (line[strcspn(line, "\n")] != '\0')) {
+			char name[128];
+			snprintf(name, sizeof(name), "%.*s", (int)strcspn(line, "\n"), line);
+			kirikiri_file_prefix(name, ksync_prefix, sizeof(ksync_prefix));
+		}
+	}
+	kirikiri_folder_scan(folder, ksync_prefix, &here);
+	/* the other side's settings: bookmark dates, for games that keep no time in a slot */
+	TjsValue *settings = NULL;
+	{
+		char name[96];
+		unsigned char *data = NULL;
+		size_t size = 0;
+		snprintf(name, sizeof(name), "%ssc.ksd", ksync_prefix);
+		if (ksync_prefix[0] && ksync_get(ftp, name, &data, &size) == 0) settings = ksync_parse(data, size);
+		free(data);
+	}
+	for (int i = 0; i < here.count; ++i) {
+		const KirikiriFile *file = &here.files[i];
+		if (file->kind != KIRIKIRI_FILE_SLOT) continue;
+		SyncItem *item = ksync_item(file->name, file->number);
+		if (item != NULL) item->local_time = file->time;
+	}
+	for (const char *line = listing; *line;) {
+		size_t length = strcspn(line, "\n");
+		char name[128];
+		int number = 0;
+		snprintf(name, sizeof(name), "%.*s", (int)(length < sizeof(name) ? length : sizeof(name) - 1), line);
+		line += length + (line[length] == '\n');
+		if (ksync_prefix[0] == '\0' || kirikiri_file_kind(name, ksync_prefix, &number) != KIRIKIRI_FILE_SLOT) continue;
+		SyncItem *item = ksync_item(name, number);
+		if (item == NULL || ksync_get(ftp, name, &item->remote, &item->remote_size) != 0) continue;
+		char *text = kirikiri_decode_save(item->remote, item->remote_size);
+		TjsValue *slot = tjs_parse(text);
+		item->remote_time = kirikiri_slot_time(slot, settings, number);
+		tjs_free(slot);
+		free(text);
+	}
+	tjs_free(settings);
+	for (int i = 0; i < sync_item_count; ++i) {
+		SyncItem *item = &sync_items[i];
+		size_t size = 0;
+		ksync_local_path(item->file, path, sizeof(path));
+		unsigned char *local = read_local(path, &size);
+		if (local == NULL) item->status = SYNC_REMOTE_ONLY;
+		else if (item->remote == NULL) item->status = SYNC_LOCAL_ONLY;
+		else if (size == item->remote_size && !memcmp(local, item->remote, size)) item->status = SYNC_SAME;
+		else if (item->local_time == item->remote_time) item->status = ftp == NULL ? SYNC_REMOTE_NEWER : SYNC_LOCAL_NEWER;
+		else item->status = item->local_time > item->remote_time ? SYNC_LOCAL_NEWER : SYNC_REMOTE_NEWER;
+		free(local);
+		if (ftp == NULL && item->status == SYNC_LOCAL_ONLY) item->status = SYNC_SAME;   /* kept, not imported */
+		if (item->status != SYNC_SAME) ++sync_differ;
+	}
+	bridge_scan(ftp);
+	if (ftp != NULL) {
+		ftp_close(ftp);
+		ftp_net_exit();
+	}
+	qsort(sync_items, (size_t)sync_item_count, sizeof(sync_items[0]), ksync_order);
+	sync_step = SYNC_REVIEW;
+	int remote = 0, local = 0;
+	for (int i = 0; i < sync_item_count; ++i) {
+		int s = sync_items[i].status;
+		remote += s == SYNC_REMOTE_NEWER || s == SYNC_REMOTE_ONLY;
+		local += s == SYNC_LOCAL_NEWER || s == SYNC_LOCAL_ONLY;
+	}
+	sync_cursor = ftp == NULL ? 0 : remote && !local ? 0 : local && !remote ? 1 : 2;
+	sync_message[0] = '\0';
+	/* nothing to choose between: merge the flags and go on (the sync around Play) */
+	if (ftp != NULL && sync_differ == 0) sync_start(WORK_NEWEST, "Merging the game's flags...");
+}
+
+/* Copies what was chosen, merges the flags and settings both ways. */
+static void kirikiri_sync_apply(int work, FtpConn *ftp)
+{
+	char folder[400], path[600], why[160] = "";
+	if (ftp == NULL) {   /* Import saves */
+		kirikiri_datapath(folder, sizeof(folder));
+		int copied = kirikiri_import(ksync_source, folder, ksync_prefix, sync_message, sizeof(sync_message));
+		if (copied >= 0) {
+			size_t length = strlen(sync_message);
+			snprintf(sync_message + length, sizeof(sync_message) - length, " from %.120s.", ksync_source);
+		}
+		sync_free_items();
+		kirikiri_load_system_save();
+		sync_step = SYNC_DONE;
+		return;
+	}
+	snprintf(folder, sizeof(folder), "%s/kirikiri", sync_folder);
+	ftp_mkdir(ftp, sync_folder);
+	ftp_mkdir(ftp, folder);
+	snprintf(folder, sizeof(folder), "%s/kirikiri/%s", sync_folder, game_name);
+	ftp_mkdir(ftp, folder);
+	int pulled_slots[SYNC_ITEMS_MAX], pushed_slots[SYNC_ITEMS_MAX];
+	int pulled = 0, pushed = 0, failed = 0, merged = 0, bridged = 0;
+	int newest_here = -1, newest_there = -1;
+	long long time_here = -1, time_there = -1;
+	for (int i = 0; i < sync_item_count; ++i) {
+		SyncItem *item = &sync_items[i];
+		int remote_wins = item->status == SYNC_REMOTE_NEWER || item->status == SYNC_REMOTE_ONLY;
+		int pull = item->status != SYNC_SAME && (work == WORK_PULL ? item->remote != NULL : work == WORK_PUSH ? 0 : remote_wins);
+		int push = item->status != SYNC_SAME && (work == WORK_PUSH ? item->status != SYNC_REMOTE_ONLY : work == WORK_PULL ? 0 : !remote_wins);
+		if (item->slot == KSYNC_BRIDGE) continue;   /* after the slots */
+		ksync_local_path(item->file, path, sizeof(path));
+		if (pull) {
+			if (kirikiri_write_file(path, item->remote, item->remote_size) == 0) pulled_slots[pulled++] = item->slot;
+			else ++failed;
+		} else if (push) {
+			size_t size = 0;
+			unsigned char *local = read_local(path, &size);
+			char remote_path[600];
+			ksync_remote_path(item->file, remote_path, sizeof(remote_path));
+			if (local != NULL && ftp_put(ftp, remote_path, local, size) == 0) pushed_slots[pushed++] = item->slot;
+			else ++failed;
+			free(local);
+		}
+		/* each side's newest slot afterwards (G-Senjou's Continue) */
+		long long here = pull ? item->remote_time : item->status == SYNC_REMOTE_ONLY ? -1 : item->local_time;
+		long long there = push ? item->local_time : item->remote != NULL ? item->remote_time : -1;
+		if (here > time_here) time_here = here, newest_here = item->slot;
+		if (there > time_there) time_there = there, newest_there = item->slot;
+	}
+	/* the system flags and the settings, both ways */
+	for (int k = 0; k < 2 && ksync_prefix[0]; ++k) {
+		char name[96], remote_path[600];
+		snprintf(name, sizeof(name), "%s%s", ksync_prefix, k == 0 ? "su.ksd" : "sc.ksd");
+		ksync_local_path(name, path, sizeof(path));
+		ksync_remote_path(name, remote_path, sizeof(remote_path));
+		size_t here_size = 0, there_size = 0, size_here = 0, size_there = 0;
+		unsigned char *here = read_local(path, &here_size), *there = NULL;
+		if (ftp_get(ftp, remote_path, &there, &there_size) != 0) there = NULL, there_size = 0;
+		if (here == NULL) here_size = 0;
+		unsigned char *new_here = NULL, *new_there = NULL;
+		if (k == 0) {
+			new_here = kirikiri_merge_system_file(here, here_size, there, there_size, newest_here, &size_here);
+			new_there = kirikiri_merge_system_file(here, here_size, there, there_size, newest_there, &size_there);
+		} else {
+			if (pulled > 0 || here == NULL) new_here = kirikiri_settings_file(here, here_size, there, there_size, pulled_slots, pulled, &size_here);
+			if (pushed > 0 || there == NULL) new_there = kirikiri_settings_file(there, there_size, here, here_size, pushed_slots, pushed, &size_there);
+		}
+		if (new_here != NULL && (here == NULL || here_size != size_here || memcmp(here, new_here, size_here))) {
+			if (kirikiri_write_file(path, new_here, size_here) == 0) ++merged;
+			else ++failed;
+		}
+		if (new_there != NULL && (there == NULL || there_size != size_there || memcmp(there, new_there, size_there))) {
+			if (ftp_put(ftp, remote_path, new_there, size_there) == 0) ++merged;
+			else ++failed;
+		}
+		free(here);
+		free(there);
+		free(new_here);
+		free(new_there);
+	}
+	for (int i = 0; i < sync_item_count; ++i) {
+		SyncItem *item = &sync_items[i];
+		if (item->slot != KSYNC_BRIDGE || item->status == SYNC_SAME) continue;
+		if (item->status == SYNC_LOCAL_NEWER && work != WORK_PULL) bridged = bridge_to_3dvn(ftp, why, sizeof(why)) ? 1 : -1;
+		if (item->status == SYNC_REMOTE_NEWER && work != WORK_PUSH) {
+			bridged = bridge_to_kirikiri(item->remote, item->remote_size, item->remote_time, why, sizeof(why)) ? 2 : -1;
+		}
+	}
+	ftp_close(ftp);
+	ftp_net_exit();
+	sync_free_items();
+	kirikiri_load_system_save();
+	const char *bridge = bridged == 1 ? " The newest save continues in 3DVN (its resume)."
+		: bridged == 2 ? " KiriKiri continues the 3DVN resume on the next Play." : "";
+	if (failed) {
+		snprintf(sync_message, sizeof(sync_message), "%d save(s) downloaded, %d uploaded, %d failed: %s",
+			pulled, pushed, failed, ftp->error[0] ? ftp->error : "could not write");
+	} else {
+		snprintf(sync_message, sizeof(sync_message), "%s%d save(s) downloaded, %d uploaded%s.%s",
+			pulled + pushed ? "Done: " : "", pulled, pushed, merged ? "; flags and settings merged" : "", bridge);
+	}
+	if (bridged < 0) {
+		size_t length = strlen(sync_message);
+		snprintf(sync_message + length, sizeof(sync_message) - length, " Not carried over to 3DVN / KiriKiri: %s.", why);
+	}
+	sync_step = SYNC_DONE;
+}
+
+/* The sync around Play (then_play: before it; else after the engine exits). */
+static void kirikiri_sync_begin(int then_play)
+{
+	open_panel(PANEL_SYNC);
+	ksync_then_play = then_play;
+	sync_start(WORK_SCAN, then_play ? "Syncing saves before playing..." : "Syncing the saves just made...");
+}
+
+/* Folders with this game's saves to import: the game's own savedata/ (a Windows install),
+   one named in its .kirikiri.txt ("saves FOLDER"), Kirikiri SDL2's shared folder
+   ($VN_KIRIKIRI_IMPORT instead, for tests). The save name in each: ksync_prefix. */
+static int kirikiri_import_source(const char *dir, char *prefix, size_t size)
+{
+	char own[400], named[64];
+	struct stat info;
+	kirikiri_datapath(own, sizeof(own));
+	size_t length = strlen(own);
+	if (length > 1 && own[length - 1] == '/') own[length - 1] = '\0';
+	if (stat(dir, &info) != 0 || !S_ISDIR(info.st_mode) || !strcmp(dir, own)) return 0;
+	if (kirikiri_setting(games_dir, game_name, "savename", named, sizeof(named))) {
+		snprintf(prefix, size, "%s", named);
+	} else if (!kirikiri_pick_prefix(dir, game_dir, prefix, size)) {
+		return 0;
+	}
+	static KirikiriFolder found;
+	if (kirikiri_folder_scan(dir, prefix, &found) <= 0) return 0;
+	return 1;
+}
+
+static int kirikiri_import_sources(char folders[][400], int max)
+{
+	char places[3][400], prefix[64];
+	int count = 0, found = 0;
+	snprintf(places[count++], 400, "%s/savedata", game_dir);
+	if (kirikiri_setting(games_dir, game_name, "saves", places[count], 400)) ++count;
+#ifdef VN_KIRIKIRI
+	const char *chosen = getenv("VN_KIRIKIRI_IMPORT"), *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+	if (chosen != NULL && chosen[0]) snprintf(places[count++], 400, "%s", chosen);
+#ifdef __APPLE__
+	else if (home != NULL) snprintf(places[count++], 400, "%s/Library/Application Support/krkrsdl2", home);
+#else
+	else if (data != NULL && data[0] == '/') snprintf(places[count++], 400, "%s/krkrsdl2", data);
+	else if (home != NULL) snprintf(places[count++], 400, "%s/.local/share/krkrsdl2", home);
+#endif
+	(void)home;
+	(void)data;
+#endif
+	for (int i = 0; i < count; ++i) {
+		if (!kirikiri_import_source(places[i], prefix, sizeof(prefix))) continue;
+		if (folders != NULL && found < max) snprintf(folders[found], 400, "%s", places[i]);
+		++found;
+	}
+	return found;
+}
+
+/* Import saves: the review of one source folder (the next one with `source`). */
+static void kirikiri_import_open(int source)
+{
+	char folders[3][400];
+	int count = kirikiri_import_sources(folders, 3);
+	if (count == 0) {
+		snprintf(notice, sizeof(notice), "No saves of this game to import");
+		return;
+	}
+	if (panel != PANEL_SYNC) open_panel(PANEL_SYNC);
+	ksync_import_count = count;
+	ksync_import = source % count;
+	snprintf(ksync_source, sizeof(ksync_source), "%s", folders[ksync_import]);
+	kirikiri_import_source(ksync_source, ksync_prefix, sizeof(ksync_prefix));
+	kirikiri_sync_scan(NULL);
+}
+
 /* Compares every slot with the server; fills sync_items. */
 static void sync_scan(const FtpConn *connected)
 {
+	if (kirikiri_game) {
+		FtpConn ftp = *connected;
+		kirikiri_sync_scan(&ftp);
+		return;
+	}
 	FtpConn ftp = *connected;
 	sync_free_items();
 	char folder[128];
@@ -5880,6 +6726,10 @@ static void sync_merge_file(FtpConn *ftp, const char *local_path, const char *fo
 static void sync_apply(int work, const FtpConn *connected)
 {
 	FtpConn ftp = *connected;
+	if (kirikiri_game) {
+		kirikiri_sync_apply(work, &ftp);
+		return;
+	}
 	char folder[128];
 	ftp_mkdir(&ftp, sync_folder);
 	snprintf(folder, sizeof(folder), "%s/saves", sync_folder);
@@ -5988,8 +6838,22 @@ static int sync_review_labels(const char **labels, char text[4][48])
 	int pull = 0, push = 0;
 	for (int i = 0; i < sync_item_count; ++i) {
 		int s = sync_items[i].status;
+		if (sync_items[i].slot == KSYNC_BRIDGE) {   /* goes one way only */
+			pull += s == SYNC_REMOTE_NEWER;
+			push += s == SYNC_LOCAL_NEWER;
+			continue;
+		}
 		pull += s != SYNC_SAME && sync_items[i].remote != NULL;
 		push += s != SYNC_SAME && s != SYNC_REMOTE_ONLY;
+	}
+	if (ksync_import >= 0) {
+		int slots = 0;
+		for (int i = 0; i < sync_item_count; ++i) slots += sync_items[i].remote != NULL;
+		snprintf(text[0], 48, "Import %d save(s)", slots);
+		snprintf(text[1], 48, "Another folder to import from");
+		labels[0] = text[0];
+		labels[1] = text[1];
+		return ksync_import_count > 1 ? 2 : 1;
 	}
 	snprintf(text[0], 48, "Pull from server (%d)", pull);
 	snprintf(text[1], 48, "Push to server (%d)", push);
@@ -6046,6 +6910,12 @@ static void sync_input(u32 down, u32 repeat)
 			return;
 		}
 		if (sync_wait > 0) --sync_wait;   /* draw the "working" screen first */
+		if (sync_wait == 0 && sync_work != WORK_NONE && ksync_import >= 0) {   /* Import saves: no network */
+			int work = sync_work;
+			sync_work = WORK_NONE;
+			kirikiri_sync_apply(work, NULL);
+			return;
+		}
 		if (sync_wait == 0 && sync_work != WORK_NONE && sync_connect_start(sync_work)) {
 			sync_work = WORK_NONE;
 		}
@@ -6094,6 +6964,18 @@ static void sync_input(u32 down, u32 repeat)
 			Button buttons[LABEL_COUNT + 2];
 			chosen = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Cancel"), &touch);
 		}
+		if (ksync_import >= 0) {   /* Import saves: import, the next folder, cancel */
+			if (chosen == 0) {
+				sync_start(WORK_PULL, "Importing...");
+			} else if (chosen == 1 && count == 2) {
+				sync_cursor = 0;
+				kirikiri_import_open(ksync_import + 1);
+			} else if (chosen == count) {
+				sync_free_items();
+				close_panel();
+			}
+			return;
+		}
 		if (chosen == 0) sync_start(WORK_PULL, "Downloading from the server...");
 		else if (chosen == 1) sync_start(WORK_PUSH, "Uploading to the server...");
 		else if (chosen == 2) sync_start(WORK_NEWEST, "Syncing...");
@@ -6106,11 +6988,23 @@ static void sync_input(u32 down, u32 repeat)
 		}
 		return;
 	}
+	if (ksync_then_play && !strstr(sync_message, "failed") && !strstr(sync_message, "Not carried")) {
+		close_panel();   /* synced before Play: on to the game (a problem waits to be read) */
+		return;
+	}
 	if (down & (KEY_A | KEY_B | KEY_TOUCH)) close_panel();   /* SYNC_DONE */
 }
 
 static const char *sync_status_text(int status)
 {
+	if (ksync_import >= 0) {   /* Import saves: what importing does to each slot here */
+		switch (status) {
+		case SYNC_LOCAL_NEWER: return "replaces a newer one";
+		case SYNC_REMOTE_NEWER: return "replaces an older one";
+		case SYNC_REMOTE_ONLY: return "new";
+		default: return "same";
+		}
+	}
 	switch (status) {
 	case SYNC_LOCAL_NEWER: return "newer here";
 	case SYNC_REMOTE_NEWER: return "newer on server";
@@ -6126,6 +7020,15 @@ static void format_time(long long when, char *out, size_t size)
 	struct tm *parts = when ? localtime(&t) : NULL;
 	if (parts == NULL) snprintf(out, size, "-");
 	else strftime(out, size, "%Y-%m-%d %H:%M", parts);
+}
+
+/* A row's first cell: the slot (KiriKiri: the game's own slot number; the bridge row). */
+static void sync_slot_cell(const SyncItem *item, char *out, size_t size)
+{
+	if (item->slot == KSYNC_BRIDGE) snprintf(out, size, "3DVN");
+	else if (kirikiri_game) snprintf(out, size, "%d", item->slot);
+	else if (item->slot == RESUME_SLOT) snprintf(out, size, "Res.");
+	else snprintf(out, size, "%d", item->slot + 1);
 }
 
 static void draw_sync_top(void)
@@ -6148,10 +7051,10 @@ static void draw_sync_top(void)
 #ifdef VN_NO_TOUCH
 	if (sync_step == SYNC_REVIEW) {   /* no lower screen: the table and the choices together */
 		char line[128];
-		snprintf(line, sizeof(line), "%s - %d slot(s) differ", sync_address, sync_differ);
+		snprintf(line, sizeof(line), "%.90s - %d slot(s) differ", ksync_import >= 0 ? ksync_source : sync_address, sync_differ);
 		draw_line(line, x, 30, 0.42f, dim, Z_OVERLAY_TEXT, 352.0f);
 		const float columns[4] = {0.0f, 40.0f, 130.0f, 220.0f};
-		const char *heads[3] = {"Slot", "Here", "Server"};
+		const char *heads[3] = {"Slot", "Here", ksync_import >= 0 ? "Import" : "Server"};
 		for (int c = 0; c < 3; ++c) draw_line(heads[c], x + columns[c], 46, 0.42f, theme_accent(), Z_OVERLAY_TEXT, 0.0f);
 		enum { ROWS = 5 };
 		int order[64], shown = 0;   /* slots that differ first */
@@ -6163,8 +7066,7 @@ static void draw_sync_top(void)
 		for (int row = 0; row < shown && row < ROWS; ++row) {
 			const SyncItem *item = &sync_items[order[row]];
 			char cells[4][32];
-			if (item->slot == RESUME_SLOT) snprintf(cells[0], sizeof(cells[0]), "Res.");
-			else snprintf(cells[0], sizeof(cells[0]), "%d", item->slot + 1);
+			sync_slot_cell(item, cells[0], sizeof(cells[0]));
 			format_time(item->local_time, cells[1], sizeof(cells[1]));
 			format_time(item->remote_time, cells[2], sizeof(cells[2]));
 			snprintf(cells[3], sizeof(cells[3]), "%s", sync_status_text(item->status));
@@ -6193,16 +7095,15 @@ static void draw_sync_top(void)
 #endif
 	if (sync_step == SYNC_REVIEW) {
 		char line[128];
-		snprintf(line, sizeof(line), "%s - %d slot(s) differ", sync_address, sync_differ);
+		snprintf(line, sizeof(line), "%.90s - %d slot(s) differ", ksync_import >= 0 ? ksync_source : sync_address, sync_differ);
 		draw_line(line, x, 32, 0.42f, dim, Z_OVERLAY_TEXT, 352.0f);
 		const float columns[4] = {0.0f, 40.0f, 130.0f, 220.0f};
-		const char *heads[4] = {"Slot", "Here", "Server", ""};
+		const char *heads[4] = {"Slot", "Here", ksync_import >= 0 ? "Import" : "Server", ""};
 		for (int c = 0; c < 3; ++c) draw_line(heads[c], x + columns[c], 50, 0.42f, theme_accent(), Z_OVERLAY_TEXT, 0.0f);
 		int row = 0;
 		for (int i = 0; i < sync_item_count && row < 9; ++i, ++row) {
 			char cells[4][32];
-			if (sync_items[i].slot == RESUME_SLOT) snprintf(cells[0], sizeof(cells[0]), "Res.");
-			else snprintf(cells[0], sizeof(cells[0]), "%d", sync_items[i].slot + 1);
+			sync_slot_cell(&sync_items[i], cells[0], sizeof(cells[0]));
 			format_time(sync_items[i].local_time, cells[1], sizeof(cells[1]));
 			format_time(sync_items[i].remote_time, cells[2], sizeof(cells[2]));
 			snprintf(cells[3], sizeof(cells[3]), "%s", sync_status_text(sync_items[i].status));
@@ -6210,7 +7111,11 @@ static void draw_sync_top(void)
 			for (int c = 0; c < 4; ++c) draw_line(cells[c], x + columns[c], 66 + row * 15, 0.42f, color, Z_OVERLAY_TEXT, 0.0f);
 		}
 		if (sync_item_count == 0) draw_line("No saves here or on the server yet.", x, 70, 0.45f, theme_text(), Z_OVERLAY_TEXT, 0.0f);
-		draw_wrapped("Pull: the server's saves replace yours. Push: yours replace the server's. Endings and "
+		draw_wrapped(ksync_import >= 0 ? "Import: these saves replace the same slots here (kept as .bak); "
+			"endings and read marks are merged. The folder they come from is not changed."
+			: kirikiri_game ? "Pull: the server's saves replace yours. Push: yours replace the server's. Endings and "
+			"read marks are merged either way. 3DVN: the newest save, continued on the other side."
+			: "Pull: the server's saves replace yours. Push: yours replace the server's. Endings and "
 			"read lines are merged either way. Replaced files are kept as .bak.",
 			x, 204, 352.0f, 0.36f, dim, Z_OVERLAY_TEXT);
 		return;
@@ -6866,6 +7771,17 @@ static void autosync_poll(void);
 
 static void leave_game(void)
 {
+	if (kirikiri_game) {
+		kirikiri_game = 0;
+		free(kirikiri_system_save);
+		kirikiri_system_save = NULL;
+		ending_count = 0;
+		config_defaults(&config);
+		scan_games();
+		panel = PANEL_NONE;
+		mode = MODE_SELECT;
+		return;
+	}
 	resume_checkpoint(1);
 	autosync_finish();
 	read_save();
@@ -6938,10 +7854,16 @@ static void open_panel(Panel which)
 /* Goes back to the menu if the panel was opened from it, otherwise back to the game. */
 static void close_panel(void)
 {
+	int play = panel == PANEL_SYNC && ksync_then_play;   /* the sync before Play (KiriKiri) is over */
 	slot_delete_mode = 0;
 	slot_deleting = -1;
 	panel = panel_return;
 	panel_return = PANEL_NONE;
+	if (play) {
+		ksync_then_play = 0;
+		if (sync_step == SYNC_DONE) snprintf(notice, sizeof(notice), "%.90s", sync_message);
+		launch_kirikiri();
+	}
 }
 
 static void choose_menu_item(int index)
@@ -6974,6 +7896,9 @@ static void choose_title_item(void)
 	case TITLE_START:
 		begin_game();
 		break;
+	case TITLE_KIRIKIRI:
+		play_kirikiri();
+		break;
 	case TITLE_LOAD:
 		open_panel(PANEL_LOAD);
 		break;
@@ -6985,6 +7910,9 @@ static void choose_title_item(void)
 		break;
 	case TITLE_SYNC:
 		open_panel(PANEL_SYNC);
+		break;
+	case TITLE_KIRIKIRI_IMPORT:
+		kirikiri_import_open(0);
 		break;
 	case TITLE_OPTIONS:
 		open_panel(PANEL_OPTIONS);
@@ -7637,6 +8565,7 @@ int main(int argc, char **argv)
 	float notice_age = 0.0f;
 	u32 last = now_ms();
 	while (aptMainLoop()) {
+		if (kirikiri_wait()) continue;   /* a KiriKiri game is being played */
 		hidScanInput();
 		u32 down = hidKeysDown();
 		u32 repeat = hidKeysDownRepeat();

@@ -102,6 +102,11 @@ int gs_state_valid(const GsProgram *program, const GsState *state);
    case, {variables} and [i] markup), the one nearest `near_pc` if it occurs more than
    once; -1 if none. Used to continue a save in a changed version of a script. */
 int gs_find_say(const GsProgram *program, const char *text, int near_pc);
+/* The dialogue text of instruction pc (NULL if it is not dialogue) and, when key is given,
+   its key as gs_find_say compares them. Number of instructions. A text's key. */
+const char *gs_say_text(const GsProgram *program, int pc, char *key, size_t key_size);
+int gs_code_count(const GsProgram *program);
+void gs_text_key(const char *text, char *key, size_t key_size);
 
 /* Advances a background fade and returns the elapsed time after it finished. */
 float gs_bg_fade_advance(float *elapsed, float duration, float seconds);

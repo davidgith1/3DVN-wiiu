@@ -61,7 +61,12 @@ struct Item   // one drawText call, in the layer's image coordinates
 	std::vector<tjs_uint32> src;        // the source pixels blended there
 	tTVPBBBltMethod met;
 	bool hda;
+	// when it happened (a drawText or a blend; one blend over several runs has one number), so
+	// runs merged by a blend into another layer replay each event once, in order
+	tjs_uint seq = 0;
 };
+
+tjs_uint Seq = 0;
 
 struct Run
 {
@@ -264,6 +269,7 @@ void tTVP3dvnHires::AfterDrawText(tTJSNI_BaseLayer *l, tjs_int x, tjs_int y, con
 	it.x = x; it.y = y; it.text = text; it.font = l->MainImage->GetFont();
 	it.color = color; it.opa = opa; it.aa = aa; it.shlevel = shlevel; it.shcolor = shcolor;
 	it.shwidth = shwidth; it.shofsx = shofsx; it.shofsy = shofsy;
+	it.seq = ++Seq;
 	// as tTJSNI_BaseLayer::DrawText chooses it
 	it.tmet = l->DrawFace == dfAddAlpha ? bmAlphaOnAddAlpha : l->DrawFace == dfOpaque ? bmAlpha : bmAlphaOnAlpha;
 	run.premul = l->DrawFace == dfAddAlpha;
@@ -299,6 +305,7 @@ void tTVP3dvnHires::Impl::Tint(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, c
 	tTVPRect R(dx, dy, dx + rect.get_width(), dy + rect.get_height());
 	std::vector<tjs_uint32> sp;
 	bool any = false;
+	tjs_uint seq = ++Seq;
 	for (Run &r : f->second.runs)
 	{
 		tTVPRect o;
@@ -309,6 +316,7 @@ void tTVP3dvnHires::Impl::Tint(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, c
 		Item it;
 		it.blend = true; it.rect = R; it.src = sp; it.met = met; it.opa = opa; it.hda = hda;
 		it.x = it.y = 0;
+		it.seq = seq;
 		r.items.push_back(std::move(it));
 		r.cpix.clear(); r.cscale = 0;
 	}
@@ -377,6 +385,11 @@ void tTVP3dvnHires::BeforeBlt(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, co
 			if (!it.blend) it.opa = it.opa * opa / 255;
 			Pend.items.push_back(it);
 		}
+	// the runs become one: each event once, in the order it happened (a tint over two neighbouring
+	// characters is in both runs' items: replayed twice it multiplied the colour in twice)
+	std::stable_sort(Pend.items.begin(), Pend.items.end(), [](const Item &a, const Item &b) { return a.seq < b.seq; });
+	Pend.items.erase(std::unique(Pend.items.begin(), Pend.items.end(),
+		[](const Item &a, const Item &b) { return a.seq && a.seq == b.seq; }), Pend.items.end());
 	Pend.layer = dest;
 	Pend.box = dbox;
 	Pend.active = true;

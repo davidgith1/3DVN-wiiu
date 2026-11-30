@@ -147,10 +147,16 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
   drawn a character at a time at the game's advances, so they don't drift from the game's text.
   Checked at 2x: config / save / load screens and their fades, history open / close, hiding
   the message window, the Yes/No dialog (a separate window, shown at 1x).
-- Status: G-Senjou at 2x (2560x1440), first scene: checked in screenshots: sharp white text with
-  its shadow over the panning background, identical in colour to the scaled text. Not yet tested
-  at non-integer scales, with speaker names / coloured text, menus or history over the text, or
-  for speed. `copyRect` from text layers isn't followed (logged).
+- Speaker colours (G-Senjou): every character is multiplied with a 28x30 block of the speaker's
+  colour, which also reaches the next character; items are numbered in the order they happened,
+  and runs merged into the message layer replay each drawText / tint once, in that order. Checked
+  at 2x and 1.5x against `-hirestext=no` (same colours, shadow, borders option on). G-Senjou
+  (English) shows no speaker names in the text window (only the face); the names in Config ->
+  Text Color are stretchCopy'd from a temporary layer (not followed: shown scaled).
+- Status: G-Senjou at 2x (2560x1440) and 1.5x: checked in screenshots against `-hirestext=no`:
+  narration and speaker-coloured text, menus, dialogs and history over the text. Not yet tested
+  on real GPUs / Android. `copyRect` and `stretchCopy` from text layers aren't followed (logged;
+  shown scaled).
 - Debugging: `KRKR_HIRES_DUMP=DIR` checks each frame that the text-free picture differs from the
   game's only where text was drawn (logs "hires BAD" and writes PPMs otherwise);
   `KRKR_HIRES_NOOV=1` shows the text-free picture without the text. krkr bitmaps are bottom-up:

@@ -1,0 +1,12 @@
+diff --git a/src/core/base/sdl2/SysInitImpl.cpp b/src/core/base/sdl2/SysInitImpl.cpp
+--- a/src/core/base/sdl2/SysInitImpl.cpp
++++ b/src/core/base/sdl2/SysInitImpl.cpp
+@@ -1580,6 +1580,8 @@
+ 	TVPGL_SSE2_Init();
+ 	extern void TVP3dvnNeonInit();   // 3DVN: NEON pixel routines on ARM (src/3dvn/Neon3dvn.cpp)
+ 	TVP3dvnNeonInit();
++	extern void TVP3dvnTlgInit();   // 3DVN: faster TLG5 decoding without SSE2 (src/3dvn/Tlg3dvn.cpp)
++	TVP3dvnTlgInit();
+ 
+ 	// timer precision
+ 	uint32_t prectick = 1;

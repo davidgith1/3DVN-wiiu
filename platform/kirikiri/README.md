@@ -250,16 +250,62 @@ Controls:
 |---|---|---|---|
 | tap | left click | centre, Enter, A | Enter (next line, choose) |
 | hold, or two-finger tap | right click (G-Senjou: Config) | Back, Menu, B, START | Esc (right click, back out, No) |
-| drag | left drag (sliders) | Back / SELECT held 1.5 s | the game's quit question |
-| | | D-pad | arrow keys (moves between buttons) |
-| | | X, left shoulder, rewind | wheel up (backlog) |
-| | | Y, play / pause | A (auto mode) |
+| drag sideways | left drag (sliders) | Back / SELECT held 1.5 s | the game's quit question |
+| swipe down (one or two fingers) | wheel up: opens the backlog, then scrolls back in it | D-pad | arrow keys (moves between buttons) |
+| swipe up | wheel down: forward in the backlog, closes it at its end (a new swipe); in the game one step = the next line | X, left shoulder, rewind | wheel up (backlog) |
+| touch bar (below) | Skip, Auto, Log, Menu, Q.Save, Q.Load, Quit | Y, play / pause | A (auto mode) |
 | | | right shoulder / trigger, fast-forward | Ctrl held (skip) |
 | | | left trigger, SELECT | F (skip to the next choice) |
+
+Swipes turn the wheel one step per 40 dp the finger moves. In the game KAG takes a step down
+as a click, so a swipe up there gives one step only, unless the backlog was opened (a step up,
+by a swipe, the Log button or the remote) in the last minute: then it is taken for scrolling the
+backlog and every step counts. A swipe is up / down when it moves 1.5 times as far up / down as
+sideways; anything else is a left drag as before (the backlog's scrollbar is no longer dragged:
+swipe instead).
+
+**Touch bar (phones).** Phones are wider than 16:9 (2400x1080 is 20:9), so the game's picture
+has black bars left and right; the game's own buttons, made for a 1280x720 window, are about
+5 mm tall there. `KiriKiriTouchBar` puts big buttons into those bars, never over the picture:
+
+| left bar (top to bottom) | sends | right bar | sends |
+|---|---|---|---|
+| ✕ Quit | the game's quit question (as closing its window) | ≡ Menu | right click (G-Senjou: Config; in a menu: back out) |
+| Q.Save | F4 (G-Senjou's quick save key) | ▶ Auto | A (auto mode on / off) |
+| Q.Load | F5 (quick load; the game asks first) | ▶▶ Skip | held: Ctrl (skips while held); tapped: Ctrl stays down, the button lit, until Skip is tapped again or the game is touched |
+| Log | wheel up (opens the backlog; in it, one line back) | | |
+
+(G-Senjou's own S key, "skip to the next stop", only went on a line here, so Skip uses Ctrl:
+it skips read and unread text alike, as holding Ctrl on a PC.) The keys are G-Senjou's defaults (`sf.optionKey` in its `init.ks`: F2 save, F3 load, A auto,
+F4 quick save, F5 quick load, Backspace backlog, S skip, Ctrl held skip, Delete hide the text,
+V replay the voice; changeable in its Config). Other KAG games may bind other keys: leave
+those buttons out (below).
+
+The bar keeps clear of the display cutout (a camera hole in a side bar) and, where the bar is
+wide enough, of the edge back-gesture strip; a side too narrow takes no buttons and hands them
+to the other side. It is dimmed after 4 s unused and lights up when touched; a touch anywhere
+in a side bar belongs to the bar (not the game). Where the screen leaves no room beside the
+picture (a 16:9 TV, a 16:9 phone) there is no bar; neither without a touch screen (TVs: the
+remote / controller mapping above).
+
+A line in the game's `<name>.kirikiri.txt` changes it (Android only; the PC ignores it):
+
+```
+touchbar off                                   no bar
+touchbar on                                    also without side bars (over the picture's edges)
+touchbar quit qsave qload history | menu auto skip    the buttons, left | right (the default)
+touchbar on skip auto | menu history           both
+```
+
+Names: `skip auto history` (or `log`) `menu qsave qload quit`; without `|` the first half goes
+left. For tests: `adb shell am start ... --es touchbar off` (instead of the file's line).
 
 Keys are held for at least 150 ms (KAG reads the key state when it handles a key; a remote's
 short press was missed). On Android 13+ a Back *gesture* comes as a callback, so it gives Esc
 but cannot be held; held Back works with remotes' and controllers' Back keys.
+On a phone the touch bar's Quit button asks the quit question instead. (In G-Senjou, Esc is
+its own "Exit the game?" question too, `kag.preProcessKeys` in `afterinit.tjs`: on the
+emulator it asked even with Config open; right click / Menu backs out of Config.)
 
 The PC's effects, movies (pl_mpeg) and hi-res text are built into `libkrkr.so` too (the
 patched `sources.txt`); on the emulator the text is drawn at the screen's resolution. Not yet

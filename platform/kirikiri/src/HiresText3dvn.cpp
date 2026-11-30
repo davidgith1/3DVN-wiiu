@@ -322,7 +322,18 @@ static void BltPatch(std::vector<tjs_uint32> &patch, const tTVPRect &box, const 
 	const std::vector<tjs_uint32> &src, const tTVPRect &srect, tTVPBBBltMethod met, tjs_int opa, bool hda)
 {
 	tjs_int w = o.get_width(), h = o.get_height(), bw = box.get_width(), sw = srect.get_width();
-	tTVPBaseBitmap d(w, h, 32), sb(w, h, 32);
+	if (w <= 0 || h <= 0) return;
+	// (two scratch bitmaps kept and grown: G-Senjou tints every character, this ran for every run
+	// a tint touched, each time making two bitmaps; Blt touches only the w x h corner)
+	static tTVPBaseBitmap *dp = nullptr, *sp = nullptr;
+	if (!dp || (tjs_int)dp->GetWidth() < w || (tjs_int)dp->GetHeight() < h)
+	{
+		tjs_int nw = std::max<tjs_int>(w, dp ? (tjs_int)dp->GetWidth() : 0), nh = std::max<tjs_int>(h, dp ? (tjs_int)dp->GetHeight() : 0);
+		delete dp; delete sp;
+		dp = new tTVPBaseBitmap(nw, nh, 32);
+		sp = new tTVPBaseBitmap(nw, nh, 32);
+	}
+	tTVPBaseBitmap &d = *dp, &sb = *sp;
 	for (tjs_int y = 0; y < h; y++)
 	{
 		memcpy(d.GetScanLineForWrite(y), &patch[(size_t)(o.top - box.top + y) * bw + (o.left - box.left)], w * 4);

@@ -481,6 +481,12 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
   few dozen pixels a page. `KRKR_HIRES_CPUOV=1` keeps the CPU overlay (also used at other scales,
   and when a texture can't be made). The text-free pixels are swapped into the text layers only
   where the present composes (a typed character's box, not the whole text box).
+  `KRKR_HIRES_SLOW=MS` logs every present over MS ms with its phases ("hires slow") and every
+  run drawn at the screen's scale ("hires render": size, items, ms). PC, C routines, 3x, typing
+  the first pages: the slowest presents were 13-16 ms (the CPU overlay composed again whole),
+  now at most ~6 ms (a line blended into the message layer drawn at 3x, ~2 ms; a blend added to
+  the line above is drawn over its picture, not the whole line again). On PC under Xvfb the
+  overlay's GPU steps run in llvmpipe (software) and show as uploadOv.
 
 ### Original design notes
 

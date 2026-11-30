@@ -75,6 +75,14 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
 - Text is replayed the way the layer drew it: `drawText`'s method follows the layer's draw face
   (add-alpha layers are premultiplied, as G-Senjou's are), and such runs go into the overlay as
   premultiplied pixels.
+- Menus, dialogs, history over the text: where visible layers drawn after a text layer overlap
+  its text, the screen is composed once more with each text layer's text box filled with a
+  marker colour (W); where the marker doesn't come out unchanged the text is covered (also by
+  a translucent or fading screen, which the F/G mask alone lets through) and the game's pixels
+  are shown there. Strings of several characters (G-Senjou's history draws whole lines) are
+  drawn a character at a time at the game's advances, so they don't drift from the game's text.
+  Checked at 2x: config / save / load screens and their fades, history open / close, hiding
+  the message window, the Yes/No dialog (a separate window, shown at 1x).
 - Status: G-Senjou at 2x (2560x1440), first scene: checked in screenshots: sharp white text with
   its shadow over the panning background, identical in colour to the scaled text. Not yet tested
   at non-integer scales, with speaker names / coloured text, menus or history over the text, or

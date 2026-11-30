@@ -1,32 +1,91 @@
+diff --git a/tjs2/tjsInterCodeGen.cpp b/tjs2/tjsInterCodeGen.cpp
+index 3a20402..3553851 100644
+--- a/tjs2/tjsInterCodeGen.cpp
++++ b/tjs2/tjsInterCodeGen.cpp
+@@ -169,6 +169,7 @@ void tTJSExprNode::AddArrayElement(const tTJSVariant & val)
+ void tTJSExprNode::AddDictionaryElement(const tTJSString & name, const tTJSVariant & val)
+ {
+ 	tTJSString membername(name);
++	if(TJS3dvnRecorder) TJS3dvnRecorder->DictElement(Val->AsObjectNoAddRef(), membername.c_str());
+ 	Val->AsObjectClosureNoAddRef().PropSet(TJS_MEMBERENSURE, membername.c_str(),
+ 		membername.GetHint(), &val, NULL);
+ }
+@@ -980,6 +981,7 @@ void tTJSInterCodeContext::RegisterFunction()
+ 		}
+ 
+ 		// register members to the parent object
++		if(TJS3dvnRecorder) TJS3dvnRecorder->Registered(Parent, this);
+ 		tTJSVariant val = this;
+ 		Parent->PropSet(TJS_MEMBERENSURE|TJS_IGNOREPROP, Name, NULL, &val, Parent);
+ 	}
+diff --git a/tjs2/tjsInterCodeGen.h b/tjs2/tjsInterCodeGen.h
+index 7214959..132cb80 100644
+--- a/tjs2/tjsInterCodeGen.h
++++ b/tjs2/tjsInterCodeGen.h
+@@ -148,9 +148,21 @@ public:
+ */
+ 
+ class tTJSScriptBlock;
++class tTJSInterCodeContext;
++// 3DVN: compiled scripts kept between runs (src/3dvn/TjsSpeed3dvn.cpp) note what compiling
++// does besides the contexts' code and data: members registered to a parent context, and the
++// order of a constant dictionary's elements
++struct tTJS3dvnCompileRecorder
++{
++	virtual void Registered(tTJSInterCodeContext *parent, tTJSInterCodeContext *child) = 0;
++	virtual void DictElement(iTJSDispatch2 *dict, const tjs_char *name) = 0;
++	virtual void Removed(tTJSInterCodeContext *cntx) = 0;   // (a context freed while compiling)
++};
++extern tTJS3dvnCompileRecorder *TJS3dvnRecorder;
+ class tTJSInterCodeContext : public tTJSCustomObject
+ {
+ 	typedef tTJSCustomObject inherited;
++	friend class tTJS3dvnCompileCache;
+ 
+ public:
+ 	tTJSInterCodeContext(tTJSInterCodeContext *parant,
 diff --git a/tjs2/tjsScriptBlock.cpp b/tjs2/tjsScriptBlock.cpp
-index ab5d7f4..f50dbf6 100644
+index ab5d7f4..add779a 100644
 --- a/tjs2/tjsScriptBlock.cpp
 +++ b/tjs2/tjsScriptBlock.cpp
-@@ -19,6 +19,7 @@ namespace TJS
+@@ -19,6 +19,8 @@ namespace TJS
  {
  //---------------------------------------------------------------------------
  int yyparse(void*);
-+tjs_char * TJS3dvnRewriteScript(tTJS *owner, const tjs_char *text);   // 3DVN
++// 3DVN: Parse, or the compiled script kept from a previous run (src/3dvn/TjsSpeed3dvn.cpp)
++void TJS3dvnParse(tTJSScriptBlock *block, const tjs_char *text, bool isexpr, bool resultneeded);
  //---------------------------------------------------------------------------
  // tTJSScriptBlock
  //---------------------------------------------------------------------------
-@@ -277,7 +278,18 @@ void tTJSScriptBlock::SetText(tTJSVariant *result, const tjs_char *text,
+@@ -121,6 +123,7 @@ void tTJSScriptBlock::Add(tTJSInterCodeContext * cntx)
+ //---------------------------------------------------------------------------
+ void tTJSScriptBlock::Remove(tTJSInterCodeContext * cntx)
+ {
++	if(TJS3dvnRecorder) TJS3dvnRecorder->Removed(cntx);   // 3DVN
+ 	InterCodeContextList.remove(cntx);
+ }
+ //---------------------------------------------------------------------------
+@@ -277,7 +280,10 @@ void tTJSScriptBlock::SetText(tTJSVariant *result, const tjs_char *text,
  		tTJSTimeProfiler p(parsetime);
  #endif
  
 -		Parse(text, isexpression, result != NULL);
-+		// 3DVN: a few known loops compiled as native calls (src/3dvn/TjsSpeed3dvn.cpp)
-+		tjs_char *rewritten = Owner ? TJS3dvnRewriteScript(Owner, text) : NULL;
-+		try
-+		{
-+			Parse(rewritten ? rewritten : text, isexpression, result != NULL);
-+		}
-+		catch(...)
-+		{
-+			delete [] rewritten;
-+			throw;
-+		}
-+		delete [] rewritten;
++		if(Owner && !ConstParse)
++			TJS3dvnParse(this, text, isexpression, result != NULL);   // 3DVN
++		else
++			Parse(text, isexpression, result != NULL);
  
  #ifdef TJS_DEBUG_PROFILE_TIME
  		}
+diff --git a/tjs2/tjsScriptBlock.h b/tjs2/tjsScriptBlock.h
+index 40e11f6..be3f620 100644
+--- a/tjs2/tjsScriptBlock.h
++++ b/tjs2/tjsScriptBlock.h
+@@ -27,6 +27,7 @@ class tTJS;
+ class tTJSInterCodeContext;
+ class tTJSScriptBlock
+ {
++	friend class tTJS3dvnCompileCache;   // 3DVN (src/3dvn/TjsSpeed3dvn.cpp)
+ public:
+ 	tTJSScriptBlock(tTJS * owner);
+ 	tTJSScriptBlock( bool constparse );

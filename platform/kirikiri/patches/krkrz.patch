@@ -12,18 +12,30 @@ index 76ffe10..9347447 100644
  	if(TVPTerminateOnNoWindowStartup && TVPGetWindowCount() == 0 ) {
  		// no window is created and main window is invisible
 diff --git a/visual/FreeType.cpp b/visual/FreeType.cpp
-index ed71dd3..8065ae9 100644
+index ed71dd3..eb26b26 100644
 --- a/visual/FreeType.cpp
 +++ b/visual/FreeType.cpp
-@@ -23,6 +23,7 @@
+@@ -23,6 +23,19 @@
  #include "MsgIntf.h"
  #include "SysInitIntf.h"
  #include "ComplexRect.h"
 +extern const tjs_char *TVPGetDefaultFontName();   // 3DVN: the fallback face
++// 3DVN: -realfontscale=N (0.5 .. 3), 1 when not given
++static double TVP3dvnRealFontScale()
++{
++	static double scale = -1;
++	if(scale < 0)
++	{
++		tTJSVariant v;
++		scale = TVPGetCommandLine(TJS_W("-realfontscale"), &v) ? (double)v : 1.0;
++		if(scale < 0.5 || scale > 3.0) scale = 1.0;
++	}
++	return scale;
++}
  
  #include <algorithm>
  #include <vector>
-@@ -742,6 +743,10 @@ tFreeTypeFace::tFreeTypeFace(const std::vector<tjs_string> &fontname, tjs_uint32
+@@ -742,6 +755,10 @@ tFreeTypeFace::tFreeTypeFace(const std::vector<tjs_string> &fontname, tjs_uint32
  		if( ( options & TVP_FACE_OPTIONS_FILE ) == 0 )
  		{
  			Faces[i]->Face.reset( FreeTypeFaceList->GetFace( fontname[i], options ) );
@@ -34,29 +46,78 @@ index ed71dd3..8065ae9 100644
  		}
  #ifdef _WIN32
  #endif
-@@ -918,7 +923,16 @@ void tFreeTypeFace::SetHeight(int height)
+@@ -918,7 +935,9 @@ void tFreeTypeFace::SetHeight(int height)
  {
  	Height = height;
  	for( auto face = Faces.begin(); face != Faces.end(); face++ ) {
 -		FT_Error err = FT_Set_Pixel_Sizes( (*face)->FTFace, 0, Height );
 +		// 3DVN: -realfontscale=N scales real fonts (games sized their text for pre-rendered
 +		// bitmap fonts, which measure larger than a TrueType font of the same nominal height)
-+		static double scale = -1;
-+		if(scale < 0)
-+		{
-+			tTJSVariant v;
-+			scale = TVPGetCommandLine(TJS_W("-realfontscale"), &v) ? (double)v : 1.0;
-+			if(scale < 0.5 || scale > 3.0) scale = 1.0;
-+		}
-+		FT_Error err = FT_Set_Pixel_Sizes( (*face)->FTFace, 0, (FT_UInt)(Height * scale + 0.5) );
++		FT_Error err = FT_Set_Pixel_Sizes( (*face)->FTFace, 0, (FT_UInt)(Height * TVP3dvnRealFontScale() + 0.5) );
  		if(err)
  		{
  			// TODO: Error ハンドリング
+@@ -1246,6 +1265,15 @@ void tFreeTypeFace::EnsureGlyphMetricsCache(tjs_char code)
+ 		// tGlyphBitmap を作成して返す
+ 		//int baseline = (int)(face->height + face->descender) * face->size->metrics.y_ppem / face->units_per_EM;
+ 		int baseline = (int)( face->ascender ) * face->size->metrics.y_ppem / face->units_per_EM;
++		// 3DVN: a font enlarged by -realfontscale keeps the bottom of its glyph box where the
++		// game's nominal size puts it (games draw into line buffers with a few pixels below the
++		// base line; descenders of g, p, y were cut off), and grows upward into the line spacing
++		if( TVP3dvnRealFontScale() != 1.0 && face->units_per_EM > 0 )
++		{
++			int dsc = -face->descender;   // FreeType's descender is negative
++			baseline = (int)( ( (long)( face->ascender + dsc ) * Height
++				- (long)dsc * face->size->metrics.y_ppem + face->units_per_EM / 2 ) / face->units_per_EM );
++		}
+ 		GlyphMetricsCache[code].baseline = baseline;
+ 		/*
+ 		FT_Render_Glyph でレンダリングしないと以下の各値は取得できない
 diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
-index f871955..ea9dfff 100644
+index f871955..ddcacf1 100644
 --- a/visual/LayerIntf.cpp
 +++ b/visual/LayerIntf.cpp
-@@ -4798,6 +4798,12 @@ void tTJSNI_BaseLayer::GetFontList(tjs_uint32 flags, std::vector<ttstr> & list)
+@@ -424,6 +424,7 @@ tTJSNI_BaseLayer::tTJSNI_BaseLayer()
+ //---------------------------------------------------------------------------
+ tTJSNI_BaseLayer::~tTJSNI_BaseLayer()
+ {
++	tTVP3dvnHires::LayerGone(this);   // 3DVN
+ 	tTVPTempBitmapHolder::Release();
+ }
+ //---------------------------------------------------------------------------
+@@ -4051,9 +4052,12 @@ void tTJSNI_BaseLayer::DrawText(tjs_int x, tjs_int y, const ttstr &text,
+ 
+ 	color = TVPToActualColor(color);
+ 
++	tTVP3dvnHires::BeforeDrawText(this, x, y, text, shadowwidth, shadowofsx, shadowofsy);   // 3DVN
+ 	MainImage->DrawText(ClipRect, x, y, text, color, met,
+ 		opa, HoldAlpha, aa, shadowlevel, shadowcolor, shadowwidth,
+ 		shadowofsx, shadowofsy, &r);
++	tTVP3dvnHires::AfterDrawText(this, x, y, text, color, opa, aa, shadowlevel, shadowcolor,
++		shadowwidth, shadowofsx, shadowofsy, r);   // 3DVN
+ 
+ 	if(r.GetCount()) ImageModified = true;
+ 
+@@ -4159,6 +4163,7 @@ void tTJSNI_BaseLayer::CopyRect(tjs_int dx, tjs_int dy, tTVPBaseBitmap *src, tTV
+ 
+ 	tTVPRect rect;
+ 	if(!ClipDestPointAndSrcRect(dx, dy, rect, srcrect)) return; // out of the clipping rect
++	tTVP3dvnHires::CopiedFromTextLayer(src);   // 3DVN
+ 
+ 	switch(DrawFace)
+ 	{
+@@ -4384,8 +4389,10 @@ void tTJSNI_BaseLayer::OperateRect(tjs_int dx, tjs_int dy, tTVPBaseBitmap *src,
+ 	if(!MainImage) TVPThrowExceptionMessage(TVPNotDrawableLayerType);
+ 	if(!src) TVPThrowExceptionMessage(TVPSourceLayerHasNoImage);
+ 
++	tTVP3dvnHires::BeforeBlt(this, dx, dy, src, rect, met, opacity, HoldAlpha);   // 3DVN
+ 	ImageModified =
+ 		MainImage->Blt(dx, dy, src, rect, met, opacity, HoldAlpha) || ImageModified;
++	tTVP3dvnHires::AfterBlt(this);   // 3DVN
+ 
+ 	tTVPRect ur = rect;
+ 	ur.set_offsets(dx, dy);
+@@ -4798,6 +4805,12 @@ void tTJSNI_BaseLayer::GetFontList(tjs_uint32 flags, std::vector<ttstr> & list)
  //---------------------------------------------------------------------------
  void tTJSNI_BaseLayer::MapPrerenderedFont(const ttstr & storage)
  {
@@ -69,3 +130,37 @@ index f871955..ea9dfff 100644
  	ApplyFont();
  
  	MainImage->MapPrerenderedFont(storage);
+diff --git a/visual/LayerIntf.h b/visual/LayerIntf.h
+index cc5c357..17865da 100644
+--- a/visual/LayerIntf.h
++++ b/visual/LayerIntf.h
+@@ -178,11 +178,29 @@ TJS_EXP_FUNC_DEF(iTJSDispatch2 *, TVPGetObjectFrom_NI_BaseLayer,   (tTJSNI_BaseL
+ class tTJSNI_BaseWindow;
+ class tTVPBaseBitmap;
+ class tTVPLayerManager;
++class tTJSNI_BaseLayer;
++// 3DVN: text at the screen's resolution (src/3dvn/HiresText3dvn.cpp)
++struct tTVP3dvnHires
++{
++	static void BeforeDrawText(tTJSNI_BaseLayer *l, tjs_int x, tjs_int y, const ttstr &text,
++		tjs_int shwidth, tjs_int shofsx, tjs_int shofsy);
++	static void AfterDrawText(tTJSNI_BaseLayer *l, tjs_int x, tjs_int y, const ttstr &text,
++		tjs_uint32 color, tjs_int opa, bool aa, tjs_int shlevel, tjs_uint32 shcolor, tjs_int shwidth,
++		tjs_int shofsx, tjs_int shofsy, const tTVPComplexRect &changed);
++	static void BeforeBlt(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, const tTVPBaseBitmap *src,
++		const tTVPRect &rect, enum tTVPBBBltMethod met, tjs_int opa, bool hda);
++	static void AfterBlt(tTJSNI_BaseLayer *dest);
++	static void CopiedFromTextLayer(const tTVPBaseBitmap *src);
++	static void LayerGone(tTJSNI_BaseLayer *l);
++	struct Impl;   // the rest (presenting)
++};
+ class tTJSNI_BaseLayer :
+ 	public tTJSNativeInstance, public tTVPDrawable,
+ 	public tTVPCompactEventCallbackIntf
+ {
+ 	friend class tTVPLayerManager;
++	friend struct tTVP3dvnHires;   // 3DVN
++	friend struct tTVP3dvnHires::Impl;
+ 	friend iTJSDispatch2 * TVPGetObjectFrom_NI_BaseLayer(tTJSNI_BaseLayer * layer);
+ 
+ 	iTJSDispatch2 *Owner;

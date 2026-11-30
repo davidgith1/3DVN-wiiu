@@ -120,7 +120,36 @@ read marks; G-Senjou keeps them per scenario file). Any non-zero one ticks the e
 Not yet: Android (the plan below), Windows (starting a process differs), save sync (design
 below), Continue / Load from 3DVN's menu (the game's own title screen does that).
 
-## Text at screen resolution (design, not started)
+## Text at screen resolution (work in progress)
+
+Implemented in `src/HiresText3dvn.cpp` (hooks in `patches/`), on by default, `-hirestext=no` turns
+it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As built:
+
+- every `drawText` is recorded as a run (text, font, colours, shadow, before/after pixels of what
+  it touched); runs are **verified at present time** newest first (pixels must still be "after",
+  then "before" is put back in a scratch copy), so no other drawing op needs intercepting: drawn
+  over = forgotten = shown scaled as before. The unwound copy is the layer without its text.
+- `operateRect` from a layer with runs carries them to the destination (KAG's line layer ->
+  message layer) when the text-free source blends as a no-op (checked with krkr's own Blt);
+  `operateRect` onto a layer's own text (G-Senjou tints every character with the speaker colour,
+  `omPsMultiplicative`) is applied to the runs' pixels and replayed on the high-res text.
+- present: text-free layers swapped in, the text region composed again (G), mask = where the
+  normal frame differs from G, runs drawn with krkr's DrawText at k x into a premultiplied overlay
+  over G; whole-window redraw while active; off during transitions / cached layers.
+- Text is replayed the way the layer drew it: `drawText`'s method follows the layer's draw face
+  (add-alpha layers are premultiplied, as G-Senjou's are), and such runs go into the overlay as
+  premultiplied pixels.
+- Status: G-Senjou at 2x (2560x1440), first scene: checked in screenshots: sharp white text with
+  its shadow over the panning background, identical in colour to the scaled text. Not yet tested
+  at non-integer scales, with speaker names / coloured text, menus or history over the text, or
+  for speed. `copyRect` from text layers isn't followed (logged).
+- Debugging: `KRKR_HIRES_DUMP=DIR` checks each frame that the text-free picture differs from the
+  game's only where text was drawn (logs "hires BAD" and writes PPMs otherwise);
+  `KRKR_HIRES_NOOV=1` shows the text-free picture without the text. krkr bitmaps are bottom-up:
+  read them row by row with `GetScanLine`, never with a pitch from one row.
+
+### Original design notes
+
 
 Real fonts are drawn at the game's size (1280x720) and the whole picture is scaled, so text
 is at best sharp-but-blocky (exact multiples) or soft. To draw it at the screen's resolution:

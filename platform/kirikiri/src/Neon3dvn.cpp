@@ -222,22 +222,52 @@ void ConstAlphaBlend(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len, tjs_i
 // opacity per pixel = table[rule]; the table (TVPInitUnivTransBlendTable_c, set below) holds
 // 0..255 per entry.
 
-inline uint8x16_t v_rule_opa(const tjs_uint8 *rule, const tjs_uint32 *table)
+// the table as bytes; arm64 looks 16 rules up at once in it (4 x TBX over 64 bytes each),
+// 32-bit ARM one by one
+struct RuleTable
 {
-	uint8_t o[16];
-	for (int k = 0; k < 16; k++) o[k] = (uint8_t)table[rule[k]];
-	return vld1q_u8(o);
-}
+	uint8_t b[256];
+#if defined(__aarch64__)
+	uint8x16x4_t q[4];
+#endif
+	explicit RuleTable(const tjs_uint32 *table)
+	{
+		for (int k = 0; k < 256; k += 8)
+		{
+			uint16x8_t h = vcombine_u16(vmovn_u32(vld1q_u32(table + k)), vmovn_u32(vld1q_u32(table + k + 4)));
+			vst1_u8(b + k, vmovn_u16(h));
+		}
+#if defined(__aarch64__)
+		for (int k = 0; k < 4; k++) q[k] = vld1q_u8_x4(b + k * 64);
+#endif
+	}
+	inline uint8x16_t lookup(const tjs_uint8 *rule) const
+	{
+#if defined(__aarch64__)
+		uint8x16_t r = vld1q_u8(rule), step = vdupq_n_u8(64);
+		uint8x16_t o = vqtbl4q_u8(q[0], r);
+		r = vsubq_u8(r, step); o = vqtbx4q_u8(o, q[1], r);
+		r = vsubq_u8(r, step); o = vqtbx4q_u8(o, q[2], r);
+		r = vsubq_u8(r, step); o = vqtbx4q_u8(o, q[3], r);
+		return o;
+#else
+		uint8_t o[16];
+		for (int k = 0; k < 16; k++) o[k] = b[rule[k]];
+		return vld1q_u8(o);
+#endif
+	}
+};
 
 void UnivTransBlend(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_uint32 *src2, const tjs_uint8 *rule, const tjs_uint32 *table, tjs_int len)
 {
 	tjs_int i = 0;
-	if (len >= 16)
+	if (len >= 64)
 	{
+		const RuleTable rt(table);
 		const uint8x16_t zero = vdupq_n_u8(0);
 		for (; i + 16 <= len; i += 16)
 		{
-			uint8x16_t a = v_rule_opa(rule + i, table);
+			uint8x16_t a = rt.lookup(rule + i);
 			uint8x16x4_t p = v_load(src1 + i), q = v_load(src2 + i);
 			p.val[0] = v_blend(p.val[0], q.val[0], a);
 			p.val[1] = v_blend(p.val[1], q.val[1], a);
@@ -253,8 +283,9 @@ void UnivTransBlend(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_uint32 *
 void UnivTransBlend_switch(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_uint32 *src2, const tjs_uint8 *rule, const tjs_uint32 *table, tjs_int len, tjs_int src1lv, tjs_int src2lv)
 {
 	tjs_int i = 0;
-	if (len >= 16)
+	if (len >= 64)
 	{
+		const RuleTable rt(table);
 		// thresholds as byte compares (lv outside 0..255: all or none); m1 is picked before m2
 		const bool all1 = src1lv <= 0, none1 = src1lv > 255;
 		const bool all2 = src2lv > 255, none2 = src2lv <= 0;
@@ -266,7 +297,7 @@ void UnivTransBlend_switch(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_u
 			uint8x16_t r = vld1q_u8(rule + i);
 			uint8x16_t m1 = all1 ? ones : none1 ? zero : vcgeq_u8(r, lv1);
 			uint8x16_t m2 = all2 ? ones : none2 ? zero : vcltq_u8(r, lv2);
-			uint8x16_t a = v_rule_opa(rule + i, table);
+			uint8x16_t a = rt.lookup(rule + i);
 			uint8x16x4_t p = v_load(src1 + i), q = v_load(src2 + i);
 			uint8x16x4_t o;
 			for (int c = 0; c < 3; c++)
@@ -287,23 +318,9 @@ void UnivTransBlend_switch(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_u
 	}
 }
 
-// ---- fill ----
-
-void FillARGB(tjs_uint32 *dest, tjs_int len, tjs_uint32 value)
-{
-	tjs_int i = 0;
-	const uint32x4_t v = vdupq_n_u32(value);
-	for (; i + 8 <= len; i += 8)
-	{
-		vst1q_u32(dest + i, v);
-		vst1q_u32(dest + i + 4, v);
-	}
-	for (; i < len; i++) dest[i] = value;
-}
-
 } // namespace
 
-// The NEON routines by name, for the test (platform/kirikiri/test/neon_test.cpp).
+// (TVPFillARGB stays C: clang already makes it 32-byte stores.)
 void TVP3dvnNeonInit()
 {
 	TVPAlphaBlend = AlphaBlend;
@@ -321,8 +338,6 @@ void TVP3dvnNeonInit()
 	TVPInitUnivTransBlendTable = TVPInitUnivTransBlendTable_c;
 	TVPUnivTransBlend = UnivTransBlend;
 	TVPUnivTransBlend_switch = UnivTransBlend_switch;
-	TVPFillARGB = FillARGB;
-	TVPFillARGB_NC = FillARGB;
 }
 
 #else

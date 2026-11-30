@@ -65,7 +65,7 @@ typedef void (*F5)(tjs_uint32 *, tjs_int, tjs_uint32);
 	X(TVPAdditiveAlphaBlend_HDA, 0, true) X(TVPAdditiveAlphaBlend_o, 1, true) \
 	X(TVPAdditiveAlphaBlend_HDA_o, 1, true) X(TVPAdditiveAlphaBlend_a, 0, true) \
 	X(TVPConstAlphaBlend, 1, false) X(TVPConstAlphaBlend_SD, 2, false) \
-	X(TVPUnivTransBlend, 3, false) X(TVPUnivTransBlend_switch, 4, false) X(TVPFillARGB, 5, false)
+	X(TVPUnivTransBlend, 3, false) X(TVPUnivTransBlend_switch, 4, false)
 
 static std::vector<Fn> fns;
 

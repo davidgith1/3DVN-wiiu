@@ -321,7 +321,7 @@ Start with KAG's message layers (the reading view), then the history layer.
    controller mapped to KiriKiri's keys and mouse.  *Runs on the emulator (see Android above).*
 5. **Save sync**: KiriKiri keeps its saves as files (`savedata/`): sync that folder per game
    through the existing sync server.  *Done on PC (below), with saves carried to and from
-   the 3DVN conversion of G-Senjou.*
+   the 3DVN conversion of G-Senjou, and its endings, read text and CG unlocks shared.*
 6. **Endings / progress per game**: read the "seen" flags from KiriKiri's system save, with a
    small per-game table (like `endings.txt`).  *Done (above).*
 
@@ -430,8 +430,10 @@ become the converted game's resume, written here and uploaded:
    when loading (as for a save from another version of the game).
 
 Checked on all 83 chapters (`tests/test_kirikiri_bridge.c`): of 34708 saveable labels,
-34559 (99.6%) are found, and 34456 of those (99.7%) map back to the same label (below). Not found:
-labels whose page has no translated text, the end of a chapter.
+34639 (99.8%) are found, and 34550 of those (99.7%) map back to the same label (below). Not found:
+labels whose page has no translated text, the end of a chapter. (When a line occurs twice
+close together, the candidate whose next lines follow most closely wins; the spaced
+`[ font italic="true" ]` tags are dropped as `gsenjou-tools/fix_leaked_commands.py` does.)
 
 **3DVN -> KiriKiri** (3DVN resume newer; Pull or Newest): a start request.
 
@@ -451,13 +453,73 @@ labels whose page has no translated text, the end of a chapter.
 **Limits**: G-Senjou only (the importer's text rules, the start request's set-up macros and
 `title.ks`); the scenario files must be loose (not inside an `.xp3`); only the newest save
 and the 3DVN resume are carried, not every slot; sprites, effects, voices and the BGM's
-position are not carried to KiriKiri (the scene's next commands set them), nor `sf` flags
-(endings) between the two games; a 3DVN save in the middle of a label goes back to the
-label; a 3DVN save on a choice menu restarts at the label before the choice.
+position are not carried to KiriKiri (the scene's next commands set them); a 3DVN save in
+the middle of a label goes back to the label; a 3DVN save on a choice menu restarts at the
+label before the choice.
 
 Verified end to end on Linux (Xvfb in podman, local sync server): G-Senjou's slot 0 at
 `*p20` -> 3DVN Continue shows "Breakfast is always milk with toast." over the same
 background; 3DVN played on to "Now, it's time for school." -> KiriKiri opened there (`*p23`,
 same background); a quick save there at "Well, I'm ready to go." -> 3DVN Continue at that
 line.
+
+### (c) Endings, read text and unlocks shared with the conversion
+
+The same sync (Sync Saves, or the auto sync around Play; with a server and a `converted`
+game, as in (b)) also merges what was seen in either game, both ways, after the system flags
+are merged: first the converted game's `saves/<converted>.3vglobal` (endings) and
+`settings/<converted>.3vread` (read lines) are merged with the server's copies (as its own
+sync does), then each side gets what only the other has seen, written here and on the
+server (`su.ksd` too). Nothing is ever taken away (flags are only set, counts only raised,
+read bits only added), so a round trip loses nothing and running it again changes nothing.
+`kirikiri_share_progress` in `source/kirikiri_bridge.c`; `bridge_share_progress` in main.c.
+
+- **Endings**: the two endings lists (`games/<name>.endings.txt`, else the game's own
+  `endings.txt`) are paired by the ending's name ("Kanon - good end"; case ignored). Seen in
+  KiriKiri (any of its flags non-zero: `kanon_clear`, `gked.trail_p154`) and not in 3DVN:
+  the converted ending's first global is set (`g_end_gked 1`). Seen in 3DVN (any of its
+  globals) and not in KiriKiri: every KiriKiri flag of that ending is set (`sf.kanon_clear`,
+  and the label `gked.trail_p154` read). So G-Senjou's title music, `t_bg2` and, with
+  Haru's true end (`game_clear`), its Sound mode and Chapter Jump unlock from a 3DVN ending.
+- **Read text**, at label granularity. Every label of a scenario (KAG's read-mark name:
+  `*p20` is `sf.g01.trail_p20`; the n-th label of a repeated name `p100:n`, as KAG names
+  them) gets its lines in the converted chapter `ch/<scenario>.3vs`: from where the label is
+  found (as in (b)) to the next found label, cut after the label's own last line (each of its
+  text lines followed within the next 8, then the pieces of a split line and lines without
+  words; the conversion appends the scenes a chapter calls after its end). A label without
+  translated text of its own has no lines. 3DVN records a line as read at the instruction
+  after it.
+  - KiriKiri -> 3DVN: a label passed at least once (count > 0) marks all its lines read.
+  - 3DVN -> KiriKiri: a label is read when **all** its lines are read in 3DVN (KAG itself
+    counts a label only when it is left; a label read half-way stays unread); a label with
+    no lines of its own is read when the next label that has some is. It gets count 1.
+  Checked on all 83 chapters (`tests/test_kirikiri_share.c`): 33348 of 34763 labels have
+  lines, 41429 of the 41706 lines of the chapters' own text (99.3%) belong to a label,
+  none out of order; reading all of g01 in 3DVN marks every label with lines (891 of 893)
+  and gives back all 924 lines.
+- **CG / gallery unlocks**: G-Senjou's CG mode shows a picture when `sf[<image>]` is set,
+  which KAG's `simg` (behind `@bg`, `@ev`, `@addimg`, `@strans`, `@simg`, `@bg_mosaic`,
+  `@ev_mosaic`) sets for every image shown. For each label that becomes read from 3DVN, the
+  images its part of the scenario shows are set too (`ev_kanon_01` once g02 is read in
+  3DVN). The converted game's Extras gallery shows every picture in `gallery/thumbs`
+  without unlocks, so nothing needs carrying that way: KiriKiri's own image flags stay in
+  its `su.ksd` (merged, never cleared), and pictures seen in 3DVN reach KiriKiri through
+  the read labels. Sound mode and Chapter Jump unlock with `game_clear` (an ending, above);
+  this release has no scene replay (its button is commented out in `ex_cg.ks`).
+
+**Limits**: G-Senjou only (its read-mark layout `sf.<scenario>.trail_<label>`, its image
+macros, scenario files loose in the game folder); only with a sync server (not Import
+saves); KiriKiri needs a system save first (after its first run); 3DVN -> KiriKiri images
+come from the scenario text, so pictures shown by script code (`&` expressions) or in a label
+without text of its own whose next label is unread are not set; the adult scenes the
+conversion adds (the unrated patch's `g?h*.ks`, not in this release's scenario folder) have
+no KiriKiri labels, so they are not shared; a few labels are not found (above) and are not
+shared; other `sf` flags (`show_next_chapter`, `op_movie`, `h3_mizuha`, settings) stay
+KiriKiri's own.
+
+Verified end to end on Linux (podman, local sync server, copies of real saves): 3DVN with
+`g_end_gted` and all of g02 read -> Sync -> KiriKiri's `su.ksd` (here and on the server) got
+`tubaki_clear`, 873 labels and 17 images, and its CG mode shows `ev_kanon_01` (blank before);
+then KiriKiri flags `kanon_clear` and 120 labels of g03 -> Sync -> 3DVN's Endings list ticks
+"Kanon - good end" and 122 lines of g03 are read.
 

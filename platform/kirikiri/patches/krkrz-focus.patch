@@ -1,0 +1,103 @@
+--- a/visual/LayerManager.h
++++ b/visual/LayerManager.h
+@@ -408,6 +408,9 @@
+ 	void TJS_INTF_METHOD SetFocusedLayer(tTJSNI_BaseLayer * layer) { SetFocusTo(layer, false); }
+ 	tTJSNI_BaseLayer *FocusPrev(); // focus to previous layer
+ 	tTJSNI_BaseLayer *FocusNext(); // focus to next layer
++	// 3DVN: the arrow keys move the focus to the nearest focusable layer that way (dx, dy: -1,
++	// 0 or 1); without a focused layer, as FocusNext / FocusPrev
++	tTJSNI_BaseLayer *FocusDirection3dvn(int dx, int dy);
+ 	void ReleaseAllModalLayer(); // release all modal layer on invalidation
+ 	void SetModeTo(tTJSNI_BaseLayer *layer); // set mode to layer
+ 	void RemoveModeFrom(tTJSNI_BaseLayer *layer); // remove mode from layer
+--- a/visual/LayerManager.cpp
++++ b/visual/LayerManager.cpp
+@@ -10,6 +10,7 @@
+ //---------------------------------------------------------------------------
+ 
+ #include "tjsCommHead.h"
++#include <vector>
+ 
+ #include "tjsArray.h"
+ #include "LayerManager.h"
+@@ -748,6 +749,62 @@
+ 	return l;
+ }
+ //---------------------------------------------------------------------------
++// 3DVN: focus by direction
++static void TVP3dvnFocusCandidates(tTJSNI_BaseLayer *lay, std::vector<tTJSNI_BaseLayer*> &out)
++{
++	if(!lay->GetVisible()) return;
++	if(lay->GetNodeFocusable() && lay->GetJoinFocusChain()) out.push_back(lay);
++	for(tjs_uint i = 0; i < lay->GetCount(); i++)
++	{
++		tTJSNI_BaseLayer *child = lay->GetChildren(i);
++		if(child) TVP3dvnFocusCandidates(child, out);
++	}
++}
++tTJSNI_BaseLayer *tTVPLayerManager::FocusDirection3dvn(int dx, int dy)
++{
++	if(!FocusedLayer || !Primary)
++		return (dx > 0 || dy > 0) ? FocusNext() : FocusPrev();
++	std::vector<tTJSNI_BaseLayer*> cands;
++	TVP3dvnFocusCandidates(Primary, cands);
++	// rectangles in primary coordinates; along the arrow: how far, across it: how far off
++	tjs_int fx = 0, fy = 0;
++	FocusedLayer->ToPrimaryCoordinates(fx, fy);
++	tjs_int fw = FocusedLayer->GetWidth(), fh = FocusedLayer->GetHeight();
++	tTJSNI_BaseLayer *best = NULL;
++	tjs_int64 bestScore = 0;
++	for(tTJSNI_BaseLayer *c : cands)
++	{
++		if(c == FocusedLayer) continue;
++		tjs_int cx = 0, cy = 0;
++		c->ToPrimaryCoordinates(cx, cy);
++		tjs_int cw = c->GetWidth(), ch = c->GetHeight();
++		if(cw <= 0 || ch <= 0) continue;
++		tjs_int along, across;
++		if(dx)
++		{
++			// beyond the focused one's centre and its edge that way
++			tjs_int fc = fx + fw / 2, cc = cx + cw / 2;
++			if(dx > 0 ? (cc <= fc || cx + cw <= fx + fw) : (cc >= fc || cx >= fx)) continue;
++			along = dx > 0 ? cx - (fx + fw) : fx - (cx + cw);
++			if(along < 0) along = 0;
++			across = cy + ch <= fy ? fy - (cy + ch) : cy >= fy + fh ? cy - (fy + fh) : 0;
++		}
++		else
++		{
++			tjs_int fc = fy + fh / 2, cc = cy + ch / 2;
++			if(dy > 0 ? (cc <= fc || cy + ch <= fy + fh) : (cc >= fc || cy >= fy)) continue;
++			along = dy > 0 ? cy - (fy + fh) : fy - (cy + ch);
++			if(along < 0) along = 0;
++			across = cx + cw <= fx ? fx - (cx + cw) : cx >= fx + fw ? cx - (fx + fw) : 0;
++		}
++		// in line counts most; then nearest
++		tjs_int64 score = (tjs_int64)along + (tjs_int64)across * 3 + (across ? 100000 : 0);
++		if(!best || score < bestScore) { best = c; bestScore = score; }
++	}
++	if(best) SetFocusTo(best, dx > 0 || dy > 0);
++	return best;
++}
++//---------------------------------------------------------------------------
+ tTJSNI_BaseLayer *tTVPLayerManager::SearchFirstFocusable(bool ignore_chain_focusable)
+ {
+ 	// (primary only) search first focusable layer
+--- a/visual/LayerIntf.cpp
++++ b/visual/LayerIntf.cpp
+@@ -3569,7 +3569,14 @@
+ 	bool no_shift_downed =  !(shift & TVP_SS_SHIFT) && !(shift & TVP_SS_ALT) &&
+ 		!(shift & TVP_SS_CTRL);
+ 
+-	if((key == VK_TAB || key == VK_RIGHT || key == VK_DOWN) && no_shift_downed)
++	if((key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN) && no_shift_downed)
++	{
++		// 3DVN: [<LEFT>] [<RIGHT>] [<UP>] [<DOWN>] : to the nearest focusable that way
++		// (a remote / controller's D-pad on Android; was next / previous in the focus chain)
++		Manager->FocusDirection3dvn(key == VK_LEFT ? -1 : key == VK_RIGHT ? 1 : 0,
++			key == VK_UP ? -1 : key == VK_DOWN ? 1 : 0);
++	}
++	else if((key == VK_TAB || key == VK_RIGHT || key == VK_DOWN) && no_shift_downed)
+ 	{
+ 		// [TAB] [<RIGHT>] [<DOWN>] : to next focusable
+ 		Manager->FocusNext();

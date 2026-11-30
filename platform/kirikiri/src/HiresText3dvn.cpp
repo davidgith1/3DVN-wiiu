@@ -54,6 +54,7 @@ struct Item   // one drawText call, in the layer's image coordinates
 	tjs_int shlevel;
 	tjs_uint32 shcolor;
 	tjs_int shwidth, shofsx, shofsy;
+	tTVPBBBltMethod tmet = bmAlphaOnAlpha;   // how the layer drew it (from its draw face)
 	// or a blend over the text (a game tinting its text: operateRect of a colour onto it)
 	bool blend = false;
 	tTVPRect rect;                      // destination rectangle (image coordinates)
@@ -67,7 +68,8 @@ struct Run
 	tTVPRect box;                       // pixels it changed (image coordinates)
 	std::vector<tjs_uint32> before, after;
 	std::vector<Item> items;
-	// drawn at the screen's scale (straight-alpha ARGB), image coordinates times scale
+	bool premul = false;                // the layer's pixels are premultiplied (add-alpha face)
+	// drawn at the screen's scale (in the layer's pixel format), image coordinates times scale
 	double cscale = 0;
 	tjs_int cx0 = 0, cy0 = 0, cw = 0, ch = 0;
 	std::vector<tjs_uint32> cpix;
@@ -261,6 +263,9 @@ void tTVP3dvnHires::AfterDrawText(tTJSNI_BaseLayer *l, tjs_int x, tjs_int y, con
 	it.x = x; it.y = y; it.text = text; it.font = l->MainImage->GetFont();
 	it.color = color; it.opa = opa; it.aa = aa; it.shlevel = shlevel; it.shcolor = shcolor;
 	it.shwidth = shwidth; it.shofsx = shofsx; it.shofsy = shofsy;
+	// as tTJSNI_BaseLayer::DrawText chooses it
+	it.tmet = l->DrawFace == dfAddAlpha ? bmAlphaOnAddAlpha : l->DrawFace == dfOpaque ? bmAlpha : bmAlphaOnAlpha;
+	run.premul = l->DrawFace == dfAddAlpha;
 	run.items.push_back(it);
 	Layers[l].runs.push_back(std::move(run));
 }
@@ -385,6 +390,7 @@ void tTVP3dvnHires::AfterBlt(tTJSNI_BaseLayer *dest)
 	run.before.swap(Pend.before);
 	ReadPatch(dest->MainImage, run.box, run.after);
 	if (run.after == run.before) return;
+	run.premul = dest->DrawFace == dfAddAlpha;
 	run.items.swap(Pend.items);
 	Layers[dest].runs.push_back(std::move(run));
 }
@@ -446,6 +452,28 @@ public:
 	}
 };
 
+// debug: KRKR_HIRES_DUMP=DIR checks every frame that the text-free picture (G) differs from the
+// game's only where text was drawn, and on failure logs the runs and writes PPMs there
+void DumpPPM(const char *name, const tjs_uint32 *px, tjs_int w, tjs_int h, tjs_int stride /* pixels */)
+{
+	const char *dir = getenv("KRKR_HIRES_DUMP");
+	if (!dir || w <= 0 || h <= 0) return;
+	static int seq = 0;
+	char path[512];
+	snprintf(path, sizeof path, "%s/%03d_%s.ppm", dir, seq++, name);
+	FILE *f = fopen(path, "wb");
+	if (!f) return;
+	fprintf(f, "P6\n%d %d\n255\n", (int)w, (int)h);
+	for (tjs_int y = 0; y < h; y++)
+		for (tjs_int x = 0; x < w; x++)
+		{
+			tjs_uint32 c = px[(size_t)y * stride + x];
+			unsigned char b[3] = { (unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c };
+			fwrite(b, 1, 3, f);
+		}
+	fclose(f);
+}
+
 void RenderRun(Run &r, double s)
 {
 	if (r.cscale == s && !r.cpix.empty()) return;
@@ -489,7 +517,7 @@ void RenderRun(Run &r, double s)
 		hb.SetFont(f);
 		hb.DrawText(tTVPRect(0, 0, r.cw, r.ch),
 			(tjs_int)std::lround(it.x * s) - r.cx0, (tjs_int)std::lround(it.y * s) - r.cy0, it.text,
-			it.color, bmAlphaOnAlpha, it.opa, false, it.aa, it.shlevel, it.shcolor,
+			it.color, it.tmet, it.opa, false, it.aa, it.shlevel, it.shcolor,
 			(tjs_int)std::lround(it.shwidth * s), (tjs_int)std::lround(it.shofsx * s),
 			(tjs_int)std::lround(it.shofsy * s), nullptr);
 	}
@@ -649,6 +677,83 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	for (size_t i = 0; i < shown.size(); i++)
 		WritePatch(shown[i].layer->MainImage, Layers[shown[i].layer].ubox, saved[i]);
 
+	// debug: G may differ from the frame only where a run changed pixels (dilated by 2)
+	if (getenv("KRKR_HIRES_DUMP"))
+	{
+		tjs_int uw0 = U.get_width(), uh0 = U.get_height();
+		std::vector<unsigned char> txt((size_t)uw0 * uh0, 0);
+		for (const Shown &sh : shown)
+			for (const Run &r : Layers[sh.layer].runs)
+			{
+				tjs_int bw = r.box.get_width();
+				for (tjs_int y = r.box.top; y < r.box.bottom; y++)
+					for (tjs_int x = r.box.left; x < r.box.right; x++)
+					{
+						size_t k = (size_t)(y - r.box.top) * bw + (x - r.box.left);
+						if (r.before[k] == r.after[k]) continue;
+						for (tjs_int yy = y - 2; yy <= y + 2; yy++)
+							for (tjs_int xx = x - 2; xx <= x + 2; xx++)
+							{
+								tjs_int sx = sh.ax + xx - U.left, sy = sh.ay + yy - U.top;
+								if (sx >= 0 && sy >= 0 && sx < uw0 && sy < uh0) txt[(size_t)sy * uw0 + sx] = 1;
+							}
+					}
+			}
+		size_t bad = 0;
+		std::vector<tjs_uint32> badpx((size_t)uw0 * uh0, 0);
+		for (tjs_int y = 0; y < uh0; y++)
+		{
+			const tjs_uint32 *f = (const tjs_uint32 *)((const Uint8 *)surf->pixels + (U.top + y) * surf->pitch) + U.left;
+			const tjs_uint32 *g = (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left;
+			for (tjs_int x = 0; x < uw0; x++)
+			{
+				size_t k = (size_t)y * uw0 + x;
+				if (((f[x] ^ g[x]) & 0xffffff) && !txt[k]) { bad++; badpx[k] = 0xff0000; }
+				else if (txt[k]) badpx[k] = 0x404040;
+			}
+		}
+		static int badSets = 0;
+		if (bad * 100 > (size_t)uw0 * uh0 && badSets < 4)
+		{
+			badSets++;
+			fprintf(stderr, "(3DVN) hires BAD: G differs outside the text in %u of %u pixels; U %d,%d-%d,%d\n",
+				(unsigned)bad, (unsigned)(uw0 * uh0), (int)U.left, (int)U.top, (int)U.right, (int)U.bottom);
+			for (size_t i = 0; i < shown.size(); i++)
+			{
+				const LayerRuns &lr = Layers[shown[i].layer];
+				fprintf(stderr, "(3DVN) hires BAD:  layer %u %p at %d,%d type %d ubox %d,%d-%d,%d, %u runs\n", (unsigned)i,
+					(void *)shown[i].layer, (int)shown[i].ax, (int)shown[i].ay, (int)shown[i].layer->DisplayType,
+					(int)lr.ubox.left, (int)lr.ubox.top, (int)lr.ubox.right, (int)lr.ubox.bottom, (unsigned)lr.runs.size());
+				for (const Run &r : lr.runs)
+				{
+					unsigned nb = 0;
+					for (const Item &it : r.items) nb += it.blend;
+					fprintf(stderr, "(3DVN) hires BAD:    run box %d,%d-%d,%d items %u (blends %u)\n", (int)r.box.left,
+						(int)r.box.top, (int)r.box.right, (int)r.box.bottom, (unsigned)r.items.size(), nb);
+				}
+			}
+			DumpPPM("BADF", (const tjs_uint32 *)((const Uint8 *)surf->pixels + U.top * surf->pitch) + U.left, uw0, uh0, surf->pitch / 4);
+			{
+				std::vector<tjs_uint32> g((size_t)uw0 * uh0);   // bottom-up bitmap: row by row
+				for (tjs_int y = 0; y < uh0; y++)
+					memcpy(&g[(size_t)y * uw0], (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left, uw0 * 4);
+				DumpPPM("BADG", g.data(), uw0, uh0, uw0);
+			}
+			DumpPPM("BADmap", badpx.data(), uw0, uh0, uw0);
+			for (size_t i = 0; i < shown.size(); i++)
+			{
+				const LayerRuns &lr = Layers[shown[i].layer];
+				std::vector<tjs_uint32> a1(saved[i].size()), a2(saved[i].size());
+				for (size_t k = 0; k < a1.size(); k++) { a1[k] = (saved[i][k] >> 24) * 0x010101; a2[k] = (lr.textfree[k] >> 24) * 0x010101; }
+				char n[32];
+				snprintf(n, sizeof n, "BADL%u_A", (unsigned)i);
+				DumpPPM(n, a1.data(), lr.ubox.get_width(), lr.ubox.get_height(), lr.ubox.get_width());
+				snprintf(n, sizeof n, "BADL%u_tfA", (unsigned)i);
+				DumpPPM(n, a2.data(), lr.ubox.get_width(), lr.ubox.get_height(), lr.ubox.get_width());
+			}
+		}
+	}
+
 	// 2. where the text shows: F and G differ (widened by a pixel)
 	tjs_int uw = U.get_width(), uh = U.get_height();
 	std::vector<unsigned char> diff((size_t)uw * uh), mask((size_t)uw * uh, 0);
@@ -667,8 +772,14 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 
 	// 3. the texture shows G in U
 	{
+		// krkr bitmaps are bottom-up: GetScanLine(y + 1) is *before* GetScanLine(y) in memory, so the
+		// rows are gathered top-down (uploading from GetScanLine(U.top) with the pitch sent the rows
+		// above U, never composed this frame: stale pictures in the text box)
+		std::vector<tjs_uint32> rows((size_t)uw * uh);
+		for (tjs_int y = 0; y < uh; y++)
+			memcpy(&rows[(size_t)y * uw], (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left, uw * 4);
 		SDL_Rect r = { U.left, U.top, uw, uh };
-		SDL_UpdateTexture(tex, &r, (const tjs_uint32 *)G->GetScanLine(U.top) + U.left, G->GetPitchBytes());
+		SDL_UpdateTexture(tex, &r, rows.data(), uw * 4);
 		PrevU = U;
 	}
 
@@ -724,10 +835,12 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 					tjs_uint32 c = src[X - bx];
 					tjs_uint32 a = (c >> 24) * sh.opacity / 255;
 					if (!a) continue;
+					// straight alpha: colour times alpha; premultiplied: colour times the layer's opacity
+					tjs_uint32 k = r.premul ? (tjs_uint32)sh.opacity : a;
 					tjs_uint32 d = dst[X], na = 255 - a;
-					tjs_uint32 rr = (((c >> 16) & 0xff) * a + ((d >> 16) & 0xff) * na) / 255;
-					tjs_uint32 gg = (((c >> 8) & 0xff) * a + ((d >> 8) & 0xff) * na) / 255;
-					tjs_uint32 bb = ((c & 0xff) * a + (d & 0xff) * na) / 255;
+					tjs_uint32 rr = std::min<tjs_uint32>(255, (((c >> 16) & 0xff) * k + ((d >> 16) & 0xff) * na) / 255);
+					tjs_uint32 gg = std::min<tjs_uint32>(255, (((c >> 8) & 0xff) * k + ((d >> 8) & 0xff) * na) / 255);
+					tjs_uint32 bb = std::min<tjs_uint32>(255, ((c & 0xff) * k + (d & 0xff) * na) / 255);
 					tjs_uint32 aa = a + ((d >> 24) * na) / 255;
 					dst[X] = (aa << 24) | (rr << 16) | (gg << 8) | bb;
 				}
@@ -747,5 +860,6 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 
 void TVP3dvnHiresDrawOverlay(SDL_Renderer *ren)
 {
-	if (Overlay) SDL_RenderCopy(ren, Overlay, nullptr, nullptr);
+	const char *noov = getenv("KRKR_HIRES_NOOV");   // debug: the text-free picture alone
+	if (Overlay && !(noov && *noov)) SDL_RenderCopy(ren, Overlay, nullptr, nullptr);
 }

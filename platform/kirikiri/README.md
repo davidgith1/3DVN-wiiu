@@ -72,9 +72,17 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
 - present: text-free layers swapped in, the text region composed again (G), mask = where the
   normal frame differs from G, runs drawn with krkr's DrawText at k x into a premultiplied overlay
   over G; whole-window redraw while active; off during transitions / cached layers.
-- Status: G-Senjou at 2x (2560x1440): on for the message and line layers (log: "on, 89 runs in 2
-  layers"); **not yet checked visually**, and not tested at non-integer scales, with menus/history
-  over the text, or for speed. `copyRect` from text layers isn't followed (logged).
+- Text is replayed the way the layer drew it: `drawText`'s method follows the layer's draw face
+  (add-alpha layers are premultiplied, as G-Senjou's are), and such runs go into the overlay as
+  premultiplied pixels.
+- Status: G-Senjou at 2x (2560x1440), first scene: checked in screenshots: sharp white text with
+  its shadow over the panning background, identical in colour to the scaled text. Not yet tested
+  at non-integer scales, with speaker names / coloured text, menus or history over the text, or
+  for speed. `copyRect` from text layers isn't followed (logged).
+- Debugging: `KRKR_HIRES_DUMP=DIR` checks each frame that the text-free picture differs from the
+  game's only where text was drawn (logs "hires BAD" and writes PPMs otherwise);
+  `KRKR_HIRES_NOOV=1` shows the text-free picture without the text. krkr bitmaps are bottom-up:
+  read them row by row with `GetScanLine`, never with a pitch from one row.
 
 ### Original design notes
 

@@ -48,6 +48,9 @@ git -C "$SRC" apply "$HERE/patches/krkrsdl2-tlg.patch"   # TLG5 decoding (src/Tl
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-profile.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-profile.patch"
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-keys.patch"   # Android Back: Esc in a yes / no dialog
+# continuous handlers once a display frame, the main loop waits in between (-krkrfps / KRKR_FPS)
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-idle.patch"
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-upload.patch"   # only the changed part of the picture to the GPU
 echo src/3dvn/Profile3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/Tlg3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/TjsSpeed3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"

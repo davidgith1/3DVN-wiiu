@@ -527,6 +527,19 @@ Measuring:
   `chmod -R a+rX` there (else the app can't read them: "Cannot find storage startup.tjs").
 - PC: `KRKR_PROF=5` with the game; `tests/profile_report.sh console.log` makes the same report.
 
+## Main loop: waiting instead of spinning (`patches/krkrsdl2-idle.patch`)
+
+Kirikiri calls the *continuous handlers* (KAG's animations and `[wait]`-like loops, layer
+moves, transitions, G-Senjou's music-title box: everything registered with
+`System.addContinuousHandler`) on every main loop pass, and the loop did not wait at all while
+one was registered: up to 100,000 passes a second on PC (a whole core), 35,000 on the Shield,
+for a screen that shows 60 pictures. Now they are called at most once per display frame (the
+display's refresh rate; vsync paces the presents anyway) and the loop waits for events in
+between (`SDL_WaitEventTimeout` until they are due; input and timers still wake it at once).
+The handlers go by the tick they are given, so durations do not change (a transition ends on
+the first frame after its time, as with vsync before). `-krkrfps=N` / `KRKR_FPS=N` sets the rate,
+`-krkrfps=no` (or 0) brings back the old spin (to compare).
+
 ## Plan
 
 1. **PC prototype**: build krkrsdl2 on Linux, run the test games unmodified, list what fails.

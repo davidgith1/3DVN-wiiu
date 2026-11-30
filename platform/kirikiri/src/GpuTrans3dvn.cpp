@@ -43,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <algorithm>
 
 void TVP3dvnPeekTrans(iTVPDivisibleTransHandler *h, bool universal, tjs_int &phase, tjs_int &phasemax,
 	tTVPLayerType &type, tjs_int &vague, iTVPScanLineProvider *&rule);   // TransIntf.cpp (patched)
@@ -97,10 +98,12 @@ struct State
 	Uint32 startTicks = 0;
 	double startCpu = 0;
 	int cpuSteps = 0, gpuSteps = 0;
+	std::vector<tTJSNI_BaseLayer *> clear;   // visible layers above it that add nothing (at the start)
 } S;
 
 // (KRKR_GPUTRANS_CHECK) after a GPU transition: the next picture of that window, against its "after" picture
-struct EndCheck { const void *owner = nullptr; std::string method; std::vector<tjs_uint32> pix; tjs_int w = 0, h = 0; } E;
+struct EndCheck { const void *owner = nullptr; std::string method; std::vector<tjs_uint32> pix; tjs_int w = 0, h = 0; unsigned after = 0; } E;
+unsigned Compositions = 0;   // of the windows' pictures (by the engine)
 bool Checking() { static const bool c = getenv("KRKR_GPUTRANS_CHECK") != nullptr; return c; }
 
 // a window picture (SDL surface, 32 bits) against one of ours: largest / average channel difference
@@ -134,7 +137,8 @@ bool GLFailed = false;   // the GPU drawing failed once: transitions stay on the
 struct tTVP3dvnGpuTrans::Impl
 {
 	static void GiveUp(const char *why);
-	static const char *Covering(tTJSNI_BaseLayer *l);
+	static const char *Covering(tTJSNI_BaseLayer *l, bool start);
+	static bool AddsNothing(tTJSNI_BaseLayer *o);
 	static const char *NotEligible(tTJSNI_BaseLayer *l);
 	static bool Capture(tTJSNI_BaseLayer *l);
 	static bool Step(tTJSNI_BaseLayer *l);
@@ -159,7 +163,33 @@ void Impl::GiveUp(const char *why)
 
 // whether the layer is the window's whole picture: the primary layer, or an opaque layer that fills
 // it through opaque parents that fill theirs, with nothing visible drawn after it ("" when it is)
-const char *Impl::Covering(tTJSNI_BaseLayer *l)
+// a visible layer whose pixels change nothing under them: no opacity, or (alpha / additive alpha
+// types) all pixels zero, and the same for its visible children
+bool Impl::AddsNothing(tTJSNI_BaseLayer *o)
+{
+	if (o->Opacity == 0) return true;
+	if (o->DisplayType != ltAlpha && o->DisplayType != ltAddAlpha) return false;
+	if (o->MainImage)
+	{
+		tjs_int w = o->MainImage->GetWidth(), h = o->MainImage->GetHeight();
+		tjs_uint32 mask = o->DisplayType == ltAlpha ? 0xff000000u : 0xffffffffu;
+		for (tjs_int y = 0; y < h; y++)
+		{
+			const tjs_uint32 *p = (const tjs_uint32 *)o->MainImage->GetScanLine(y);
+			for (tjs_int x = 0; x < w; x++) if (p[x] & mask) return false;
+		}
+	}
+	for (tjs_uint i = 0; i < o->GetCount(); i++)
+	{
+		tTJSNI_BaseLayer *c = o->GetChildren(i);
+		if (c && c->Visible && !AddsNothing(c)) return false;
+	}
+	return true;
+}
+
+// start: at the transition's start (layers above that add nothing are remembered); later steps
+// accept only those (any drawing in them is seen as drawing in the window)
+const char *Impl::Covering(tTJSNI_BaseLayer *l, bool start)
 {
 	if (!l->Manager || !l->Manager->GetLayerTreeOwner()) return "no window";
 	tTJSNI_BaseLayer *p = l->Manager->GetPrimaryLayer();
@@ -177,7 +207,14 @@ const char *Impl::Covering(tTJSNI_BaseLayer *l)
 		for (tjs_uint i = 0; i < par->GetCount(); i++)
 		{
 			tTJSNI_BaseLayer *o = par->GetChildren(i);
-			if (o && o != c && o->Visible && o->GetOrderIndex() > order) return "a layer above it";
+			if (o && o != c && o->Visible && o->GetOrderIndex() > order)
+			{
+				if (start && AddsNothing(o)) { S.clear.push_back(o); continue; }
+				if (!start && std::find(S.clear.begin(), S.clear.end(), o) != S.clear.end()) continue;
+				if (Log()) fprintf(stderr, "(3DVN) gputrans: above: %s %d,%d %dx%d type %d opa %d\n", o->GetName().AsNarrowStdString().c_str(),
+					(int)o->Rect.left, (int)o->Rect.top, (int)o->Rect.get_width(), (int)o->Rect.get_height(), (int)o->DisplayType, (int)o->Opacity);
+				return "a layer above it";
+			}
 		}
 	}
 	if (l->DisplayType != ltOpaque || l->Opacity != 255) return "layer type / opacity";
@@ -187,7 +224,7 @@ const char *Impl::Covering(tTJSNI_BaseLayer *l)
 // what keeps this step on the CPU ("" when it can be drawn on the GPU)
 const char *Impl::NotEligible(tTJSNI_BaseLayer *l)
 {
-	const char *why = Covering(l);
+	const char *why = Covering(l, false);
 	if (*why) return why;
 	if (l->Manager->GetPrimaryLayer() != S.primary) return "window";
 	if (!l->DivisibleTransHandler || l->TransSelfUpdate) return "update type";
@@ -307,14 +344,18 @@ bool Impl::Step(tTJSNI_BaseLayer *l)
 
 void tTVP3dvnGpuTrans::Started(tTJSNI_BaseLayer *l, const ttstr &method)
 {
-	const char *why = Impl::Covering(l);   // only a transition of the whole window
+	if (S.layer && S.layer != l && S.layer->InTransition) return;     // (another window's runs)
+	std::vector<tTJSNI_BaseLayer *> clear;
+	S.clear.swap(clear);
+	const char *why = Impl::Covering(l, true);   // only a transition of the whole window
+	S.clear.swap(clear);
 	if (*why)
 	{
 		if (Log()) fprintf(stderr, "(3DVN) gputrans: %s of a layer: CPU (%s)\n", method.AsNarrowStdString().c_str(), why);
 		return;
 	}
-	if (S.layer && S.layer != l && S.layer->InTransition) return;     // (another window's runs)
 	S = State();
+	S.clear.swap(clear);
 	S.layer = l;
 	S.primary = l->Manager->GetPrimaryLayer();
 	S.method = method.AsNarrowStdString();
@@ -334,7 +375,10 @@ bool tTVP3dvnGpuTrans::Tick(tTJSNI_BaseLayer *l)
 	if (GLFailed) { Impl::GiveUp("no GPU drawing"); return false; }
 	const char *why = Impl::NotEligible(l);
 	if (*why) { Impl::GiveUp(why); return false; }
-	bool others = l->Manager->GetUpdateRegionForCompletion().GetCount() != 0;   // drawn since the last frame
+	// drawn since the last frame: in the window, or in the pictures (the source is hidden: its
+	// changes only mark its cache, as the layer's own changes mark its)
+	bool others = l->Manager->GetUpdateRegionForCompletion().GetCount() != 0 ||
+		(S.active && (l->CacheRecalcRegion.GetCount() != 0 || l->TransSrc->CacheRecalcRegion.GetCount() != 0));
 	if (!S.active)
 	{
 		if (others) return false;   // try again at the next step
@@ -363,7 +407,7 @@ void tTVP3dvnGpuTrans::Stopping(tTJSNI_BaseLayer *l)
 		l->Manager->AddUpdateRegion(tTVPRect(0, 0, S.w, S.h));
 	if (S.active && Checking())
 	{
-		E.owner = S.owner; E.method = S.method; E.pix = S.pix2; E.w = S.w; E.h = S.h;
+		E.owner = S.owner; E.method = S.method; E.pix = S.pix2; E.w = S.w; E.h = S.h; E.after = Compositions;
 	}
 	if (Log())
 	{
@@ -380,6 +424,7 @@ void tTVP3dvnGpuTrans::Stopping(tTJSNI_BaseLayer *l)
 
 void tTVP3dvnGpuTrans::Composing(tTJSNI_BaseLayer *primary)
 {
+	Compositions++;
 	if (!S.layer || primary != S.primary) return;
 	if (S.active) Impl::GiveUp("other drawing during the transition");
 	S.cpuSteps++;
@@ -730,7 +775,7 @@ bool Draw(SDL_Renderer *ren)
 // Returns true while such a transition runs (the window's own picture is then not shown).
 bool TVP3dvnGpuTransPresent(SDL_Renderer *ren, SDL_Texture *wintex, SDL_Surface *surf, tTJSNI_BaseWindow *win, int passes)
 {
-	if (E.owner && win && E.owner == static_cast<iTVPLayerTreeOwner *>(win))
+	if (E.owner && win && E.owner == static_cast<iTVPLayerTreeOwner *>(win) && Compositions != E.after)
 	{
 		// the engine's first picture after a GPU transition (composed whole) against its "after" picture
 		std::string what = E.method + ": end, the window's picture vs the transition's last";

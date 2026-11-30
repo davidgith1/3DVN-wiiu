@@ -1004,6 +1004,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	}
 	if (!active)
 	{
+		if (getenv("KRKR_HIRES_TRACE") && wasActive) fprintf(stderr, "(3DVN) hires trace %u: off\n", (unsigned)SDL_GetTicks());
 		*full = wasActive;
 		wasActive = false;
 		lastOk = false;
@@ -1012,6 +1013,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	wasActive = true;
 	if (same)
 	{
+		if (getenv("KRKR_HIRES_TRACE")) fprintf(stderr, "(3DVN) hires trace %u: same\n", (unsigned)SDL_GetTicks());
 		// the texture got the game's picture again: G again; the overlay is as it was
 		SDL_Rect r = { U.left, U.top, U.get_width(), U.get_height() };
 		SDL_UpdateTexture(tex, &r, GRows.data(), U.get_width() * 4);
@@ -1302,14 +1304,29 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	// same runs where the text shows as last time: the overlay is as it was
 	bool sameMask = mask == lastMask;
 	if (!sameMask) lastMask = mask;
-	if (sameKey && sameMask && !newOverlay)
+	// and the same text covered by layers above (1b): closing G-Senjou's Config, the fading screen
+	// covered the text, then the mask stopped changing before the fade ended and the overlay kept
+	// the text cut away (the page showed without its text until the next click)
+	static std::vector<unsigned char> lastWid;
+	bool sameWid = wid == lastWid;
+	if (!sameWid) lastWid = wid;
+	if (getenv("KRKR_HIRES_TRACE"))
+	{
+		size_t mk = 0;
+		for (unsigned char c : mask) mk += c;
+		fprintf(stderr, "(3DVN) hires trace %u: U %d,%d-%d,%d partial %d sameKey %d sameMask %d D %d,%d-%d,%d Rcov %d,%d-%d,%d mask %u PrevOv %d,%d-%d,%d\n",
+			(unsigned)SDL_GetTicks(), (int)U.left, (int)U.top, (int)U.right, (int)U.bottom, (int)partial, (int)sameKey, (int)sameMask,
+			(int)D.left, (int)D.top, (int)D.right, (int)D.bottom, (int)Rcov.left, (int)Rcov.top, (int)Rcov.right, (int)Rcov.bottom,
+			(unsigned)mk, (int)PrevOv.left, (int)PrevOv.top, (int)PrevOv.right, (int)PrevOv.bottom);
+	}
+	if (sameKey && sameMask && sameWid && !newOverlay)
 	{
 		lastOk = true;
 		return true;
 	}
 	// partial: drawn again only in O, the screen pixels on M (and one more around them)
 	tTVPRect O(0, 0, pw, ph);
-	bool ovPartial = partial && !newOverlay;
+	bool ovPartial = partial && !newOverlay && sameWid;
 	if (ovPartial)
 		TVPIntersectRect(&O, O, tTVPRect((tjs_int)std::ceil((M.left + U.left) * s) - 1, (tjs_int)std::ceil((M.top + U.top) * s) - 1,
 			(tjs_int)std::ceil((M.right + U.left) * s) + 1, (tjs_int)std::ceil((M.bottom + U.top) * s) + 1));

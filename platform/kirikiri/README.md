@@ -894,7 +894,65 @@ Measured on the PC, packed game, ARM code path (`-cpusse2=no -cpusse=no -cpummx=
 | main thread CPU (perf), notice screen's work | 72 ms | 63 ms |
 
 What is left of the notice's work is CPU: TJS compiling the plugins' `[iscript]` blocks (~30 %),
-image decoding (~20 %), running the scripts. Kirikiri Z's TJS bytecode cannot cache those as
-is: its exporter writes object constants (RegExp literals, constant arrays / dictionaries) as
-null. Shield estimate (CPU ~10x the PC): notice ~1 s instead of 8 s, ~2 s to the first frame
+image decoding (~20 %), running the scripts. (Compiled scripts are now kept between runs: see
+Script speed.) Shield estimate (CPU ~10x the PC): notice ~1 s instead of 8 s, ~2 s to the first frame
 instead of 7 s; to be measured with `tests/profile_android.sh`.
+
+## Script speed (`src/TjsSpeed3dvn.cpp`)
+
+On the Shield a press while text types cost 190-240 ms of script (`events`) in one pass, and
+compiling TJS took a large part of the start and the notice screen. Two changes
+(`patches/krkrz-tjsspeed.patch` hooks them into TJS2's `tTJSScriptBlock::SetText`), both
+keeping what scripts do exactly as it was:
+
+- **The English patch's word wrapping.** Nagato's word wrap (`MainWindow.tjs`, the `ch`
+  handler; fan translations of other KiriKiri games use it too) rebuilds the scenario line
+  without its `[tags]` for *every character shown*, reading `conductor.curLineStr[i]` one
+  character at a time in TJS: a 600-character line is ~6,000 property reads, string
+  compares and concatenations per character, and a press while typing shows the rest of the
+  page at once. When a script is compiled, that loop (matched statement for statement;
+  comments and layout ignored; only in code, not in strings or comments) is compiled as
+  `cleanStr = krkr3dvnWrapClean(conductor.curLineStr, cleanStr);`, a native function giving
+  the same value (`cleanStr += c` for each character outside `[...]` that is not `\\`, nested
+  brackets counted as the loop counts them). The replacement keeps the text's length and line
+  breaks, so source positions and error lines stay. Log: `(3DVN) word wrapping loop compiled
+  as a native call`.
+- **Compiled scripts kept between runs.** The first time a statement script (`Scripts.exec` /
+  `execStorage`, KAG's `[iscript]`; not expressions, not texts under 32 characters) is
+  compiled, its compiled form goes into a cache file; the next run loads it instead of
+  compiling. Not Kirikiri Z's bytecode exporter (it writes object constants as null, code as
+  16 bits, and drops what compiling registers): its own format holding every context's code,
+  data, source positions (as compiling left them, sorted or not), frame / argument counts and
+  links, the members compiling registered into classes and functions in the order it did
+  (including ones a later declaration of the same name replaced), and constant arrays /
+  dictionaries rebuilt as the parser builds them (elements added, members set, in order).
+  Looked up by the whole text (compared, not only hashed), the compile options and the
+  engine's GNU build id (a new engine starts the file over). Scripts using the preprocessor
+  (`@set`, `@if`) or holding a value it cannot rebuild are compiled as before (logged:
+  `compiled script not kept: ...`). One file per game: `$XDG_CACHE_HOME/krkrsdl2-3dvn/`
+  (else `~/.cache/krkrsdl2-3dvn/`) on PC, the app's `cache/krkr-tjs/` on Android (not the
+  save folder: Sync Saves syncs that). `KRKR_TJSCACHE=0` turns it off, `KRKR_TJSCACHE=DIR`
+  puts it in DIR. `KRKR_TJSCACHE_VERIFY=1` also compiles each script it loads and compares
+  the two (what is kept, and every context's member table in its order): G-Senjou's 78
+  scripts to the title and the first pages are the same. Compile warnings are not printed
+  again for a loaded script. With the log on: `(3DVN) script NAME compiled / loaded in N ms
+  (in all: ...)`.
+
+Measured on the PC, ARM code path (`-cpusse2=no -cpusse=no -cpummx=no -cpussse3=no`), packed
+game, 2560x1440, `build-kirikiri/t/presses.sh` (14 presses at a line / page end and 14
+while the next text types, the script time of the longest pass after each press, two runs):
+
+| | before | after |
+|---|---|---|
+| press while text types, script ms: max / median | 32.9 / 18.0, 32.5 / 16.7 | 14.7 / 7.0, 18.1 / 6.8 |
+| press at a line / page end, script ms: max / median | 1.4 / 0.6 | 1.5 / 0.4 |
+| compiling TJS, start to the title (notice included) | 67-70 ms | 13.5-15.6 ms loading (first run: 70 ms + writing the file, 5.8 MB) |
+| of it before the notice screen / in the notice screen | 42 / 28 ms | 9-12 / ~4 ms |
+
+(The Shield's CPU is ~7-10x slower: a press while typing ~70-150 ms instead of 190-240, and
+~0.4-0.5 s less of compiling at start.) Same screenshots as before on 19 pages (presses while
+typing and pages typed out), the title, load, config, save and a saved slot (only the save's
+clock time differs). What is left of a press while typing: about half is hi-res text's
+bookkeeping when the game blends each character with the speaker's colour
+(`tTVP3dvnHires::BeforeBlt` -> `Tint` -> `BltPatch`, two temporary bitmaps per run per blend),
+then KAG and the message layer (`processCh`, `drawText`, history).

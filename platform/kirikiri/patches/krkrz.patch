@@ -74,7 +74,7 @@ index ed71dd3..eb26b26 100644
  		/*
  		FT_Render_Glyph でレンダリングしないと以下の各値は取得できない
 diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
-index f871955..ddcacf1 100644
+index f871955..db0b539 100644
 --- a/visual/LayerIntf.cpp
 +++ b/visual/LayerIntf.cpp
 @@ -424,6 +424,7 @@ tTJSNI_BaseLayer::tTJSNI_BaseLayer()
@@ -98,7 +98,23 @@ index f871955..ddcacf1 100644
  
  	if(r.GetCount()) ImageModified = true;
  
-@@ -4159,6 +4163,7 @@ void tTJSNI_BaseLayer::CopyRect(tjs_int dx, tjs_int dy, tTVPBaseBitmap *src, tTV
+@@ -4121,6 +4125,15 @@ void tTJSNI_BaseLayer::PiledCopy(tjs_int dx, tjs_int dy, tTJSNI_BaseLayer *src,
+ 
+ 	tTVPRect rect;
+ 	if(!ClipDestPointAndSrcRect(dx, dy, rect, srcrect)) return; // out of the clipping rect
++	// 3DVN: a source layer of no size has nothing piled to copy (its cache, a bitmap of its size,
++	// would be 0 x 0: a division by zero)
++	if(src->Rect.get_width() <= 0 || src->Rect.get_height() <= 0)
++	{
++		static bool told = false;
++		if(!told) TVPAddLog(TJS_W("(3DVN) piledCopy from a layer of no size (") + src->GetName() + TJS_W("), skipped"));
++		told = true;
++		return;
++	}
+ 
+ 	src->IncCacheEnabledCount(); // enable cache
+ 	try
+@@ -4159,6 +4172,7 @@ void tTJSNI_BaseLayer::CopyRect(tjs_int dx, tjs_int dy, tTVPBaseBitmap *src, tTV
  
  	tTVPRect rect;
  	if(!ClipDestPointAndSrcRect(dx, dy, rect, srcrect)) return; // out of the clipping rect
@@ -106,7 +122,7 @@ index f871955..ddcacf1 100644
  
  	switch(DrawFace)
  	{
-@@ -4384,8 +4389,10 @@ void tTJSNI_BaseLayer::OperateRect(tjs_int dx, tjs_int dy, tTVPBaseBitmap *src,
+@@ -4384,8 +4398,10 @@ void tTJSNI_BaseLayer::OperateRect(tjs_int dx, tjs_int dy, tTVPBaseBitmap *src,
  	if(!MainImage) TVPThrowExceptionMessage(TVPNotDrawableLayerType);
  	if(!src) TVPThrowExceptionMessage(TVPSourceLayerHasNoImage);
  
@@ -117,7 +133,7 @@ index f871955..ddcacf1 100644
  
  	tTVPRect ur = rect;
  	ur.set_offsets(dx, dy);
-@@ -4798,6 +4805,12 @@ void tTJSNI_BaseLayer::GetFontList(tjs_uint32 flags, std::vector<ttstr> & list)
+@@ -4798,6 +4814,12 @@ void tTJSNI_BaseLayer::GetFontList(tjs_uint32 flags, std::vector<ttstr> & list)
  //---------------------------------------------------------------------------
  void tTJSNI_BaseLayer::MapPrerenderedFont(const ttstr & storage)
  {

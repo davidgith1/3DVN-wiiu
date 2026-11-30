@@ -252,6 +252,167 @@ static const char TVP3dvnPrelude[] =
 	"{\n"
 	"}\n";
 
+//---------------------------------------------------------------------------
+// Remote / controller in KAG games (run with the prelude; it waits for the game's KAG window,
+// global.kag). The Android app (KiriKiriInput.java) sends Back / Menu / B / START as Android's
+// Back key, VK_BROWSER_BACK here (in a yes / no dialog the engine makes it Esc: "No"), the
+// D-pad as the arrow keys and A as Enter. Keys reach Window.onKeyDown (wrapped here) first and
+// then, whatever it does, the focused layer (or the focus moves: see FocusDirection3dvn).
+//
+//  - Back: the game's "back / menu", a right click where nothing is: the top middle of the
+//    picture (where G-Senjou's own first.ks sends clicks from outside the picture). In the
+//    game KAG's right click (G-Senjou: Config), in its screens they back out (Config, Save /
+//    Load, backlog). With the text hidden: shows it again (G-Senjou ignores the right click
+//    then). Esc stays the game's own key (G-Senjou: "Exit the game?").
+//  - The D-pad in the game (no focused layer): buttons that only take the mouse (G-Senjou's
+//    button bar, focusable = false) join the focus chain while the D-pad is on them; A / Enter
+//    presses the focused one, then the focus leaves the bar (Enter reads on again), as do Back,
+//    another key or a click.
+//  - G-Senjou's Save / Load screen opened with a key: a slot is focused (the game leaves none):
+//    on Load the quick save when it is the newest save, so A loads it at once; else the game's
+//    own choice, the newest save's slot (on its page), or the page's first.
+//---------------------------------------------------------------------------
+static const char TVP3dvnPadScript[] = R"TJS(
+var tvp3dvnPad = %[ bar:[], keyUsed:false, saveloadPatched:false ];
+function tvp3dvnPadPos(lay)
+{
+	// lay's top left in its window's primary layer
+	var x = 0, y = 0;
+	for(var l = lay; l !== null && l.parent !== null; l = l.parent) { x += l.left; y += l.top; }
+	return [x, y];
+}
+function tvp3dvnPadBack(w)
+{
+	var x = w.primaryLayer.width \ 2, y = 1;
+	var lay = w.primaryLayer.getLayerAt(x, y);
+	if(typeof w.historyLayer != 'undefined' && w.historyLayer !== null && w.historyLayer.visible)
+	{
+		// the backlog (KAG's history layer): its own right click (G-Senjou's has a title on top)
+		lay = w.historyLayer;
+	}
+	else if(typeof w.messageLayerHiding != 'undefined' && w.messageLayerHiding &&
+		typeof w.showMessageLayerByUser != 'undefined' &&
+		!(typeof w.configShowing != 'undefined' && w.configShowing) &&
+		!(typeof w.saveloadShowing != 'undefined' && w.saveloadShowing))
+	{
+		// the text hidden by the player: back
+		w.showMessageLayerByUser();
+		return;
+	}
+	if(lay === null || lay === void) return;
+	var p = tvp3dvnPadPos(lay);
+	lay.onMouseDown(x - p[0], y - p[1], mbRight, 0);
+}
+function tvp3dvnPadBarFind(lay, out)
+{
+	if(!lay.visible) return;
+	if(!lay.focusable && lay.nodeEnabled && lay.hitThreshold < 256 &&
+		lay instanceof 'CustomButtonLayerBase') out.add(lay);
+	var c = lay.children;
+	for(var i = 0; i < c.count; i++) tvp3dvnPadBarFind(c[i], out);
+}
+function tvp3dvnPadEnter(w)
+{
+	// before the layers get the arrow: the mouse-only buttons join the focus chain, and the
+	// arrow then focuses one of them (the first or the last)
+	if(typeof global.CustomButtonLayerBase == 'undefined') return;
+	var bar = [];
+	tvp3dvnPadBarFind(w.primaryLayer, bar);
+	for(var i = 0; i < bar.count; i++) { bar[i].focusable = true; bar[i].joinFocusChain = true; }
+	tvp3dvnPad.bar = bar;
+}
+function tvp3dvnPadLeave(w)
+{
+	var bar = tvp3dvnPad.bar;
+	tvp3dvnPad.bar = [];
+	if(bar.find(w.focusedLayer) >= 0) w.focusedLayer = null;
+	for(var i = 0; i < bar.count; i++) if(isvalid bar[i]) bar[i].focusable = false;
+}
+function tvp3dvnPadSlotFocus(sl)
+{
+	// G-Senjou's save / load screen ends its fade in with no focused slot (fadeFinish): with a
+	// key in use, the slot its onShow picks (the newest save's, else the first) is focused
+	// again; on Load the quick save instead, when it is the newest save
+	try {
+		if(!tvp3dvnPad.keyUsed || !sl.visible) return;
+		sl.onShow();
+		if(sl.state != 1 || typeof global.defQuickSaveNum == 'undefined') return;
+		var dates = kag.bookMarkDates, q = defQuickSaveNum;
+		if(dates[q] === void || dates[q] == '') return;
+		var n = sf.newest_save;
+		if(n !== void && dates[n] !== void && dates[n] > dates[q]) return;
+		var items = sl.saveDataItems;
+		for(var i = 0; i < items.count; i++)
+			if(items[i].num == q) { kag.focusedLayer = items[i]; break; }
+	} catch(e) { Debug.message('(3DVN) save / load focus: ' + e.message); }
+}
+function tvp3dvnPadPatchSaveLoad()
+{
+	if(tvp3dvnPad.saveloadPatched || typeof global.SaveLoad_object == 'undefined') return;
+	var sl = global.SaveLoad_object.saveload;
+	if(sl === void || sl === null || typeof sl.fadeFinish == 'undefined' ||
+		typeof sl.onShow == 'undefined' || typeof sl.saveDataItems == 'undefined') return;
+	tvp3dvnPad.saveloadPatched = true;
+	tvp3dvnPad.faded = sl.fadeFinish;   // (TJS functions see no outer locals: kept here)
+	sl.fadeFinish = function() { tvp3dvnPad.faded(...); tvp3dvnPadSlotFocus(this); } incontextof sl;
+}
+function tvp3dvnPadInstall(w)
+{
+	var pad = tvp3dvnPad;
+	pad.window = w;
+	pad.down = w.onKeyDown;
+	pad.up = w.onKeyUp;
+	pad.mouse = w.onMouseDown;
+	pad.leaveLater = new Timer(function() {
+		tvp3dvnPad.leaveLater.enabled = false;
+		tvp3dvnPadLeave(tvp3dvnPad.window);
+	}, '');
+	pad.leaveLater.interval = 1;
+	w.onKeyDown = function(key, shift)
+	{
+		var pad = tvp3dvnPad;
+		try {
+			pad.keyUsed = true;
+			tvp3dvnPadPatchSaveLoad();
+			var arrow = key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN;
+			if(key == 0xA6)   // VK_BROWSER_BACK: Android's Back
+			{
+				if(pad.bar.count) tvp3dvnPadLeave(this); else tvp3dvnPadBack(this);
+				return;
+			}
+			if(arrow && !(shift & (ssShift | ssAlt | ssCtrl)) && focusedLayer === null && !pad.bar.count)
+				tvp3dvnPadEnter(this);
+			else if(pad.bar.count && !arrow && key != VK_RETURN && key != VK_SPACE)
+				tvp3dvnPadLeave(this);
+		} catch(e) { Debug.message('(3DVN) remote / controller keys: ' + e.message); }
+		pad.down(...);
+	} incontextof w;
+	w.onKeyUp = function(key, shift)
+	{
+		tvp3dvnPad.up(...);
+		// after the focused button has had the key up (it presses on key up)
+		if(tvp3dvnPad.bar.count && (key == VK_RETURN || key == VK_SPACE)) tvp3dvnPad.leaveLater.enabled = true;
+	} incontextof w;
+	w.onMouseDown = function()
+	{
+		tvp3dvnPad.keyUsed = false;
+		if(tvp3dvnPad.bar.count) tvp3dvnPadLeave(this);
+		tvp3dvnPad.mouse(...);
+	} incontextof w;
+	Debug.message('(3DVN) remote / controller keys ready');
+}
+var tvp3dvnPadWait = new Timer(function() {
+	try {
+		if(typeof global.kag == 'undefined' || global.kag === null || !isvalid global.kag) return;
+		if(typeof kag.conductor == 'undefined') return;   // not a KAG window
+		tvp3dvnPadWait.enabled = false;
+		tvp3dvnPadInstall(kag);
+	} catch(e) { tvp3dvnPadWait.enabled = false; Debug.message('(3DVN) remote / controller keys: ' + e.message); }
+}, '');
+tvp3dvnPadWait.interval = 200;
+tvp3dvnPadWait.enabled = true;
+)TJS";
+
 // -plugindir=DIR, -fontfile=FILE (local paths, from the Android app) as storage names for the
 // prelude: -3dvn-plugindir, -3dvn-fontfile
 static void TVP3dvnStorageArgument(const tjs_char *in, const tjs_char *out, bool folder)
@@ -271,5 +432,6 @@ void TVP3dvnRunPrelude()
 	TVP3dvnStorageArgument(TJS_W("-plugindir"), TJS_W("-3dvn-plugindir"), true);
 	TVP3dvnStorageArgument(TJS_W("-fontfile"), TJS_W("-3dvn-fontfile"), false);
 	TVPExecuteScript(ttstr(TVP3dvnPrelude), ttstr(TJS_W("3dvn-prelude.tjs")), 0);
+	TVPExecuteScript(ttstr(TVP3dvnPadScript), ttstr(TJS_W("3dvn-pad.tjs")), 0);
 	TVPAddLog(TJS_W("(3DVN) compatibility prelude loaded"));
 }

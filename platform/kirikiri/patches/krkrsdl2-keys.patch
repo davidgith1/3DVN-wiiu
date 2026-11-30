@@ -1,0 +1,52 @@
+--- a/src/core/sdl2/SDLApplication.cpp
++++ b/src/core/sdl2/SDLApplication.cpp
+@@ -569,6 +569,7 @@
+ 	Uint32 repaintAt3dvn = 0;   // back from the background: draw everything again then
+ 	bool SharedTick3dvn();
+ 	void SharedOffset3dvn(int &x, int &y);
++	tjs_uint KeyToVk3dvn(SDL_Keycode sym);
+ 
+ #ifdef KRKRSDL2_ENABLE_ZOOM
+ 	tTVPRect FullScreenDestRect;
+@@ -1928,6 +1929,16 @@
+ 	}
+ #endif
+ }
++// 3DVN: Android's Back (the app sends it for Back / Menu / B / START) is VK_BROWSER_BACK,
++// which the 3DVN prelude's key hook turns into the game's "back / menu" (a right click); in a
++// dialog drawn over the main window (yes / no) it is Esc, the dialogs' "No"
++tjs_uint TVPWindowWindow::KeyToVk3dvn(SDL_Keycode sym)
++{
++#ifdef TVP3DVN_SHARED_WINDOW
++	if (sym == SDLK_AC_BACK && this->shared3dvn) return VK_ESCAPE;
++#endif
++	return sdl_key_to_vk_key(sym);
++}
+ // 3DVN (TVP3DVN_SHARED_WINDOW): where a shared window sits in the main window's picture
+ void TVPWindowWindow::SharedOffset3dvn(int &x, int &y)
+ {
+@@ -3019,7 +3030,7 @@
+ 							unified_vk_key = VK_MENU;
+ 							break;
+ 					}
+-					TVPPostInputEvent(new tTVPOnKeyDownInputEvent(this->TJSNativeInstance, sdl_key_to_vk_key(event.key.keysym.sym), s));
++					TVPPostInputEvent(new tTVPOnKeyDownInputEvent(this->TJSNativeInstance, this->KeyToVk3dvn(event.key.keysym.sym), s));
+ 					if (unified_vk_key)
+ 					{
+ 						TVPPostInputEvent(new tTVPOnKeyDownInputEvent(this->TJSNativeInstance, unified_vk_key, s));
+@@ -3054,13 +3065,13 @@
+ 					}
+ 					if (!SDL_IsTextInputActive())
+ 					{
+-						TVPPostInputEvent(new tTVPOnKeyPressInputEvent(this->TJSNativeInstance, sdl_key_to_vk_key(event.key.keysym.sym)));
++						TVPPostInputEvent(new tTVPOnKeyPressInputEvent(this->TJSNativeInstance, this->KeyToVk3dvn(event.key.keysym.sym)));
+ 						if (unified_vk_key)
+ 						{
+ 							TVPPostInputEvent(new tTVPOnKeyPressInputEvent(this->TJSNativeInstance, unified_vk_key));
+ 						}
+ 					}
+-					TVPPostInputEvent(new tTVPOnKeyUpInputEvent(this->TJSNativeInstance, sdl_key_to_vk_key(event.key.keysym.sym), s));
++					TVPPostInputEvent(new tTVPOnKeyUpInputEvent(this->TJSNativeInstance, this->KeyToVk3dvn(event.key.keysym.sym), s));
+ 					if (unified_vk_key)
+ 					{
+ 						TVPPostInputEvent(new tTVPOnKeyUpInputEvent(this->TJSNativeInstance, unified_vk_key, s));

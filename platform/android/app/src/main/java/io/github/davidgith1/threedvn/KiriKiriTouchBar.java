@@ -31,7 +31,7 @@ import java.nio.charset.StandardCharsets;
  *            down (the button lit) until Skip is tapped again or the game is touched
  *   Auto     A (auto mode on / off)
  *   Log      mouse wheel up (opens the backlog; in it: one line back)
- *   Menu     right click (G-Senjou: Config; in a menu: back out)
+ *   Menu     Back (G-Senjou: Config; in a menu: back out; in a yes / no dialog: No)
  *   Q.Save   F4, Q.Load F5 (G-Senjou's default keys for quick save / load)
  *   Quit     the game's quit question
  *
@@ -266,7 +266,7 @@ final class KiriKiriTouchBar extends View {
                 break;
             case "auto": input.pressKey(KeyEvent.KEYCODE_A); break;
             case "history": input.wheel(true); break;
-            case "menu": input.rightClick(); break;
+            case "menu": input.menu(); break;   // as Back on a remote
             case "qsave": input.pressKey(KeyEvent.KEYCODE_F4); break;
             case "qload": input.pressKey(KeyEvent.KEYCODE_F5); break;
             case "quit": input.quit(); break;

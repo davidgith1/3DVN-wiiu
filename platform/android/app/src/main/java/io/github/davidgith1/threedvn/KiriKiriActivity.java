@@ -36,7 +36,7 @@ public class KiriKiriActivity extends SDLActivity {
         super.onCreate(savedInstanceState);
         input = new KiriKiriInput(this);
         touchBar = KiriKiriTouchBar.attach(this, input, getIntent().getStringExtra(EXTRA_GAME));
-        // Android 13+ hands Back to the app as a callback (no key event): Esc for KAG
+        // Android 13+ hands Back to the app as a callback (no key event): the game's back / menu
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> input.onBackGesture());
@@ -63,6 +63,12 @@ public class KiriKiriActivity extends SDLActivity {
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         if (input != null && input.onKey(event)) return true;
         return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if (input != null && input.onMotion(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
     }
 
     @Override

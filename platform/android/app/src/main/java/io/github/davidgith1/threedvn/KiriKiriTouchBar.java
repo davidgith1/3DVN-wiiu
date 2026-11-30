@@ -27,8 +27,8 @@ import java.nio.charset.StandardCharsets;
  * (KiriKiriActivity): a game made for a 1280x720 desktop window has buttons a few millimetres
  * tall on a phone. They send what the remote / controller mapping sends (KiriKiriInput):
  *
- *   Skip     tap: S (skip to the next stop; a tap on the game stops it); held: Ctrl (skips
- *            while held)
+ *   Skip     held: Ctrl while held (G-Senjou: skips, read text or not); tapped: Ctrl stays
+ *            down (the button lit) until Skip is tapped again or the game is touched
  *   Auto     A (auto mode on / off)
  *   Log      mouse wheel up (opens the backlog; in it: one line back)
  *   Menu     right click (G-Senjou: Config; in a menu: back out)
@@ -62,12 +62,14 @@ final class KiriKiriTouchBar extends View {
 
     // the finger on the bar (one at a time)
     private boolean tracking, holding;
+    /** Skip tapped: Ctrl kept down until the next tap on Skip or on the game */
+    private boolean skipLatched;
     private int pressed = -1;
     private final Runnable hold = this::held;
 
     /** Skip held: Ctrl down until the finger lifts. */
     private void held() {
-        if (pressed >= 0 && "skip".equals(names[pressed])) {
+        if (pressed >= 0 && "skip".equals(names[pressed]) && !skipLatched) {
             holding = true;
             input.keyDown(KeyEvent.KEYCODE_CTRL_LEFT);
             invalidate();
@@ -122,9 +124,16 @@ final class KiriKiriTouchBar extends View {
         });
     }
 
-    /** The size the engine made its window (the game's size): the picture's aspect. Any thread. */
+    /** The size the engine made its window: the picture's aspect, if it is the game's size (a
+     * full-screen window has the screen's: then 16:9 stays, G-Senjou's). Any thread. */
     void setGameSize(int width, int height) {
         if (width <= 0 || height <= 0) return;
+        android.util.DisplayMetrics screen = new android.util.DisplayMetrics();
+        ((Activity) getContext()).getWindowManager().getDefaultDisplay().getRealMetrics(screen);
+        float aspect = (float) width / height;
+        float screenAspect = (float) Math.max(screen.widthPixels, screen.heightPixels)
+                / Math.max(1, Math.min(screen.widthPixels, screen.heightPixels));
+        if (Math.abs(aspect / screenAspect - 1) < 0.02f) return;
         handler.post(() -> {
             gameAspect = (float) width / height;
             relayout();
@@ -184,7 +193,10 @@ final class KiriKiriTouchBar extends View {
         float x = event.getX(0) - at[0], y = event.getY(0) - at[1];
         switch (action) {
             case MotionEvent.ACTION_DOWN:
-                if (!onBar(x, y)) return false;
+                if (!onBar(x, y)) {
+                    releaseSkip();   // a touch on the game ends a latched skip (as KAG's click)
+                    return false;
+                }
                 tracking = true;
                 holding = false;
                 pressed = buttonAt(x, y);
@@ -244,7 +256,14 @@ final class KiriKiriTouchBar extends View {
 
     private void fire(String name) {
         switch (name) {
-            case "skip": input.pressKey(KeyEvent.KEYCODE_S); break;
+            case "skip":   // S (skipToStop) only advanced a line here: Ctrl, latched
+                if (skipLatched) {
+                    releaseSkip();
+                } else {
+                    skipLatched = true;
+                    input.keyDown(KeyEvent.KEYCODE_CTRL_LEFT);
+                }
+                break;
             case "auto": input.pressKey(KeyEvent.KEYCODE_A); break;
             case "history": input.wheel(true); break;
             case "menu": input.rightClick(); break;
@@ -252,6 +271,26 @@ final class KiriKiriTouchBar extends View {
             case "qload": input.pressKey(KeyEvent.KEYCODE_F5); break;
             case "quit": input.quit(); break;
             default: break;
+        }
+    }
+
+    private void releaseSkip() {
+        if (!skipLatched) return;
+        skipLatched = false;
+        input.keyUp(KeyEvent.KEYCODE_CTRL_LEFT);
+        invalidate();
+    }
+
+    /** Leaving the game (Home, a dialog of the system): no key stays down. */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) {
+            releaseSkip();
+            if (holding) {
+                holding = false;
+                input.keyUp(KeyEvent.KEYCODE_CTRL_LEFT);
+            }
         }
     }
 
@@ -274,15 +313,20 @@ final class KiriKiriTouchBar extends View {
             if (b == null) continue;
             RectF r = new RectF(b.left, b.top, b.right, b.bottom);
             r.inset(frame.getStrokeWidth() / 2, frame.getStrokeWidth() / 2);
-            if (i == pressed) canvas.drawRoundRect(r, radius, radius, fill);
+            boolean lit = "skip".equals(names[i]) && (skipLatched || (i == pressed && holding));
+            if (i == pressed || lit) canvas.drawRoundRect(r, radius, radius, fill);
             canvas.drawRoundRect(r, radius, radius, frame);
             boolean withLabel = b.height() >= 52 * density;
             float iconSize = Math.min(b.width(), b.height()) * (withLabel ? 0.36f : 0.5f);
             float cx = b.left + b.width() / 2;
             float cy = withLabel ? b.top + b.height() * 0.40f : b.top + b.height() / 2;
-            drawIcon(canvas, names[i], cx, cy, iconSize / 2, i == pressed && holding);
+            drawIcon(canvas, names[i], cx, cy, iconSize / 2, lit);
             if (withLabel) {
-                canvas.drawText(title(names[i]), cx, b.bottom - b.height() * 0.13f, label);
+                String text = title(names[i]);   // smaller to fit a narrow button
+                label.setTextSize(12 * density);
+                float fits = (b.width() - 8 * density) / label.measureText(text);
+                if (fits < 1) label.setTextSize(12 * density * Math.max(fits, 0.6f));
+                canvas.drawText(text, cx, b.bottom - b.height() * 0.13f, label);
             }
         }
     }

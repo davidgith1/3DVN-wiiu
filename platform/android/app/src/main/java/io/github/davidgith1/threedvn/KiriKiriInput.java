@@ -61,6 +61,7 @@ final class KiriKiriInput {
 
     // vertical swipes: the mouse wheel
     private static final float SCROLL_STEP_DP = 40;
+    private static final float WHEEL_NOTCH = 120;
     /** After the backlog was opened (a wheel step up), swipes up scroll on for this long. */
     private static final long HISTORY_RECENT_MS = 60000;
     private final float scrollStep;
@@ -188,10 +189,12 @@ final class KiriKiriInput {
     // ----------------------------------------------------------------------------- actions --
     // (KiriKiriTouchBar's buttons; the keys are G-Senjou's defaults, see the README)
 
-    /** One step of the mouse wheel, where the mouse is. */
+    /** One step of the mouse wheel, where the mouse is. Kirikiri SDL2 hands SDL's wheel amount
+     * to the scripts as it is, while KAG counts in Windows' units (120 a notch: the backlog
+     * scrolls delta \ 120 lines, so 1 would open it but never scroll or close it). */
     void wheel(boolean up) {
         if (up) wheelUpAt = now();
-        SDLActivity.onNativeMouse(0, MotionEvent.ACTION_SCROLL, 0f, up ? 1f : -1f, false);
+        SDLActivity.onNativeMouse(0, MotionEvent.ACTION_SCROLL, 0f, up ? WHEEL_NOTCH : -WHEEL_NOTCH, false);
     }
 
     /** A right click where the finger last was (else in the middle of the picture). */

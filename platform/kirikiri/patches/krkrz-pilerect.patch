@@ -1,0 +1,63 @@
+diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
+--- a/visual/LayerIntf.cpp
++++ b/visual/LayerIntf.cpp
+@@ -6733,6 +6733,34 @@ tjs_uint64 tTJSNI_BaseLayer::GetTransTick()
+ 
+ 
+ 
++//---------------------------------------------------------------------------
++// 3DVN: KiriKiri 2's pileRect / blendRect (obsolete there, dropped in Kirikiri Z), still used by
++// games (G-Senjou's save thumbnails pile the message layers with pileRect):
++// pileRect(dleft, dtop, src, sleft, stop, swidth, sheight, opa=255) blends src's image by its
++// pixel alpha (= operateRect with omAlpha), blendRect the same treating src as opaque (omOpaque).
++// The 9th argument (hold destination alpha) was deprecated already in KiriKiri 2: ignored.
++static void TVP3dvnPileOrBlendRect(tTJSNI_BaseLayer *_this, tjs_int numparams,
++	tTJSVariant **param, tTVPBlendOperationMode mode)
++{
++	tTJSNI_BaseLayer * src = NULL;
++	tTJSVariantClosure clo = param[2]->AsObjectClosureNoAddRef();
++	if(clo.Object)
++	{
++		if(TJS_FAILED(clo.Object->NativeInstanceSupport(TJS_NIS_GETINSTANCE,
++			tTJSNC_Layer::ClassID, (iTJSNativeInstance**)&src)))
++			TVPThrowExceptionMessage(TVPSpecifyLayer);
++	}
++	if(!src) TVPThrowExceptionMessage(TVPSpecifyLayer);
++	tTVPBaseBitmap *srcimage = src->GetMainImage();
++	if(!srcimage) TVPThrowExceptionMessage(TVPSourceLayerHasNoImage);
++
++	tTVPRect rect(*param[3], *param[4], *param[5], *param[6]);
++	rect.right += rect.left;
++	rect.bottom += rect.top;
++
++	_this->OperateRect(*param[0], *param[1], srcimage, rect, mode,
++		(numparams>=8 && param[7]->Type() != tvtVoid)?(tjs_int)*param[7]:255);
++}
+ //---------------------------------------------------------------------------
+ // tTJSNC_Layer : TJS Layer class
+ //---------------------------------------------------------------------------
+@@ -7289,6 +7317,24 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/operateRect)
+ }
+ TJS_END_NATIVE_METHOD_DECL(/*func. name*/operateRect)
+ //----------------------------------------------------------------------
++// 3DVN: KiriKiri 2's pileRect / blendRect (TVP3dvnPileOrBlendRect above)
++TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/pileRect)
++{
++	TJS_GET_NATIVE_INSTANCE(/*var. name*/_this, /*var. type*/tTJSNI_Layer);
++	if(numparams < 7) return TJS_E_BADPARAMCOUNT;
++	TVP3dvnPileOrBlendRect(_this, numparams, param, omAlpha);
++	return TJS_S_OK;
++}
++TJS_END_NATIVE_METHOD_DECL(/*func. name*/pileRect)
++TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/blendRect)
++{
++	TJS_GET_NATIVE_INSTANCE(/*var. name*/_this, /*var. type*/tTJSNI_Layer);
++	if(numparams < 7) return TJS_E_BADPARAMCOUNT;
++	TVP3dvnPileOrBlendRect(_this, numparams, param, omOpaque);
++	return TJS_S_OK;
++}
++TJS_END_NATIVE_METHOD_DECL(/*func. name*/blendRect)
++//----------------------------------------------------------------------
+ TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/stretchCopy)
+ {
+ 	// dx, dy, dw, dh, src, sx, sy, sw, sh, type=0

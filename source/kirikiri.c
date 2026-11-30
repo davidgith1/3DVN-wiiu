@@ -11,7 +11,10 @@
 
 #include "kirikiri_save.h"
 
-#ifdef VN_KIRIKIRI
+#if defined(VN_KIRIKIRI) && defined(__ANDROID__)
+#include <SDL.h>
+#include <jni.h>
+#elif defined(VN_KIRIKIRI)
 #include <errno.h>
 #include <signal.h>
 #include <sys/types.h>
@@ -89,7 +92,75 @@ int kirikiri_game_target(const char *dir, char *target, size_t size)
 
 /* ---------- starting the engine ---------- */
 
-#ifdef VN_KIRIKIRI
+#if defined(VN_KIRIKIRI) && defined(__ANDROID__)
+/* Android: the engine is libkrkr.so in KiriKiriActivity, a process of its own, started by the
+   app's activity (ThreeDvnActivity.startKiriKiri / kiriKiriRunning, called through JNI). */
+static int launched;
+
+int kirikiri_launch(const char *target, const char *datapath, const char *args, char *error, size_t error_size)
+{
+	char game[4096];   /* PATH_MAX */
+	if (realpath(target, game) == NULL) snprintf(game, sizeof(game), "%s", target);
+	JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+	jobject activity = (jobject)SDL_AndroidGetActivity();
+	if (env == NULL || activity == NULL) {
+		snprintf(error, error_size, "cannot start the KiriKiri engine here");
+		return 0;
+	}
+	jclass type = (*env)->GetObjectClass(env, activity);
+	jmethodID start = (*env)->GetMethodID(env, type, "startKiriKiri",
+		"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+	jstring failed = NULL;
+	if (start != NULL) {
+		jstring g = (*env)->NewStringUTF(env, game), d = (*env)->NewStringUTF(env, datapath);
+		jstring a = (*env)->NewStringUTF(env, args != NULL ? args : "");
+		failed = (jstring)(*env)->CallObjectMethod(env, activity, start, g, d, a);
+		(*env)->DeleteLocalRef(env, g);
+		(*env)->DeleteLocalRef(env, d);
+		(*env)->DeleteLocalRef(env, a);
+	}
+	int ok = start != NULL && !(*env)->ExceptionCheck(env) && failed == NULL;
+	(*env)->ExceptionClear(env);
+	if (!ok) {
+		const char *why = failed != NULL ? (*env)->GetStringUTFChars(env, failed, NULL) : NULL;
+		snprintf(error, error_size, "%s", why != NULL ? why : "cannot start the KiriKiri engine");
+		if (why != NULL) (*env)->ReleaseStringUTFChars(env, failed, why);
+	}
+	if (failed != NULL) (*env)->DeleteLocalRef(env, failed);
+	(*env)->DeleteLocalRef(env, type);
+	(*env)->DeleteLocalRef(env, activity);
+	launched = ok;
+	return ok;
+}
+
+int kirikiri_running(int *status)
+{
+	if (!launched) return 0;
+	JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+	jobject activity = (jobject)SDL_AndroidGetActivity();
+	int running = 0;
+	if (env != NULL && activity != NULL) {
+		jclass type = (*env)->GetObjectClass(env, activity);
+		jmethodID check = (*env)->GetMethodID(env, type, "kiriKiriRunning", "()Z");
+		running = check != NULL && (*env)->CallBooleanMethod(env, activity, check);
+		(*env)->ExceptionClear(env);
+		(*env)->DeleteLocalRef(env, type);
+		(*env)->DeleteLocalRef(env, activity);
+	}
+	if (running) return 1;
+	launched = 0;
+	if (status != NULL) *status = 0;
+	return 0;
+}
+
+int kirikiri_default_datapath(char *out, size_t size)
+{
+	const char *files = SDL_AndroidGetInternalStoragePath();
+	if (files == NULL) return 0;
+	snprintf(out, size, "%s", files);
+	return 1;
+}
+#elif defined(VN_KIRIKIRI)
 static pid_t child = -1;
 
 static int find_engine(char *out, size_t size)
@@ -166,7 +237,7 @@ int kirikiri_running(int *status)
 int kirikiri_launch(const char *target, const char *datapath, const char *args, char *error, size_t error_size)
 {
 	(void)target; (void)datapath; (void)args;
-	snprintf(error, error_size, "KiriKiri games play on PC only");
+	snprintf(error, error_size, "KiriKiri games play on PC and Android only");
 	return 0;
 }
 

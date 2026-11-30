@@ -8,14 +8,18 @@ import org.libsdl.app.SDLActivity;
  * A KiriKiri game (branch kirikiri-engine): Kirikiri SDL2 (libkrkr.so, on this app's SDL) in a
  * process of its own (SDL runs one game per process; 3DVN's own engine stays in the main one).
  *
- * Started with the game's folder (the unpacked game, see platform/kirikiri/prepare_game.py):
+ * Started by 3DVN's game list (ThreeDvnActivity.startKiriKiri) with the game's folder (the
+ * unpacked game, see platform/kirikiri/prepare_game.py, or its data.xp3 / .exe), the folder for
+ * its saves and the options from games/<name>.kirikiri.txt; or by hand:
  *   adb shell am start -n io.github.davidgith1.threedvn/.KiriKiriActivity --es game FOLDER
  * The KAGParser plugin is loaded from the app's native library folder; the default font is one
- * of the system's.
+ * of the system's. The process ends with the game (the engine runs once per process).
  */
 public class KiriKiriActivity extends SDLActivity {
 
     public static final String EXTRA_GAME = "game";
+    public static final String EXTRA_DATAPATH = "datapath";   // -datapath (3DVN's saves/kirikiri/<name>/)
+    public static final String EXTRA_ARGS = "args";           // more options, separated by spaces
 
     private KiriKiriInput input;
 
@@ -33,6 +37,15 @@ public class KiriKiriActivity extends SDLActivity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> input.onBackGesture());
         }
+    }
+
+    /** The game has ended (the engine finishes the activity): end the process before 3DVN is
+     * back in front, which waits for it (ThreeDvnActivity.kiriKiriRunning); the engine's state
+     * would not survive a second game in it anyway. */
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (isFinishing()) System.exit(0);
     }
 
     @Override
@@ -74,19 +87,31 @@ public class KiriKiriActivity extends SDLActivity {
         File links = new File(getFilesDir(), "krkr");
         links.mkdirs();
         String nativeDir = getApplicationInfo().nativeLibraryDir;
-        String linkedGame = link(links, "game", game);
+        // a data.xp3 or .exe: its folder is linked, the file named in it
+        File gameFile = new File(game);
+        String file = gameFile.isFile() ? gameFile.getName() : null;
+        String linkedGame = link(links, "game", file != null ? gameFile.getParent() : game);
         String linkedPlugin = link(links, "libkagparser.so", nativeDir + "/libkagparser.so");
         String linkedFont = link(links, "font.ttf", systemFont());
-        String folder = linkedGame != null ? linkedGame : game;
-        if (!folder.endsWith("/")) folder += "/";
+        String target = linkedGame != null ? linkedGame + "/" + (file != null ? file : "") : game;
+        if (file == null && !target.endsWith("/")) target += "/";
+        java.util.List<String> args = new java.util.ArrayList<>();
+        args.add(target);
         // Plugins.link finds a plugin by its file name in the search path (local folders, as
         // they are): the native library folder. The link above is what the prelude checks for.
-        return new String[]{
-                folder,
-                "-krkrsdl2_pluginsearchpath=" + nativeDir,
-                "-plugindir=" + (linkedPlugin != null ? links.getAbsolutePath() : nativeDir),
-                "-fontfile=" + (linkedFont != null ? linkedFont : systemFont()),
-        };
+        args.add("-krkrsdl2_pluginsearchpath=" + nativeDir);
+        args.add("-plugindir=" + (linkedPlugin != null ? links.getAbsolutePath() : nativeDir));
+        args.add("-fontfile=" + (linkedFont != null ? linkedFont : systemFont()));
+        String data = getIntent().getStringExtra(EXTRA_DATAPATH);
+        if (data != null && new File(data).isDirectory()) {   // saves: linked like the game
+            String linkedData = link(links, "data", new File(data).getAbsolutePath());
+            args.add("-datapath=" + (linkedData != null ? linkedData : data) + "/");
+        }
+        String more = getIntent().getStringExtra(EXTRA_ARGS);
+        for (String word : more != null ? more.trim().split("\\s+") : new String[0]) {
+            if (!word.isEmpty()) args.add(word);
+        }
+        return args.toArray(new String[0]);
     }
 
     /** links/name -> target (replacing an older link); its path, or null if it failed. */
@@ -110,11 +135,14 @@ public class KiriKiriActivity extends SDLActivity {
         }
     }
 
+    /** In the app's kirikiri/ or 3dvn/games/ folder (internal storage or a drive). */
     private boolean insideOwnFolders(String path) {
         try {
             String game = new File(path).getCanonicalPath() + "/";
             for (File dir : getExternalFilesDirs(null)) {
-                if (dir != null && game.startsWith(dir.getCanonicalPath() + "/kirikiri/")) return true;
+                if (dir == null) continue;
+                String own = dir.getCanonicalPath();
+                if (game.startsWith(own + "/kirikiri/") || game.startsWith(own + "/3dvn/games/")) return true;
             }
         } catch (java.io.IOException ignored) {
             // not a usable path

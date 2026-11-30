@@ -1,4 +1,4 @@
-/* KiriKiri games next to 3DVN's own (PC): finding them in the games folders, starting the
+/* KiriKiri games next to 3DVN's own (PC, Android): finding them in the games folders, starting the
    KiriKiri engine (Kirikiri SDL2, platform/kirikiri/) on one as a child process, and reading
    the flags in a KiriKiri save file (TJS structures, as Dictionary.saveStruct writes them). */
 #ifndef KIRIKIRI_H
@@ -6,8 +6,9 @@
 
 #include <stddef.h>
 
-/* Starting the engine: Linux / BSD / macOS PCs (a child process). Reading saves: everywhere. */
-#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__) && !defined(_WIN32)
+/* Starting the engine: Linux / BSD / macOS PCs (a child process) and Android (KiriKiriActivity,
+   a process of its own: platform/android). Reading saves: everywhere. */
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__) && !defined(_WIN32)
 #define VN_KIRIKIRI 1
 #endif
 
@@ -22,6 +23,11 @@ int kirikiri_game_target(const char *dir, char *target, size_t size);
 int kirikiri_launch(const char *target, const char *datapath, const char *args, char *error, size_t error_size);
 /* While the engine runs: 1. Once it has exited: 0 (and *status = its exit status). */
 int kirikiri_running(int *status);
+#ifdef __ANDROID__
+/* Where the engine saves without -datapath (Kirikiri SDL2's SDL_GetPrefPath: the app's
+   internal files folder), for Import saves. Returns 1 and the folder. */
+int kirikiri_default_datapath(char *out, size_t size);
+#endif
 
 /* Reads a KiriKiri save file (.ksd / .kdt, or the data after a .bmp thumbnail): plain,
    scrambled (modes 0 and 1) or zlib-compressed (mode 2) UTF-16, or UTF-8 text. Returns the

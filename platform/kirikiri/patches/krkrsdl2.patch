@@ -202,7 +202,7 @@ index 5c16a31..c41b357 100644
  	if (this->needsGraphicUpdate)
  	{
  		if (this->bitmapCompletion)
-@@ -1719,6 +1757,29 @@ void TVPWindowWindow::TickBeat()
+@@ -1719,6 +1757,34 @@ void TVPWindowWindow::TickBeat()
  						}
  						SDL_UpdateTexture(this->texture, &rect, this->surface->pixels, this->surface->pitch);
  					}
@@ -215,7 +215,12 @@ index 5c16a31..c41b357 100644
 +					{
 +						SDL_Rect lr;
 +						SDL_RenderGetLogicalSize(this->renderer, &(lr.w), &(lr.h));
-+						for (int pass = 0; pass < 2; pass++)   // the frame, then the back buffer
++#if defined(KRKRSDL2_RENDERER_FULL_UPDATES)
++						const int passes = 1;   // every frame is drawn whole anyway
++#else
++						const int passes = 2;   // the frame, then the back buffer
++#endif
++						for (int pass = 0; pass < passes; pass++)
 +						{
 +							SDL_RenderSetLogicalSize(this->renderer, 0, 0);
 +							SDL_RenderFillRect(this->renderer, nullptr);
@@ -232,7 +237,7 @@ index 5c16a31..c41b357 100644
  #if defined(KRKRSDL2_ENABLE_ZOOM)
  					SDL_Rect destrect;
  					destrect.x = this->LastSentDrawDeviceDestRect.left;
-@@ -1755,6 +1816,8 @@ void TVPWindowWindow::TickBeat()
+@@ -1755,6 +1821,8 @@ void TVPWindowWindow::TickBeat()
  			}
  			else if (this->window && this->surface)
  			{

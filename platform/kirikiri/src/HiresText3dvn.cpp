@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 namespace {
@@ -67,9 +68,11 @@ struct Item   // one drawText call, in the layer's image coordinates
 };
 
 tjs_uint Seq = 0;
+tjs_uint64 RunSerial = 0;
 
 struct Run
 {
+	tjs_uint64 serial = ++RunSerial;    // new for every change of the run (to see that nothing changed)
 	tTVPRect box;                       // pixels it changed (image coordinates)
 	std::vector<tjs_uint32> before, after;
 	std::vector<Item> items;
@@ -86,6 +89,9 @@ struct LayerRuns
 	// from the last verification: the layer's pixels in ubox with all valid runs taken out
 	tTVPRect ubox;
 	std::vector<tjs_uint32> textfree;
+	// the layer's pixels in ubox and the runs' serials then (when both are the same, so is the result)
+	std::vector<tjs_uint32> raw;
+	std::vector<tjs_uint64> rawSer;
 };
 
 std::map<tTJSNI_BaseLayer *, LayerRuns> Layers;
@@ -201,9 +207,20 @@ bool tTVP3dvnHires::Impl::Verify(tTJSNI_BaseLayer *l, LayerRuns &lr)
 		++it;
 	}
 	if (lr.runs.empty()) return false;
+	if (u == lr.ubox && lr.rawSer.size() == lr.runs.size() && lr.raw.size() == (size_t)u.get_width() * u.get_height())
+	{
+		bool same = true;
+		for (size_t i = 0; i < lr.runs.size() && same; i++) same = lr.runs[i].serial == lr.rawSer[i];
+		tjs_int w = u.get_width();
+		for (tjs_int y = u.top; y < u.bottom && same; y++)
+			same = !memcmp(&lr.raw[(size_t)(y - u.top) * w], (const tjs_uint32 *)img->GetScanLine(y) + u.left, w * 4);
+		if (same) return true;
+	}
 	lr.ubox = u;
 	ReadPatch(img, u, lr.textfree);
-	std::vector<bool> ok(lr.runs.size());
+	lr.raw = lr.textfree;
+	static std::vector<bool> ok;
+	ok.assign(lr.runs.size(), false);
 	for (size_t i = lr.runs.size(); i-- > 0; )
 	{
 		Run &r = lr.runs[i];
@@ -214,6 +231,8 @@ bool tTVP3dvnHires::Impl::Verify(tTJSNI_BaseLayer *l, LayerRuns &lr)
 	for (size_t i = 0; i < lr.runs.size(); i++)
 		if (ok[i]) { if (j != i) lr.runs[j] = std::move(lr.runs[i]); j++; }
 	lr.runs.resize(j);
+	lr.rawSer.clear();
+	for (const Run &r : lr.runs) lr.rawSer.push_back(r.serial);
 	return j > 0;
 }
 
@@ -319,6 +338,7 @@ void tTVP3dvnHires::Impl::Tint(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, c
 		it.seq = seq;
 		r.items.push_back(std::move(it));
 		r.cpix.clear(); r.cscale = 0;
+		r.serial = ++RunSerial;
 	}
 }
 
@@ -448,8 +468,42 @@ tjs_int OvW = 0, OvH = 0;
 std::vector<tjs_uint32> OvBuf;      // premultiplied ARGB
 tTVPRect PrevOv(0, 0, 0, 0);       // overlay area drawn last time (screen pixels)
 tTVPBaseBitmap *G = nullptr;
+std::vector<tjs_uint32> GRows;      // G in U as uploaded last time (top-down rows)
 
 bool TypeOk(tTVPLayerType t) { return t == ltOpaque || t == ltAlpha || t == ltAddAlpha; }
+
+// KRKR_HIRES_PROF=1: every 2 s, the average ms per present of each phase, the time
+// between presents and the process's CPU time per present (also with -hirestext=no)
+struct Prof
+{
+	enum { Verify, Compose, Dump, Mask, UploadG, Overlay, UploadOv, Total, N };
+	double sum[N] = {}, cpu0 = 0, wall0 = 0, start = 0;
+	Uint64 t = 0, t0 = 0;
+	int frames = 0, active = 0, partial = 0, skipped = 0;
+	static bool On() { static int on = -1; if (on < 0) { const char *e = getenv("KRKR_HIRES_PROF"); on = e && *e ? 1 : 0; } return on == 1; }
+	static double Ms(Uint64 a, Uint64 b) { return (double)(b - a) * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
+	static double CpuMs() { timespec ts; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts); return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6; }
+	void Start() { if (On()) t = t0 = SDL_GetPerformanceCounter(); }
+	void Lap(int phase) { if (!On()) return; Uint64 n = SDL_GetPerformanceCounter(); sum[phase] += Ms(t, n); t = n; }
+	void End(bool act)
+	{
+		if (!On()) return;
+		sum[Total] += Ms(t0, SDL_GetPerformanceCounter());
+		active += act;
+		frames++;
+		double cpu = CpuMs(), wall = SDL_GetPerformanceCounter() * 1000.0 / (double)SDL_GetPerformanceFrequency();
+		if (wall0 == 0) start = wall;
+		else if (wall - wall0 < 2000) return;
+		else
+			fprintf(stderr, "(3DVN) hires prof: t=%.0fs %d presents (%d on, %d partial, %d unchanged), ms each: verify %.3f compose %.3f dump %.3f mask %.3f uploadG %.3f "
+				"overlay %.3f uploadOv %.3f total %.3f | between presents %.2f, process CPU %.2f\n", (wall - start) / 1000, frames, active, partial, skipped,
+				sum[Verify] / frames, sum[Compose] / frames, sum[Dump] / frames, sum[Mask] / frames, sum[UploadG] / frames,
+				sum[Overlay] / frames, sum[UploadOv] / frames, sum[Total] / frames, (wall - wall0) / frames, (cpu - cpu0) / frames);
+		cpu0 = cpu; wall0 = wall;
+		for (double &v : sum) v = 0;
+		frames = active = partial = skipped = 0;
+	}
+} Pf;
 
 class tGDrawable : public tTVPDrawable
 {
@@ -514,6 +568,17 @@ void DrawSpaced(tTVPBaseBitmap &hb, const Item &it, double s, tjs_int cx0, tjs_i
 	}
 }
 
+// a picture of rectangle "from" (rows of its width) moved into the layout of rectangle "to" (around it)
+template <class T> void Regrid(std::vector<T> &v, const tTVPRect &from, const tTVPRect &to)
+{
+	tjs_int fw = from.get_width(), tw = to.get_width();
+	if (v.size() != (size_t)fw * from.get_height()) { v.assign((size_t)tw * to.get_height(), T()); return; }
+	std::vector<T> n((size_t)tw * to.get_height(), T());
+	for (tjs_int y = from.top; y < from.bottom; y++)
+		memcpy(&n[(size_t)(y - to.top) * tw + (from.left - to.left)], &v[(size_t)(y - from.top) * fw], fw * sizeof(T));
+	v.swap(n);
+}
+
 void RenderRun(Run &r, double s)
 {
 	if (r.cscale == s && !r.cpix.empty()) return;
@@ -573,7 +638,10 @@ void RenderRun(Run &r, double s)
 // when the caller must redraw the whole window although the overlay is off (it just went off).
 bool TVP3dvnHiresPresent(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surface *surf, bool *full)
 {
-	return tTVP3dvnHires::Impl::Present(ren, tex, surf, full);
+	Pf.Start();
+	bool on = tTVP3dvnHires::Impl::Present(ren, tex, surf, full);
+	Pf.End(on);
+	return on;
 }
 
 bool tTVP3dvnHires::Impl::AnyTransition(tTJSNI_BaseLayer *l)
@@ -637,8 +705,10 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	if (s >= 1.2)
 	{
 		static std::string lastWhy;
+		static const bool dbg = getenv("KRKR_HIRES_DEBUG") != nullptr;
 		std::string why;
 		auto note = [&](tTJSNI_BaseLayer *l, const char *what) {
+			if (!dbg) return;
 			char b[160];
 			snprintf(b, sizeof b, " [%s %p %u runs: %s]", l->GetName().AsNarrowStdString().c_str(), (void *)l,
 				(unsigned)Layers[l].runs.size(), what);
@@ -688,13 +758,14 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		}
 		if (!shown.empty() && primary && !AnyTransition(primary)) active = true;
 		else if (!shown.empty()) why += " [transition]";
-		if (getenv("KRKR_HIRES_DEBUG") && why != lastWhy)
+		if (dbg && why != lastWhy)
 		{
 			fprintf(stderr, "(3DVN) hires text layers:%s\n", why.c_str());
 			lastWhy = why;
 		}
 	}
 
+	Pf.Lap(Prof::Verify);
 	static bool wasActive = false;
 	static size_t lastRuns = (size_t)-1, lastShown = (size_t)-1;
 	if (Log() && (active != wasActive || (active && (TotalRuns() != lastRuns || shown.size() != lastShown))))
@@ -704,8 +775,88 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		lastRuns = TotalRuns(); lastShown = shown.size();
 	}
 
-	// the texture holds G in PrevU from last time: back to the game's picture there
-	if (!PrevU.is_empty())
+	// what the text picture depends on besides the game's picture in U: when neither changed since
+	// the last present, G, the mask and the overlay are as they were (sameKey: only the runs and
+	// layers are as they were). When the layers and their places are the same and U only grew, they
+	// are done again only in D: where the game's picture changed and runs were added, changed or
+	// removed (each change of a run gives it a new serial; runs keep their order). A change of the layers under U shows in the game's picture, except one wholly
+	// under opaque text pixels.
+	static std::vector<tjs_uint64> key, lastKey, ser, lastSer, sorted;   // the layers and places; the runs
+	static std::vector<tTVPRect> box, lastBox;                            // the runs' boxes on the screen
+	static std::vector<tjs_uint32> lastF;   // the game's picture in U last time
+	static std::vector<unsigned char> diff, mask, lastMask;   // (step 2)
+	static tTVPRect lastU;
+	static bool lastOk = false;             // G, the mask and the overlay of last time are complete
+	bool sameKey = false, same = false, partial = false;
+	tTVPRect D(0, 0, 0, 0);                 // screen (primary) coordinates
+	if (active)
+	{
+		key.clear(); ser.clear(); box.clear();
+		tjs_uint64 sbits;
+		memcpy(&sbits, &s, sizeof sbits);
+		auto put = [](tjs_int64 v) { key.push_back((tjs_uint64)v); };
+		key.push_back(sbits); put(lw); put(lh);
+		for (const Shown &sh : shown)
+		{
+			const LayerRuns &lr = Layers[sh.layer];
+			put((tjs_int64)(intptr_t)sh.layer); put(sh.order); put(sh.ax); put(sh.ay); put(sh.opacity);
+			put(sh.clip.left); put(sh.clip.top); put(sh.clip.right); put(sh.clip.bottom);
+			for (const Run &r : lr.runs)
+			{
+				ser.push_back(r.serial);
+				box.push_back(r.box);
+				box.back().add_offsets(sh.ax, sh.ay);
+			}
+		}
+		partial = lastOk && key == lastKey && Contains(U, lastU);   // (U grows with added runs)
+		sameKey = partial && U == lastU && ser == lastSer;
+		if (partial && !sameKey)
+		{
+			// the boxes of runs new since last time, and of runs gone since
+			auto news = [](const std::vector<tjs_uint64> &a, const std::vector<tTVPRect> &ab,
+				const std::vector<tjs_uint64> &b, const tTVPRect &u, tTVPRect &d) {
+				sorted.assign(b.begin(), b.end());
+				std::sort(sorted.begin(), sorted.end());
+				for (size_t i = 0; i < a.size(); i++)
+				{
+					tTVPRect r;
+					if (!std::binary_search(sorted.begin(), sorted.end(), a[i]) && TVPIntersectRect(&r, ab[i], u)) Unite(d, r);
+				}
+			};
+			news(ser, box, lastSer, U, D);
+			news(lastSer, lastBox, ser, U, D);
+		}
+		if (partial && U != lastU)
+		{
+			// U grew: its new part is new, the rest moves to U's layout
+			const tTVPRect strips[4] = { tTVPRect(U.left, U.top, U.right, lastU.top), tTVPRect(U.left, lastU.bottom, U.right, U.bottom),
+				tTVPRect(U.left, lastU.top, lastU.left, lastU.bottom), tTVPRect(lastU.right, lastU.top, U.right, lastU.bottom) };
+			for (const tTVPRect &r : strips) if (!r.is_empty()) Unite(D, r);
+			Regrid(lastF, lastU, U); Regrid(GRows, lastU, U); Regrid(diff, lastU, U); Regrid(mask, lastU, U);
+		}
+		lastU = U;
+		key.swap(lastKey); ser.swap(lastSer); box.swap(lastBox);
+		tjs_int fw = U.get_width(), fh = U.get_height();
+		same = sameKey;
+		if (lastF.size() != (size_t)fw * fh) { lastF.assign((size_t)fw * fh, 0); same = partial = false; }
+		for (tjs_int y = 0; y < fh; y++)
+		{
+			const tjs_uint32 *f = (const tjs_uint32 *)((const Uint8 *)surf->pixels + (U.top + y) * surf->pitch) + U.left;
+			tjs_uint32 *l = &lastF[(size_t)y * fw];
+			if (!memcmp(l, f, fw * 4)) continue;
+			tjs_int x0 = 0, x1 = fw;
+			while (l[x0] == f[x0]) x0++;
+			while (l[x1 - 1] == f[x1 - 1]) x1--;
+			Unite(D, tTVPRect(U.left + x0, U.top + y, U.left + x1, U.top + y + 1));
+			memcpy(l, f, fw * 4);
+			same = false;
+		}
+		if (partial && D.is_empty()) same = true;   // runs added outside U
+	}
+
+	// the texture holds G in PrevU from last time: back to the game's picture there (unless G
+	// goes there again)
+	if (!PrevU.is_empty() && !(active && PrevU == U))
 	{
 		SDL_Rect r = { PrevU.left, PrevU.top, PrevU.get_width(), PrevU.get_height() };
 		SDL_UpdateTexture(tex, &r, (const Uint8 *)surf->pixels + PrevU.top * surf->pitch + PrevU.left * 4, surf->pitch);
@@ -715,9 +866,21 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	{
 		*full = wasActive;
 		wasActive = false;
+		lastOk = false;
 		return false;
 	}
 	wasActive = true;
+	if (same)
+	{
+		// the texture got the game's picture again: G again; the overlay is as it was
+		SDL_Rect r = { U.left, U.top, U.get_width(), U.get_height() };
+		SDL_UpdateTexture(tex, &r, GRows.data(), U.get_width() * 4);
+		PrevU = U;
+		Pf.skipped++;
+		return true;
+	}
+	lastOk = false;
+	Pf.partial += partial;
 
 	// 1. G: the screen in U composed with the text-free layers
 	if (!G || (tjs_int)G->GetWidth() != lw || (tjs_int)G->GetHeight() != lh)
@@ -725,7 +888,8 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		delete G;
 		G = new tTVPBaseBitmap(lw, lh, 32);
 	}
-	std::vector<std::vector<tjs_uint32>> saved(shown.size());
+	static std::vector<std::vector<tjs_uint32>> saved;   // (buffers kept from frame to frame)
+	saved.resize(shown.size());
 	for (size_t i = 0; i < shown.size(); i++)
 	{
 		LayerRuns &lr = Layers[shown[i].layer];
@@ -736,7 +900,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	{
 		tGDrawable d(G);
 		tTVPComplexRect region;
-		region.Or(U);
+		region.Or(partial ? D : U);
 		primary->InternalComplete2(region, &d);
 	}
 	catch (...)
@@ -747,25 +911,26 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	}
 	for (size_t i = 0; i < shown.size(); i++)
 		WritePatch(shown[i].layer->MainImage, Layers[shown[i].layer].ubox, saved[i]);
+	Pf.Lap(Prof::Compose);
 
-	// 1b. W: where layers above a text layer overlap its text (R), the screen composed again with
+	// 1b. W: where layers above a text layer overlap its text (Rcov), the screen composed again with
 	// each text layer's text box filled with its own colour: where that colour comes out unchanged
 	// the text is uncovered; elsewhere in R a menu, dialog or fading screen is over it (maybe
 	// translucent: F still differs from G there) and the game's own pixels are shown, no overlay.
 	// wl[i] is the layer of colour i; wid: per pixel of U the uncovered layer's index, 0xff for
 	// "outside R" (nothing above), 0xfe for covered.
 	std::vector<tTJSNI_BaseLayer *> wl;
-	tTVPRect R(0, 0, 0, 0);
+	tTVPRect Rcov(0, 0, 0, 0);   // ("R" in the menus branch; R is the redo area of a partial present)
 	for (size_t i = 0; i < shown.size(); i++)
 	{
 		wl.push_back(shown[i].layer);
 		tTVPRect ub = Layers[shown[i].layer].ubox;
 		ub.add_offsets(shown[i].ax, shown[i].ay);
 		if (TVPIntersectRect(&ub, ub, shown[i].clip) && TVPIntersectRect(&ub, ub, U))
-			Above(primary, shown[i].order, ub, R);
+			Above(primary, shown[i].order, ub, Rcov);
 	}
 	std::vector<unsigned char> wid((size_t)U.get_width() * U.get_height(), 0xff);
-	if (!R.is_empty() && wl.size() < 0xfe)
+	if (!Rcov.is_empty() && wl.size() < 0xfe)
 	{
 		static tTVPBaseBitmap *W = nullptr;
 		if (!W || (tjs_int)W->GetWidth() != lw || (tjs_int)W->GetHeight() != lh)
@@ -783,7 +948,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		{
 			tGDrawable d(W);
 			tTVPComplexRect region;
-			region.Or(R);
+			region.Or(Rcov);
 			primary->InternalComplete2(region, &d);
 		}
 		catch (...)
@@ -795,10 +960,10 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		for (size_t i = 0; i < shown.size(); i++)
 			WritePatch(shown[i].layer->MainImage, Layers[shown[i].layer].ubox, saved[i]);
 		tjs_int uw0 = U.get_width();
-		for (tjs_int y = R.top; y < R.bottom; y++)
+		for (tjs_int y = Rcov.top; y < Rcov.bottom; y++)
 		{
 			const tjs_uint32 *w = (const tjs_uint32 *)W->GetScanLine(y);
-			for (tjs_int x = R.left; x < R.right; x++)
+			for (tjs_int x = Rcov.left; x < Rcov.right; x++)
 			{
 				unsigned char k = 0xfe;
 				for (size_t i = 0; i < wl.size(); i++)
@@ -814,7 +979,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		for (unsigned char k : wid) cov += k == 0xfe;
 		char b[160];
 		snprintf(b, sizeof b, "(3DVN) hires text: above the text %d,%d-%d,%d, covered %u px\n",
-			(int)R.left, (int)R.top, (int)R.right, (int)R.bottom, (unsigned)cov);
+			(int)Rcov.left, (int)Rcov.top, (int)Rcov.right, (int)Rcov.bottom, (unsigned)cov);
 		if (last != b) { fputs(b, stderr); last = b; }
 	}
 
@@ -895,45 +1060,90 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		}
 	}
 
+	Pf.Lap(Prof::Dump);
+
 	// 2. where the text shows: F and G differ (widened by a pixel)
 	tjs_int uw = U.get_width(), uh = U.get_height();
-	std::vector<unsigned char> diff((size_t)uw * uh), mask((size_t)uw * uh, 0);
-	for (tjs_int y = 0; y < uh; y++)
+	// (in U's coordinates) diff again in R, the mask in M: R widened by a pixel (all of U when not partial)
+	tTVPRect R = partial ? D : U, M;
+	R.add_offsets(-U.left, -U.top);
+	TVPIntersectRect(&M, tTVPRect(R.left - 1, R.top - 1, R.right + 1, R.bottom + 1), tTVPRect(0, 0, uw, uh));
+	diff.resize((size_t)uw * uh);
+	mask.resize((size_t)uw * uh);
+	for (tjs_int y = R.top; y < R.bottom; y++)
 	{
 		const tjs_uint32 *f = (const tjs_uint32 *)((const Uint8 *)surf->pixels + (U.top + y) * surf->pitch) + U.left;
 		const tjs_uint32 *g = (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left;
-		for (tjs_int x = 0; x < uw; x++) diff[(size_t)y * uw + x] = ((f[x] ^ g[x]) & 0xffffff) != 0;
+		for (tjs_int x = R.left; x < R.right; x++) diff[(size_t)y * uw + x] = ((f[x] ^ g[x]) & 0xffffff) != 0;
 	}
-	for (tjs_int y = 0; y < uh; y++)
-		for (tjs_int x = 0; x < uw; x++)
+	for (tjs_int y = M.top; y < M.bottom; y++)
+		memset(&mask[(size_t)y * uw + M.left], 0, M.get_width());
+	for (tjs_int y = std::max<tjs_int>(0, M.top - 1); y < std::min(uh, M.bottom + 1); y++)
+		for (tjs_int x = std::max<tjs_int>(0, M.left - 1); x < std::min(uw, M.right + 1); x++)
 			if (diff[(size_t)y * uw + x])
-				for (tjs_int yy = std::max<tjs_int>(0, y - 1); yy <= std::min(uh - 1, y + 1); yy++)
-					for (tjs_int xx = std::max<tjs_int>(0, x - 1); xx <= std::min(uw - 1, x + 1); xx++)
+				for (tjs_int yy = std::max<tjs_int>(M.top, y - 1); yy <= std::min(M.bottom - 1, y + 1); yy++)
+					for (tjs_int xx = std::max<tjs_int>(M.left, x - 1); xx <= std::min(M.right - 1, x + 1); xx++)
 						mask[(size_t)yy * uw + xx] = 1;
+	// debug: done again in all of U, the diff and the mask are the same
+	bool check = partial && getenv("KRKR_HIRES_DUMP");
+	if (check)
+	{
+		std::vector<unsigned char> d2((size_t)uw * uh), m2((size_t)uw * uh, 0);
+		for (tjs_int y = 0; y < uh; y++)
+		{
+			const tjs_uint32 *f = (const tjs_uint32 *)((const Uint8 *)surf->pixels + (U.top + y) * surf->pitch) + U.left;
+			const tjs_uint32 *g = (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left;
+			for (tjs_int x = 0; x < uw; x++) d2[(size_t)y * uw + x] = ((f[x] ^ g[x]) & 0xffffff) != 0;
+		}
+		for (tjs_int y = 0; y < uh; y++)
+			for (tjs_int x = 0; x < uw; x++)
+				if (d2[(size_t)y * uw + x])
+					for (tjs_int yy = std::max<tjs_int>(0, y - 1); yy <= std::min(uh - 1, y + 1); yy++)
+						for (tjs_int xx = std::max<tjs_int>(0, x - 1); xx <= std::min(uw - 1, x + 1); xx++)
+							m2[(size_t)yy * uw + xx] = 1;
+		if (d2 != diff || m2 != mask) fprintf(stderr, "(3DVN) hires BAD: partial diff/mask differ\n");
+	}
+	Pf.Lap(Prof::Mask);
 
 	// 3. the texture shows G in U
 	{
 		// krkr bitmaps are bottom-up: GetScanLine(y + 1) is *before* GetScanLine(y) in memory, so the
 		// rows are gathered top-down (uploading from GetScanLine(U.top) with the pitch sent the rows
 		// above U, never composed this frame: stale pictures in the text box)
-		std::vector<tjs_uint32> rows((size_t)uw * uh);
-		for (tjs_int y = 0; y < uh; y++)
-			memcpy(&rows[(size_t)y * uw], (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left, uw * 4);
-		if (!R.is_empty())   // covered text: the game's pixels
-			for (tjs_int y = R.top - U.top; y < R.bottom - U.top; y++)
+		std::vector<tjs_uint32> &rows = GRows;
+		rows.resize((size_t)uw * uh);
+		// (the rest is as last time; but where text is or was covered the rows hold the game's
+		// pixels, so then all of U comes from G again: G itself is valid in all of U)
+		static bool covLast = false;
+		bool cov = !Rcov.is_empty();
+		tTVPRect RR = (cov || covLast) ? tTVPRect(0, 0, uw, uh) : R;
+		covLast = cov;
+		for (tjs_int y = RR.top; y < RR.bottom; y++)
+			memcpy(&rows[(size_t)y * uw + RR.left], (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left + RR.left, RR.get_width() * 4);
+		if (cov)   // covered text: the game's pixels
+			for (tjs_int y = Rcov.top - U.top; y < Rcov.bottom - U.top; y++)
 			{
 				const tjs_uint32 *f = (const tjs_uint32 *)((const Uint8 *)surf->pixels + (U.top + y) * surf->pitch) + U.left;
-				for (tjs_int x = R.left - U.left; x < R.right - U.left; x++)
+				for (tjs_int x = Rcov.left - U.left; x < Rcov.right - U.left; x++)
 					if (wid[(size_t)y * uw + x] == 0xfe) rows[(size_t)y * uw + x] = f[x];
 			}
 		SDL_Rect r = { U.left, U.top, uw, uh };
 		SDL_UpdateTexture(tex, &r, rows.data(), uw * 4);
 		PrevU = U;
 	}
+	if (check && Rcov.is_empty())   // (covered text: the rows hold the game's pixels there)
+		for (tjs_int y = 0; y < uh; y++)
+			if (memcmp(&GRows[(size_t)y * uw], (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left, uw * 4))
+			{
+				fprintf(stderr, "(3DVN) hires BAD: partial G rows differ\n");
+				break;
+			}
+	Pf.Lap(Prof::UploadG);
 
 	// 4. the text at the screen's resolution
 	tjs_int pw = (tjs_int)std::lround(lw * s), ph = (tjs_int)std::lround(lh * s);
-	if (!Overlay || OvW != pw || OvH != ph)
+	bool newOverlay = !Overlay || OvW != pw || OvH != ph;
+	if (newOverlay)
 	{
 		if (Overlay) SDL_DestroyTexture(Overlay);
 		Overlay = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, pw, ph);
@@ -949,9 +1159,27 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		OvBuf.assign((size_t)pw * ph, 0);
 		PrevOv = tTVPRect(0, 0, pw, ph);
 	}
-	for (tjs_int y = PrevOv.top; y < PrevOv.bottom; y++)
-		memset(&OvBuf[(size_t)y * pw + PrevOv.left], 0, PrevOv.get_width() * 4);
-	tTVPRect cur(0, 0, 0, 0);
+	// same runs where the text shows as last time: the overlay is as it was
+	bool sameMask = mask == lastMask;
+	if (!sameMask) lastMask = mask;
+	if (sameKey && sameMask && !newOverlay)
+	{
+		lastOk = true;
+		return true;
+	}
+	// partial: drawn again only in O, the screen pixels on M (and one more around them)
+	tTVPRect O(0, 0, pw, ph);
+	bool ovPartial = partial && !newOverlay;
+	if (ovPartial)
+		TVPIntersectRect(&O, O, tTVPRect((tjs_int)std::ceil((M.left + U.left) * s) - 1, (tjs_int)std::ceil((M.top + U.top) * s) - 1,
+			(tjs_int)std::ceil((M.right + U.left) * s) + 1, (tjs_int)std::ceil((M.bottom + U.top) * s) + 1));
+	static std::vector<tjs_uint32> ovCheck;   // debug: the overlay drawn in O, to compare
+	bool ovChecking = false;
+ovAgain:
+	tTVPRect clr = ovPartial ? O : PrevOv;
+	for (tjs_int y = clr.top; y < clr.bottom; y++)
+		memset(&OvBuf[(size_t)y * pw + clr.left], 0, clr.get_width() * 4);
+	tTVPRect cur = ovPartial ? PrevOv : tTVPRect(0, 0, 0, 0);
 	std::sort(shown.begin(), shown.end(), [](const Shown &a, const Shown &b) { return a.order < b.order; });
 	for (const Shown &sh : shown)
 	{
@@ -969,6 +1197,8 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 			tjs_int bx = (tjs_int)std::lround(sh.ax * s) + r.cx0, by = (tjs_int)std::lround(sh.ay * s) + r.cy0;
 			X0 = std::max(X0, bx); Y0 = std::max(Y0, by);
 			X1 = std::min(X1, bx + r.cw); Y1 = std::min(Y1, by + r.ch);
+			X0 = std::max(X0, O.left); Y0 = std::max(Y0, O.top);
+			X1 = std::min(X1, O.right); Y1 = std::min(Y1, O.bottom);
 			if (X0 >= X1 || Y0 >= Y1) continue;
 			Unite(cur, tTVPRect(X0, Y0, X1, Y1));
 			for (tjs_int Y = Y0; Y < Y1; Y++)
@@ -998,19 +1228,42 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 			}
 		}
 	}
+	if (check && ovPartial)
+	{
+		// debug: drawn again whole, the overlay is the same
+		ovCheck = OvBuf;
+		PrevOv = cur;
+		O = tTVPRect(0, 0, pw, ph);
+		ovPartial = false;
+		ovChecking = true;
+		goto ovAgain;
+	}
+	if (ovChecking && ovCheck != OvBuf) fprintf(stderr, "(3DVN) hires BAD: partial overlay differs\n");
+	Pf.Lap(Prof::Overlay);
 	tTVPRect up = cur;
 	if (!PrevOv.is_empty()) Unite(up, PrevOv);
+	if (ovPartial && !TVPIntersectRect(&up, up, O)) up = tTVPRect(0, 0, 0, 0);
 	if (!up.is_empty())
 	{
 		SDL_Rect r = { up.left, up.top, up.get_width(), up.get_height() };
 		SDL_UpdateTexture(Overlay, &r, &OvBuf[(size_t)up.top * pw + up.left], pw * 4);
 	}
 	PrevOv = cur;
+	Pf.Lap(Prof::UploadOv);
+	lastOk = true;
 	return true;
 }
 
 void TVP3dvnHiresDrawOverlay(SDL_Renderer *ren)
 {
 	const char *noov = getenv("KRKR_HIRES_NOOV");   // debug: the text-free picture alone
-	if (Overlay && !(noov && *noov)) SDL_RenderCopy(ren, Overlay, nullptr, nullptr);
+	if (!Overlay || (noov && *noov) || PrevOv.is_empty()) return;
+	// only the part with text (the rest is transparent), at the place the whole overlay maps it to
+	tjs_int lw = 0, lh = 0;
+	SDL_RenderGetLogicalSize(ren, &lw, &lh);
+	if (lw <= 0 || lh <= 0) { SDL_RenderCopy(ren, Overlay, nullptr, nullptr); return; }
+	float kx = (float)lw / OvW, ky = (float)lh / OvH;
+	SDL_Rect sr = { PrevOv.left, PrevOv.top, PrevOv.get_width(), PrevOv.get_height() };
+	SDL_FRect dr = { sr.x * kx, sr.y * ky, sr.w * kx, sr.h * ky };
+	SDL_RenderCopyF(ren, Overlay, &sr, &dr);
 }

@@ -78,6 +78,8 @@ struct Run
 	std::vector<tjs_uint32> before, after;
 	std::vector<Item> items;
 	bool premul = false;                // the layer's pixels are premultiplied (add-alpha face)
+	tTVPRect limit = tTVPRect(0, 0, 0, 0);   // (when not empty) shown only in there: text blended in from
+	                                    // another layer stays inside the rectangle it came in (see RunPad)
 	// drawn at the screen's scale (in the layer's pixel format), image coordinates times scale
 	double cscale = 0;
 	tjs_int cx0 = 0, cy0 = 0, cw = 0, ch = 0;
@@ -171,6 +173,7 @@ struct Pending
 	std::vector<tjs_uint32> before;
 	std::vector<Item> items;   // blends: the source's items, moved to the destination
 	tTVPRect itembox;          // blends: the destination rectangle the items cover
+	tTVPRect limit;            // blends: the destination rectangle of the blend
 } Pend;
 
 tjs_uint TotalRuns()
@@ -474,6 +477,8 @@ void tTVP3dvnHires::BeforeBlt(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, co
 		[](const Item &a, const Item &b) { return a.seq && a.seq == b.seq; }), Pend.items.end());
 	Pend.layer = dest;
 	Pend.box = dbox;
+	Pend.limit = rect;
+	Pend.limit.add_offsets(ox, oy);
 	Pend.active = true;
 }
 
@@ -487,6 +492,7 @@ void tTVP3dvnHires::AfterBlt(tTJSNI_BaseLayer *dest)
 	ReadPatch(dest->MainImage, run.box, run.after);
 	if (run.after == run.before) return;
 	run.premul = dest->DrawFace == dfAddAlpha;
+	run.limit = Pend.limit;
 	run.items.swap(Pend.items);
 	Layers[dest].runs.push_back(std::move(run));
 }
@@ -642,14 +648,33 @@ template <class T> void Regrid(std::vector<T> &v, const tTVPRect &from, const tT
 	v.swap(n);
 }
 
+// A run's text drawn at the screen's size reaches a little past the pixels it changed at the
+// game's size (the bigger font's glyphs and shadows are not exactly k times the small ones: the
+// shadow under the letters came out up to 2 screen pixels deeper). Each run is drawn, and shown,
+// in its box widened by this many game pixels (the mask still limits it to where text shows):
+// clipped to their own boxes, KAG's characters (one run each in the line layer) lost the bottom of
+// their shadows, which came back when the line was blended into the message layer as one run
+// (the line above jumped when the next one started)
+const tjs_int RunPad = 2;
+tTVPRect Padded(const tTVPRect &b) { return tTVPRect(b.left - RunPad, b.top - RunPad, b.right + RunPad, b.bottom + RunPad); }
+// where a run is drawn: its box widened, but not past its limit (KAG's line layer clips the shadow
+// of letters going down to its bottom; blended into the message layer, the run keeps that edge)
+tTVPRect Area(const Run &r)
+{
+	tTVPRect a = Padded(r.box);
+	if (!r.limit.is_empty() && !TVPIntersectRect(&a, a, r.limit)) a = r.box;
+	return a;
+}
+
 void RenderRun(Run &r, double s)
 {
 	if (r.cscale == s && !r.cpix.empty()) return;
 	r.cscale = s;
-	r.cx0 = (tjs_int)std::ceil(r.box.left * s);
-	r.cy0 = (tjs_int)std::ceil(r.box.top * s);
-	r.cw = (tjs_int)std::ceil(r.box.right * s) - r.cx0;
-	r.ch = (tjs_int)std::ceil(r.box.bottom * s) - r.cy0;
+	const tTVPRect pb = Area(r);
+	r.cx0 = (tjs_int)std::ceil(pb.left * s);
+	r.cy0 = (tjs_int)std::ceil(pb.top * s);
+	r.cw = (tjs_int)std::ceil(pb.right * s) - r.cx0;
+	r.ch = (tjs_int)std::ceil(pb.bottom * s) - r.cy0;
 	if (r.cw <= 0 || r.ch <= 0) { r.cpix.clear(); return; }
 	tTVPBaseBitmap hb(r.cw, r.ch, 32);
 	hb.Fill(tTVPRect(0, 0, r.cw, r.ch), 0);
@@ -864,7 +889,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 			l->ToPrimaryCoordinates(sh.ax, sh.ay);
 			sh.clip = clip;
 			sh.opacity = opa;
-			tTVPRect ub = Layers[l].ubox;
+			tTVPRect ub = Padded(Layers[l].ubox);
 			ub.add_offsets(sh.ax, sh.ay);
 			if (!TVPIntersectRect(&ub, ub, clip)) { note(l, "text outside"); continue; }
 			Unite(U, ub);
@@ -919,7 +944,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 			for (const Run &r : lr.runs)
 			{
 				ser.push_back(r.serial);
-				box.push_back(r.box);
+				box.push_back(Area(r));
 				box.back().add_offsets(sh.ax, sh.ay);
 			}
 		}
@@ -1301,7 +1326,7 @@ ovAgain:
 		unsigned char me = (unsigned char)(std::find(wl.begin(), wl.end(), sh.layer) - wl.begin());
 		for (Run &r : Layers[sh.layer].runs)
 		{
-			tTVPRect ar = r.box;
+			tTVPRect ar = Area(r);
 			ar.add_offsets(sh.ax, sh.ay);
 			if (!TVPIntersectRect(&ar, ar, sh.clip) || !TVPIntersectRect(&ar, ar, U)) continue;
 			RenderRun(r, s);

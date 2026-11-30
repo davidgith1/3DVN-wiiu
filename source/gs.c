@@ -1711,6 +1711,25 @@ static void say_key(const char *text, char *out, size_t size)
 	out[used] = '\0';
 }
 
+const char *gs_say_text(const GsProgram *program, int pc, char *key, size_t key_size)
+{
+	if (program == NULL || pc < 0 || pc >= program->code_count) return NULL;
+	const Instr *instr = &program->code[pc];
+	if (instr->op != OP_SAY || instr->b == NULL) return NULL;
+	if (key != NULL) say_key(instr->b, key, key_size);
+	return instr->b;
+}
+
+int gs_code_count(const GsProgram *program)
+{
+	return program != NULL ? program->code_count : 0;
+}
+
+void gs_text_key(const char *text, char *key, size_t key_size)
+{
+	say_key(text, key, key_size);
+}
+
 int gs_find_say(const GsProgram *program, const char *text, int near_pc)
 {
 	char want[GS_TEXT_LEN], have[GS_TEXT_LEN];

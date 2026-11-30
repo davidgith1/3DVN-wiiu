@@ -1,0 +1,39 @@
+// Audio stress test (deadlock reproducer): switches the music and plays sound effects every few ms.
+// Loaded with -3dvn-test-eval=Scripts.execStorage('file://./s/stress.tjs') on the title screen.
+global.stressN = 0;
+global.stressBgm = ["bgm_01", "bgm_02", "bgm_03", "bgm_04", "bgm_05", "bgm_06", "bgm_07", "bgm_08", "bgm_10"];
+global.stressSe = ["se_01.ogg", "se_02a.ogg", "se_02b.ogg", "se_02c.ogg", "se_01a.ogg"];
+global.stressRaw = [];
+for(var i = 0; i < 3; i++) stressRaw.add(new WaveSoundBuffer(kag));
+global.stressTick = function()
+{
+	stressN++;
+	var r = intrandom(0, 9);
+	var b = stressBgm[intrandom(0, stressBgm.count - 1)];
+	try
+	{
+		if(r <= 2) kag.bgm.play(%[storage:b, loop:true]);
+		else if(r == 3) kag.bgm.fadeIn(%[storage:b, loop:true, time:300]);
+		else if(r == 4) kag.bgm.exchange(%[storage:b, loop:true, time:200]);
+		else if(r == 5) kag.bgm.fadeOut(%[time:150]);
+		else if(r == 6) kag.bgm.stop();
+		else
+		{
+			var w = stressRaw[intrandom(0, stressRaw.count - 1)];
+			var s = stressSe[intrandom(0, stressSe.count - 1)];
+			if(intrandom(0, 1)) { w.open(s); w.looping = intrandom(0, 1); w.play(); }
+			else w.stop();
+			if(kag.se !== void && kag.se.count > 0)
+				kag.se[intrandom(0, kag.se.count - 1)].play(%[storage:s]);
+		}
+	}
+	catch(e)
+	{
+		Debug.message("stress: " + e.message);
+	}
+	if(stressN % 500 == 0) Debug.message("stress alive " + stressN);
+};
+global.stressTimer = new Timer(stressTick, "");
+stressTimer.interval = 7;
+stressTimer.enabled = true;
+Debug.message("stress started");

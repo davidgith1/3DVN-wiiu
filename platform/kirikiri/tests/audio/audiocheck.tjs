@@ -1,0 +1,61 @@
+// Audio behaviour check: looping, natural end, stop/replay, fade, seek, with voices/SE alongside.
+// Loaded with -3dvn-test-eval=Scripts.execStorage('file://./s/audiocheck.tjs'); prints "check:" lines.
+global.ck = %[];
+ck.loop = new WaveSoundBuffer(kag);
+ck.once = new WaveSoundBuffer(kag);
+ck.loop.open("se_01.ogg"); ck.loop.looping = true; ck.loop.play();
+ck.once.open("se_02a.ogg"); ck.once.looping = false; ck.once.play();
+Debug.message("check: se_01 total " + ck.loop.totalTime + "ms, se_02a total " + ck.once.totalTime + "ms");
+kag.bgm.play(%[storage:"bgm_01", loop:true]);
+ck.t0 = System.getTickCount();
+ck.step = 0;
+ck.lastPos = 0; ck.wraps = 0;
+ck.tick = function()
+{
+	var t = System.getTickCount() - ck.t0;
+	var p = ck.loop.position;
+	if(p < ck.lastPos) ck.wraps++;
+	ck.lastPos = p;
+	if(ck.step == 0 && t > 4000)
+	{
+		Debug.message("check: 4s loop status=" + ck.loop.status + " wraps=" + ck.wraps + " pos=" + p
+			+ "; once status=" + ck.once.status + "; bgm status=" + kag.bgm.buf1.status + " pos=" + kag.bgm.buf1.position);
+		kag.bgm.fadeOut(%[time:1000]);
+		ck.once.play();
+		ck.step = 1;
+	}
+	else if(ck.step == 1 && t > 6000)
+	{
+		Debug.message("check: 6s after fadeOut bgm status=" + kag.bgm.buf1.status + "; once replay status=" + ck.once.status);
+		kag.bgm.fadeIn(%[storage:"bgm_02", loop:true, time:500]);
+		ck.step = 2;
+	}
+	else if(ck.step == 2 && t > 8000)
+	{
+		Debug.message("check: 8s bgm_02 status=" + kag.bgm.buf1.status + " vol=" + kag.bgm.buf1.volume + " pos=" + kag.bgm.buf1.position);
+		kag.bgm.buf1.position = 30000;
+		ck.step = 3;
+	}
+	else if(ck.step == 3 && t > 10000)
+	{
+		Debug.message("check: 10s after seek to 30000 bgm pos=" + kag.bgm.buf1.position + " status=" + kag.bgm.buf1.status);
+		ck.loop.stop();
+		ck.step = 4;
+	}
+	else if(ck.step == 4 && t > 11000)
+	{
+		Debug.message("check: 11s loop stopped status=" + ck.loop.status + "; replaying");
+		ck.loop.play();
+		ck.wraps = 0;
+		ck.step = 5;
+	}
+	else if(ck.step == 5 && t > 19000)
+	{
+		Debug.message("check: 19s loop status=" + ck.loop.status + " pos=" + ck.loop.position + "; bgm pos=" + kag.bgm.buf1.position + " status=" + kag.bgm.buf1.status);
+		ck.step = 6;
+		ck.timer.enabled = false;
+	}
+};
+ck.timer = new Timer(ck.tick, "");
+ck.timer.interval = 20;
+ck.timer.enabled = true;

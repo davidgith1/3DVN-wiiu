@@ -25,18 +25,25 @@ import org.libsdl.app.SDLActivity;
  * The touch bar beside the picture (KiriKiriTouchBar) sends its actions through the methods
  * under "actions" below.
  *
- * Keys (KAG 3's own: Enter next / choose, Esc as a right click, A auto mode, F skip to the
- * next choice, held Ctrl skips; the arrows move between buttons; the wheel opens the backlog):
+ * Keys (KAG 3's own: Enter next / choose, A auto mode, F skip to the next choice, held Ctrl
+ * skips; the arrows move between buttons; the wheel opens the backlog). "Back" is Android's Back
+ * key handed on to the engine: its key script (platform/kirikiri/src/Builtin3dvn.cpp,
+ * TVP3dvnPadScript) makes it the game's back / menu, a right click (G-Senjou: Config; in a
+ * menu or the backlog: back out), and in a yes / no dialog Esc ("No"). Esc itself is not sent:
+ * G-Senjou asks "Exit the game?" on Esc, even in its menus.
  *
- *   remote centre, Enter, controller A          Enter
- *   Back, Menu, controller B / START            Esc
+ *   remote centre, Enter, controller A          Enter (in a menu: press the focused button)
+ *   Back, Menu, controller B / START            Back (menu, back out, No)
  *   Back held (remote), controller SELECT held  quit the game (it asks first)
+ *   Menu held                                   F4 (G-Senjou: quick save)
+ *   play / pause held                           F5 (G-Senjou: quick load; it asks first)
+ *   controller L3 / R3 (stick buttons)          F4 / F5 (quick save / quick load)
  *   controller X, left shoulder, rewind         mouse wheel up (backlog, in KAG and in games
  *                                               that move it to another key, like G-Senjou)
  *   controller Y, play / pause                  A (auto mode)
  *   right shoulder / trigger, fast-forward      Ctrl, held (skip)
  *   left trigger, controller SELECT             F (skip to the next choice)
- *   D-pad                                       the arrow keys
+ *   D-pad (keys, or a controller's hat)         the arrow keys
  *
  * Controllers' buttons are turned into these keys too (instead of SDL's controller buttons), so
  * every device behaves the same; the sticks still reach SDL.
@@ -46,7 +53,6 @@ final class KiriKiriInput {
     private static final int BUTTON_PRIMARY = MotionEvent.BUTTON_PRIMARY;
     private static final int BUTTON_SECONDARY = MotionEvent.BUTTON_SECONDARY;
     private static final long LONG_PRESS_MS = 500;
-    private static final long QUIT_HOLD_MS = 1500;
     /** Keys stay down at least this long: KAG checks System.getKeyState(VK_RETURN) when it
      * handles the key, and a remote's quick press (or adb's) is already up by then. */
     private static final long MIN_PRESS_MS = 150;
@@ -77,12 +83,15 @@ final class KiriKiriInput {
         }
     };
 
-    // the key that quits when held (Back, SELECT)
-    private int quitKey;
-    private boolean quitSent;
-    private final Runnable quitHeld = () -> {
-        quitSent = true;
-        SDLActivity.nativeSendQuit();   // the game's own "quit?" question (KAG's onCloseQuery)
+    // a key with another action when held (Back, SELECT: quit; Menu, play / pause: quick
+    // save / load): it acts on release, or once held long enough
+    private int heldKey;
+    private boolean heldDone;
+    private final Runnable held = () -> {
+        heldDone = true;
+        int action = holdAction(heldKey);
+        if (action == QUIT) SDLActivity.nativeSendQuit();   // the game's own "quit?" question
+        else if (action != 0) press(action);
     };
 
     KiriKiriInput(SDLActivity activity) {
@@ -197,15 +206,10 @@ final class KiriKiriInput {
         SDLActivity.onNativeMouse(0, MotionEvent.ACTION_SCROLL, 0f, up ? WHEEL_NOTCH : -WHEEL_NOTCH, false);
     }
 
-    /** A right click where the finger last was (else in the middle of the picture). */
-    void rightClick() {
-        float x = lastX, y = lastY;
-        if (x < 0 || y < 0) {
-            View view = surface != null ? surface : SDLActivity.getContentView();
-            x = view != null ? view.getWidth() / 2f : 0;
-            y = view != null ? view.getHeight() / 2f : 0;
-        }
-        click(BUTTON_SECONDARY, x, y);
+    /** The game's back / menu, as Back on a remote (see the keys below): Config in G-Senjou,
+     * backs out of its screens, "No" in a yes / no dialog. */
+    void menu() {
+        press(KeyEvent.KEYCODE_BACK);
     }
 
     /** A key pressed and released (held MIN_PRESS_MS). */
@@ -230,9 +234,13 @@ final class KiriKiriInput {
 
     /** mapKey: not a key but the mouse wheel turned up once. */
     private static final int WHEEL_UP = -1;
+    /** holdAction: the game's quit question. */
+    private static final int QUIT = -2;
+    private static final long QUIT_HOLD_MS = 1500;
+    private static final long SAVE_HOLD_MS = 800;
 
     /** The key KiriKiri gets for an Android key, 0 to leave it to SDL / Android. */
-    private static int mapKey(int keyCode) {
+    static int mapKey(int keyCode) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
@@ -243,7 +251,7 @@ final class KiriKiriInput {
             case KeyEvent.KEYCODE_MENU:
             case KeyEvent.KEYCODE_BUTTON_B:
             case KeyEvent.KEYCODE_BUTTON_START:
-                return KeyEvent.KEYCODE_ESCAPE;
+                return KeyEvent.KEYCODE_BACK;   // SDL's AC_BACK: the engine's back / menu
             case KeyEvent.KEYCODE_BUTTON_X:
             case KeyEvent.KEYCODE_BUTTON_L1:
             case KeyEvent.KEYCODE_MEDIA_REWIND:
@@ -260,11 +268,30 @@ final class KiriKiriInput {
             case KeyEvent.KEYCODE_BUTTON_L2:
             case KeyEvent.KEYCODE_BUTTON_SELECT:
                 return KeyEvent.KEYCODE_F;
+            case KeyEvent.KEYCODE_BUTTON_THUMBL:
+                return KeyEvent.KEYCODE_F4;   // G-Senjou's quick save
+            case KeyEvent.KEYCODE_BUTTON_THUMBR:
+                return KeyEvent.KEYCODE_F5;   // quick load
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
             case KeyEvent.KEYCODE_DPAD_LEFT:
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 return keyCode;   // as they are, but held long enough (KAG checks them too)
+            default:
+                return 0;
+        }
+    }
+
+    /** What an Android key does when held instead (0: nothing, it is an ordinary key). */
+    static int holdAction(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_BUTTON_SELECT:
+                return QUIT;
+            case KeyEvent.KEYCODE_MENU:
+                return KeyEvent.KEYCODE_F4;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                return KeyEvent.KEYCODE_F5;
             default:
                 return 0;
         }
@@ -281,27 +308,27 @@ final class KiriKiriInput {
             }
             return true;
         }
-        boolean quits = code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_SELECT;
+        int hold = holdAction(code);
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (event.getRepeatCount() == 0) {
-                if (quits) {
-                    // Back / SELECT act on release: held, they quit instead
-                    quitKey = code;
-                    quitSent = false;
-                    handler.postDelayed(quitHeld, QUIT_HOLD_MS);
+                if (hold != 0) {
+                    // acts on release: held, it does the other thing instead
+                    heldKey = code;
+                    heldDone = false;
+                    handler.postDelayed(held, hold == QUIT ? QUIT_HOLD_MS : SAVE_HOLD_MS);
                 } else {
                     SDLActivity.onNativeKeyDown(mapped);
                     downAt = event.getEventTime();
                 }
-            } else if (mapped != KeyEvent.KEYCODE_ESCAPE) {
+            } else if (hold == 0 && mapped != KeyEvent.KEYCODE_BACK) {
                 SDLActivity.onNativeKeyDown(mapped);   // held: KAG's own repeat handling
             }
         } else if (event.getAction() == KeyEvent.ACTION_UP) {
-            if (quits) {
-                if (code == quitKey) {
-                    handler.removeCallbacks(quitHeld);
-                    quitKey = 0;
-                    if (!quitSent && !event.isCanceled()) press(mapped);
+            if (hold != 0) {
+                if (code == heldKey) {
+                    handler.removeCallbacks(held);
+                    heldKey = 0;
+                    if (!heldDone && !event.isCanceled()) press(mapped);
                 }
             } else {
                 release(mapped, MIN_PRESS_MS - (event.getEventTime() - downAt));
@@ -318,10 +345,41 @@ final class KiriKiriInput {
         else handler.postDelayed(() -> SDLActivity.onNativeKeyUp(key), delay);
     }
 
-    /** Back as a gesture (Android 13+ hands it to the app as a callback, not a key): Esc. */
+    /** Back as a gesture (Android 13+ hands it to the app as a callback, not a key). */
     void onBackGesture() {
-        press(KeyEvent.KEYCODE_ESCAPE);
+        menu();
     }
+
+    // a controller's D-pad as a hat (AXIS_HAT_X / Y; the Shield controller): the arrow keys
+    private int hatX, hatY;
+
+    /** Joystick motion (from dispatchGenericMotionEvent): the hat as the D-pad keys. Returns
+     * true when the event was handled here. */
+    boolean onMotion(MotionEvent event) {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK)
+                || event.getActionMasked() != MotionEvent.ACTION_MOVE
+                || event.getDevice() == null
+                || event.getDevice().getMotionRange(MotionEvent.AXIS_HAT_X, event.getSource()) == null) {
+            return false;
+        }
+        int x = Math.round(event.getAxisValue(MotionEvent.AXIS_HAT_X));
+        int y = Math.round(event.getAxisValue(MotionEvent.AXIS_HAT_Y));
+        hatX = hat(hatX, x, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT);
+        hatY = hat(hatY, y, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN);
+        return true;   // (not SDL's: it opens no controllers for KiriKiri; no doubled keys either)
+    }
+
+    private int hat(int was, int now, int minusKey, int plusKey) {
+        if (now == was) return now;
+        if (was != 0) release(was < 0 ? minusKey : plusKey, MIN_PRESS_MS - (now() - hatAt));
+        if (now != 0) {
+            SDLActivity.onNativeKeyDown(now < 0 ? minusKey : plusKey);
+            hatAt = now();
+        }
+        return now;
+    }
+
+    private long hatAt;
 
     private void press(int key) {
         SDLActivity.onNativeKeyDown(key);

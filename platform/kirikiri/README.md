@@ -58,6 +58,10 @@ What 3DVN adds to Kirikiri SDL2 (`patches/`, `src/Builtin3dvn.cpp`):
   within seconds); `SCRIPT=audiocheck.tjs` checks looping, ends, fades and seeking instead
 - `System.exePath` is the game's folder (where the `.exe` is on Windows), not the engine's:
   games open their archives there (`arc/voice.xp3`); folder listings are kept (see Android)
+- the arrow keys move the focus to the nearest focusable layer that way
+  (`patches/krkrz-focus.patch`), and a key script for remotes / controllers in KAG games
+  (`TVP3dvnPadScript` in `src/Builtin3dvn.cpp`, Android Back in `patches/krkrsdl2-keys.patch`;
+  see Android, Controls)
 
 Since then: the game's text is drawn in a real font (Liberation Serif, `-realfontscale=1.17`
 for G-Senjou's sizes) instead of its pre-rendered bitmap fonts; fullscreen at an exact multiple
@@ -280,19 +284,53 @@ KiriKiriInput.java, app/jni/, patches/krkrsdl2-android.patch):
 - one SDL window on Android: KAG's dialog windows (yes / no, quit) share it, drawn centred
   over the darkened game, as modal windows
 - `roundevenf` for 32-bit ARM (missing from Android's libm)
+- Back (`SDLK_AC_BACK`) is Esc in a dialog drawn over the main window, else
+  `VK_BROWSER_BACK` for the key script (`patches/krkrsdl2-keys.patch`)
 
 Controls:
 
 | Touch | | Remote / controller | |
 |---|---|---|---|
-| tap | left click | centre, Enter, A | Enter (next line, choose) |
-| hold, or two-finger tap | right click (G-Senjou: Config) | Back, Menu, B, START | Esc (right click, back out, No) |
+| tap | left click | centre, Enter, A | Enter (next line; in a menu: press the focused button) |
+| hold, or two-finger tap | right click (G-Senjou: Config) | Back, Menu, B, START | back / menu (below): Config, back out, No |
 | drag sideways | left drag (sliders) | Back / SELECT held 1.5 s | the game's quit question |
-| swipe down (one or two fingers) | wheel up: opens the backlog, then scrolls back in it | D-pad | arrow keys (moves between buttons) |
+| swipe down (one or two fingers) | wheel up: opens the backlog, then scrolls back in it | D-pad (or a controller's hat) | arrow keys: the focus moves to the nearest button that way |
 | swipe up | wheel down: forward in the backlog, closes it at its end (a new swipe); in the game one step = the next line | X, left shoulder, rewind | wheel up (backlog) |
 | touch bar (below) | Skip, Auto, Log, Menu, Q.Save, Q.Load, Quit | Y, play / pause | A (auto mode) |
+| | | L3 / R3 (stick buttons); Menu held 0.8 s / play / pause held 0.8 s | F4 quick save / F5 quick load (the game asks first) |
 | | | right shoulder / trigger, fast-forward | Ctrl held (skip) |
 | | | left trigger, SELECT | F (skip to the next choice) |
+
+**Back / menu** (remote, controller, the touch bar's Menu): Android's Back key goes to the
+engine as it is; a yes / no dialog takes it as Esc ("No"), the game window as a right click
+where nothing is (the top middle, where G-Senjou's own `first.ks` sends clicks from outside the
+picture; `TVP3dvnPadScript` in `src/Builtin3dvn.cpp`). Esc itself is no longer sent: in
+G-Senjou Esc is its own "Exit the game?" question (`kag.preProcessKeys` in `afterinit.tjs`),
+even with Config open. What the keys do in G-Senjou (checked on the emulator; the logos, the
+movie and Config's sub pages from its scripts):
+
+| screen | Back / B / Menu / START | D-pad | centre / A |
+|---|---|---|---|
+| logos | (nothing) | - | next |
+| title | (nothing; hold Back: quit question) | the menu (Start, Load, ...) | choose |
+| opening movie | (nothing) | - | skips it (when the game allows) |
+| reading | Config | into the button bar (Q.Load ... close): ← enters at the right end, → at the left | next line; on a bar button: press it, then the focus leaves the bar |
+| a bar button focused | leaves the bar | the next button | press it |
+| text hidden (Delete / the ✕ button) | shows it again | - | shows it again |
+| Config | closes it (on a sub page: back) | between its buttons, tabs and colours | press |
+| Save / Load | back to the game / title | between slots, page tabs and buttons | save / load the slot |
+| backlog | closes it | (its own scrolling) | closes it |
+| yes / no dialog (quit, quick load, save, title) | No | Yes / No (the first press focuses Yes) | the focused answer |
+
+The D-pad moves the focus to the nearest focusable button that way (`patches/krkrz-focus.patch`:
+the arrow keys in KiriKiri's default key handling were "next / previous in the focus chain"; Tab
+still is). G-Senjou's in-game button bar takes only the mouse (`focusable = false`), so its
+buttons join the focus chain while the D-pad is on them. Save / Load opened with a key focuses
+a slot (the game leaves none after its fade in): on Load the quick save when it is the newest
+save (one press of A loads it, after the game's question), else the game's own choice, the
+newest save's slot on its page (Save: the same, or the page's first slot). With the mouse or
+touch nothing changes. (On Windows `MenuFocus.dll` gives Alt the window's menu bar, nothing
+else: a stand-in here.)
 
 Swipes turn the wheel one step per 40 dp the finger moves. In the game KAG takes a step down
 as a click, so a swipe up there gives one step only, unless the backlog was opened (a step up,
@@ -307,7 +345,7 @@ has black bars left and right; the game's own buttons, made for a 1280x720 windo
 
 | left bar (top to bottom) | sends | right bar | sends |
 |---|---|---|---|
-| ✕ Quit | the game's quit question (as closing its window) | ≡ Menu | right click (G-Senjou: Config; in a menu: back out) |
+| ✕ Quit | the game's quit question (as closing its window) | ≡ Menu | Back (G-Senjou: Config; in a menu: back out; in a dialog: No) |
 | Q.Save | F4 (G-Senjou's quick save key) | ▶ Auto | A (auto mode on / off) |
 | Q.Load | F5 (quick load; the game asks first) | ▶▶ Skip | held: Ctrl (skips while held); tapped: Ctrl stays down, the button lit, until Skip is tapped again or the game is touched |
 | Log | wheel up (opens the backlog; in it, one line back) | | |
@@ -338,11 +376,11 @@ Names: `skip auto history` (or `log`) `menu qsave qload quit`; without `|` the f
 left. For tests: `adb shell am start ... --es touchbar off` (instead of the file's line).
 
 Keys are held for at least 150 ms (KAG reads the key state when it handles a key; a remote's
-short press was missed). On Android 13+ a Back *gesture* comes as a callback, so it gives Esc
-but cannot be held; held Back works with remotes' and controllers' Back keys.
-On a phone the touch bar's Quit button asks the quit question instead. (In G-Senjou, Esc is
-its own "Exit the game?" question too, `kag.preProcessKeys` in `afterinit.tjs`: on the
-emulator it asked even with Config open; right click / Menu backs out of Config.)
+short press was missed). On Android 13+ a Back *gesture* comes as a callback, so it is back /
+menu but cannot be held; held Back works with remotes' and controllers' Back keys. On a phone
+the touch bar's Quit button asks the quit question instead. A controller whose D-pad is a hat
+(AXIS_HAT_X / Y, e.g. the Shield controller) gives the arrow keys too (SDL opens no controllers
+here, so the hat reached nothing before).
 
 The PC's effects, movies (pl_mpeg) and hi-res text are built into `libkrkr.so` too (the
 patched `sources.txt`); on the emulator the text is drawn at the screen's resolution. Not yet

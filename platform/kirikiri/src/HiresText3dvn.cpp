@@ -450,7 +450,7 @@ struct Prof
 	enum { Verify, Compose, Dump, Mask, UploadG, Overlay, UploadOv, Total, N };
 	double sum[N] = {}, cpu0 = 0, wall0 = 0, start = 0;
 	Uint64 t = 0, t0 = 0;
-	int frames = 0, active = 0;
+	int frames = 0, active = 0, partial = 0, skipped = 0;
 	static bool On() { static int on = -1; if (on < 0) { const char *e = getenv("KRKR_HIRES_PROF"); on = e && *e ? 1 : 0; } return on == 1; }
 	static double Ms(Uint64 a, Uint64 b) { return (double)(b - a) * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
 	static double CpuMs() { timespec ts; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts); return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6; }
@@ -466,13 +466,13 @@ struct Prof
 		if (wall0 == 0) start = wall;
 		else if (wall - wall0 < 2000) return;
 		else
-			fprintf(stderr, "(3DVN) hires prof: t=%.0fs %d presents (%d on), ms each: verify %.3f compose %.3f dump %.3f mask %.3f uploadG %.3f "
-				"overlay %.3f uploadOv %.3f total %.3f | between presents %.2f, process CPU %.2f\n", (wall - start) / 1000, frames, active,
+			fprintf(stderr, "(3DVN) hires prof: t=%.0fs %d presents (%d on, %d partial, %d unchanged), ms each: verify %.3f compose %.3f dump %.3f mask %.3f uploadG %.3f "
+				"overlay %.3f uploadOv %.3f total %.3f | between presents %.2f, process CPU %.2f\n", (wall - start) / 1000, frames, active, partial, skipped,
 				sum[Verify] / frames, sum[Compose] / frames, sum[Dump] / frames, sum[Mask] / frames, sum[UploadG] / frames,
 				sum[Overlay] / frames, sum[UploadOv] / frames, sum[Total] / frames, (wall - wall0) / frames, (cpu - cpu0) / frames);
 		cpu0 = cpu; wall0 = wall;
 		for (double &v : sum) v = 0;
-		frames = active = 0;
+		frames = active = partial = skipped = 0;
 	}
 } Pf;
 
@@ -790,9 +790,11 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		SDL_Rect r = { U.left, U.top, U.get_width(), U.get_height() };
 		SDL_UpdateTexture(tex, &r, GRows.data(), U.get_width() * 4);
 		PrevU = U;
+		Pf.skipped++;
 		return true;
 	}
 	lastOk = false;
+	Pf.partial += partial;
 
 	// 1. G: the screen in U composed with the text-free layers
 	if (!G || (tjs_int)G->GetWidth() != lw || (tjs_int)G->GetHeight() != lh)
@@ -925,6 +927,25 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 				for (tjs_int yy = std::max<tjs_int>(M.top, y - 1); yy <= std::min(M.bottom - 1, y + 1); yy++)
 					for (tjs_int xx = std::max<tjs_int>(M.left, x - 1); xx <= std::min(M.right - 1, x + 1); xx++)
 						mask[(size_t)yy * uw + xx] = 1;
+	// debug: done again in all of U, the diff and the mask are the same
+	bool check = partial && getenv("KRKR_HIRES_DUMP");
+	if (check)
+	{
+		std::vector<unsigned char> d2((size_t)uw * uh), m2((size_t)uw * uh, 0);
+		for (tjs_int y = 0; y < uh; y++)
+		{
+			const tjs_uint32 *f = (const tjs_uint32 *)((const Uint8 *)surf->pixels + (U.top + y) * surf->pitch) + U.left;
+			const tjs_uint32 *g = (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left;
+			for (tjs_int x = 0; x < uw; x++) d2[(size_t)y * uw + x] = ((f[x] ^ g[x]) & 0xffffff) != 0;
+		}
+		for (tjs_int y = 0; y < uh; y++)
+			for (tjs_int x = 0; x < uw; x++)
+				if (d2[(size_t)y * uw + x])
+					for (tjs_int yy = std::max<tjs_int>(0, y - 1); yy <= std::min(uh - 1, y + 1); yy++)
+						for (tjs_int xx = std::max<tjs_int>(0, x - 1); xx <= std::min(uw - 1, x + 1); xx++)
+							m2[(size_t)yy * uw + xx] = 1;
+		if (d2 != diff || m2 != mask) fprintf(stderr, "(3DVN) hires BAD: partial diff/mask differ\n");
+	}
 	Pf.Lap(Prof::Mask);
 
 	// 3. the texture shows G in U
@@ -940,6 +961,13 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		SDL_UpdateTexture(tex, &r, rows.data(), uw * 4);
 		PrevU = U;
 	}
+	if (check)
+		for (tjs_int y = 0; y < uh; y++)
+			if (memcmp(&GRows[(size_t)y * uw], (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left, uw * 4))
+			{
+				fprintf(stderr, "(3DVN) hires BAD: partial G rows differ\n");
+				break;
+			}
 	Pf.Lap(Prof::UploadG);
 
 	// 4. the text at the screen's resolution
@@ -975,6 +1003,9 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	if (ovPartial)
 		TVPIntersectRect(&O, O, tTVPRect((tjs_int)std::ceil((M.left + U.left) * s) - 1, (tjs_int)std::ceil((M.top + U.top) * s) - 1,
 			(tjs_int)std::ceil((M.right + U.left) * s) + 1, (tjs_int)std::ceil((M.bottom + U.top) * s) + 1));
+	static std::vector<tjs_uint32> ovCheck;   // debug: the overlay drawn in O, to compare
+	bool ovChecking = false;
+ovAgain:
 	tTVPRect clr = ovPartial ? O : PrevOv;
 	for (tjs_int y = clr.top; y < clr.bottom; y++)
 		memset(&OvBuf[(size_t)y * pw + clr.left], 0, clr.get_width() * 4);
@@ -1024,6 +1055,17 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 			}
 		}
 	}
+	if (check && ovPartial)
+	{
+		// debug: drawn again whole, the overlay is the same
+		ovCheck = OvBuf;
+		PrevOv = cur;
+		O = tTVPRect(0, 0, pw, ph);
+		ovPartial = false;
+		ovChecking = true;
+		goto ovAgain;
+	}
+	if (ovChecking && ovCheck != OvBuf) fprintf(stderr, "(3DVN) hires BAD: partial overlay differs\n");
 	Pf.Lap(Prof::Overlay);
 	tTVPRect up = cur;
 	if (!PrevOv.is_empty()) Unite(up, PrevOv);

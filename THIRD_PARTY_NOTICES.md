@@ -40,6 +40,11 @@ licenses. No game content is included anywhere in this repository or its release
 - **pl_mpeg** (`third_party/pl_mpeg/pl_mpeg.h`, by Dominic Szablewski; MPEG-1 video and MP2
   audio for KiriKiri games' movies, compiled into the engine): MIT license (text in
   `third_party/pl_mpeg/README.md`). No FFmpeg is used.
+- **Liberation Serif** 2.1 (the engine's default font: `font.ttf` next to the PC build, and
+  `platform/android/app/src/main/assets/kirikiri/LiberationSerif-Regular.ttf` in the APK):
+  SIL Open Font License 1.1, Digitized data copyright (c) 2010 Google Corporation with Reserved
+  Font Arimo, Tinos and Cousine; Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name
+  Liberation. Full text next to the font as `LiberationSerif-LICENSE.txt`.
 
 ## PSP build (`psp-port` branch)
 

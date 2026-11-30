@@ -44,6 +44,11 @@ android {
             useLegacyPackaging = true
         }
     }
+    // the KiriKiri engine's font (assets/kirikiri/) stored as is: its size is read without
+    // unpacking it (KiriKiriActivity.bundledFont)
+    androidResources {
+        noCompress += "ttf"
+    }
     externalNativeBuild {
         cmake {
             path = file("jni/CMakeLists.txt")

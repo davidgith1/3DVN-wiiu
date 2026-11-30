@@ -12,8 +12,9 @@ import org.libsdl.app.SDLActivity;
  * unpacked game, see platform/kirikiri/prepare_game.py, or its data.xp3 / .exe), the folder for
  * its saves and the options from games/<name>.kirikiri.txt; or by hand:
  *   adb shell am start -n io.github.davidgith1.threedvn/.KiriKiriActivity --es game FOLDER
- * The KAGParser plugin is loaded from the app's native library folder; the default font is one
- * of the system's. The process ends with the game (the engine runs once per process).
+ * The KAGParser plugin is loaded from the app's native library folder; the default font is
+ * Liberation Serif from the APK's assets (as on PC, copied to the app's files folder), else
+ * one of the system's. The process ends with the game (the engine runs once per process).
  */
 public class KiriKiriActivity extends SDLActivity {
 
@@ -97,7 +98,9 @@ public class KiriKiriActivity extends SDLActivity {
         String file = gameFile.isFile() ? gameFile.getName() : null;
         String linkedGame = link(links, "game", file != null ? gameFile.getParent() : game);
         String linkedPlugin = link(links, "libkagparser.so", nativeDir + "/libkagparser.so");
-        String linkedFont = link(links, "font.ttf", systemFont());
+        String font = bundledFont();
+        if (font == null) font = systemFont();
+        String linkedFont = link(links, "font.ttf", font);
         String target = linkedGame != null ? linkedGame + "/" + (file != null ? file : "") : game;
         if (file == null && !target.endsWith("/")) target += "/";
         java.util.List<String> args = new java.util.ArrayList<>();
@@ -106,7 +109,7 @@ public class KiriKiriActivity extends SDLActivity {
         // they are): the native library folder. The link above is what the prelude checks for.
         args.add("-krkrsdl2_pluginsearchpath=" + nativeDir);
         args.add("-plugindir=" + (linkedPlugin != null ? links.getAbsolutePath() : nativeDir));
-        args.add("-fontfile=" + (linkedFont != null ? linkedFont : systemFont()));
+        args.add("-fontfile=" + (linkedFont != null ? linkedFont : font));
         String data = getIntent().getStringExtra(EXTRA_DATAPATH);
         if (data != null && new File(data).isDirectory()) {   // saves: linked like the game
             String linkedData = link(links, "data", new File(data).getAbsolutePath());
@@ -175,8 +178,34 @@ public class KiriKiriActivity extends SDLActivity {
         return false;
     }
 
+    /** Liberation Serif (assets/kirikiri/, SIL OFL), the PC build's font.ttf: the text looks and
+     * wraps as on PC (games' options such as -realfontscale are set for it). Copied to
+     * files/kirikiri-font/ once (again when the APK's copy differs in size); null if that fails. */
+    private String bundledFont() {
+        final String asset = "kirikiri/LiberationSerif-Regular.ttf";
+        File dir = new File(getFilesDir(), "kirikiri-font");
+        File out = new File(dir, "LiberationSerif-Regular.ttf");
+        try (android.content.res.AssetFileDescriptor fd = getAssets().openFd(asset)) {
+            if (out.isFile() && out.length() == fd.getLength()) return out.getAbsolutePath();
+        } catch (java.io.IOException compressed) {
+            if (out.isFile() && out.length() > 0) return out.getAbsolutePath();
+        }
+        dir.mkdirs();
+        File tmp = new File(dir, "font.tmp");
+        try (java.io.InputStream in = getAssets().open(asset);
+             java.io.OutputStream os = new java.io.FileOutputStream(tmp)) {
+            byte[] buf = new byte[65536];
+            for (int n; (n = in.read(buf)) > 0; ) os.write(buf, 0, n);
+        } catch (java.io.IOException failed) {
+            android.util.Log.w("3DVN", "KiriKiri: cannot copy the bundled font", failed);
+            tmp.delete();
+            return null;
+        }
+        return tmp.renameTo(out) ? out.getAbsolutePath() : null;
+    }
+
     private static String systemFont() {
-        // a serif face first, like the PC's Liberation Serif (KiriKiri games' default look)
+        // (fallback) a serif face first, like Liberation Serif (KiriKiri games' default look)
         String[] fonts = {
                 "/system/fonts/NotoSerif-Regular.ttf", "/system/fonts/DroidSerif-Regular.ttf",
                 "/system/fonts/Roboto-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf",

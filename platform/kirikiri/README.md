@@ -265,6 +265,9 @@ left. For tests: `adb shell am start ... --es touchbar off` (instead of the file
 Keys are held for at least 150 ms (KAG reads the key state when it handles a key; a remote's
 short press was missed). On Android 13+ a Back *gesture* comes as a callback, so it gives Esc
 but cannot be held; held Back works with remotes' and controllers' Back keys.
+On a phone the touch bar's Quit button asks the quit question instead. (In G-Senjou, Esc
+outside its menus is its own "Exit the game?" question too: `kag.preProcessKeys` in
+`afterinit.tjs`; inside Config and other menus it backs out.)
 
 The PC's effects, movies (pl_mpeg) and hi-res text are built into `libkrkr.so` too (the
 patched `sources.txt`); on the emulator the text is drawn at the screen's resolution. Not yet

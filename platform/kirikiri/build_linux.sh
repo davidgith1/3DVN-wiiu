@@ -31,6 +31,8 @@ git -C "$SRC" checkout -q -- .
 git -C "$SRC/external/krkrz" checkout -q -- .
 git -C "$SRC" apply "$HERE/patches/krkrsdl2.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz.patch"
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-audio.patch"   # sound: lock order (deadlock)
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-pilerect.patch"   # Layer.pileRect/blendRect
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 mkdir -p "$SRC/src/3dvn"
 cp "$HERE/src/Builtin3dvn.cpp" "$HERE/src/HiresText3dvn.cpp" "$SRC/src/3dvn/"

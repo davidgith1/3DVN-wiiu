@@ -49,6 +49,13 @@ What 3DVN adds to Kirikiri SDL2 (`patches/`, `src/Builtin3dvn.cpp`):
   (`font.ttf` next to the engine)
 - KiriKiri 2 members Kirikiri Z calls obsolete (`USE_OBSOLETE_FUNCTIONS`)
 - fixes: a game folder given on the command line was ignored; `KRKR_LOG=1` prints the log
+- `Layer.pileRect` / `blendRect`, dropped by Kirikiri Z (`patches/krkrz-pilerect.patch`):
+  G-Senjou's save thumbnails pile the message text onto the screen with it
+- the sound buffers' lock order (`patches/krkrz-audio.patch`): the FAudio callback waited for a
+  lock the main thread held while flushing the FAudio voice, so the engine could freeze when
+  the music changed. `tests/audio/stress.sh GAME_FOLDER [SECONDS] [INSTANCES]` switches the
+  music and plays sounds every few ms in parallel headless instances (before the fix all 8 froze
+  within seconds); `SCRIPT=audiocheck.tjs` checks looping, ends, fades and seeking instead
 
 Since then: the game's text is drawn in a real font (Liberation Serif, `-realfontscale=1.17`
 for G-Senjou's sizes) instead of its pre-rendered bitmap fonts; fullscreen at an exact multiple

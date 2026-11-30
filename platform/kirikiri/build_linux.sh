@@ -36,6 +36,7 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-pilerect.patch"   # Laye
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontcache.patch"   # fonts: faces kept, metrics in pages
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-lookups.patch"   # missing names answered from the listings
 # log switch and frame profiler (src/Profile3dvn.cpp; KRKR_LOG / KRKR_PROF, -krkrlog / -krkrprof)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-profile.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-profile.patch"

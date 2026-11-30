@@ -39,6 +39,9 @@ final class KiriKiriInput {
     private static final int BUTTON_SECONDARY = MotionEvent.BUTTON_SECONDARY;
     private static final long LONG_PRESS_MS = 500;
     private static final long QUIT_HOLD_MS = 1500;
+    /** Keys stay down at least this long: KAG checks System.getKeyState(VK_RETURN) when it
+     * handles the key, and a remote's quick press (or adb's) is already up by then. */
+    private static final long MIN_PRESS_MS = 150;
 
     private final SDLActivity activity;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -155,6 +158,11 @@ final class KiriKiriInput {
             case KeyEvent.KEYCODE_BUTTON_L2:
             case KeyEvent.KEYCODE_BUTTON_SELECT:
                 return KeyEvent.KEYCODE_F;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                return keyCode;   // as they are, but held long enough (KAG checks them too)
             default:
                 return 0;
         }
@@ -175,8 +183,9 @@ final class KiriKiriInput {
                     handler.postDelayed(quitHeld, QUIT_HOLD_MS);
                 } else {
                     SDLActivity.onNativeKeyDown(mapped);
+                    downAt = event.getEventTime();
                 }
-            } else if (mapped == KeyEvent.KEYCODE_ENTER || mapped == KeyEvent.KEYCODE_CTRL_LEFT) {
+            } else if (mapped != KeyEvent.KEYCODE_ESCAPE) {
                 SDLActivity.onNativeKeyDown(mapped);   // held: KAG's own repeat handling
             }
         } else if (event.getAction() == KeyEvent.ACTION_UP) {
@@ -187,10 +196,18 @@ final class KiriKiriInput {
                     if (!quitSent && !event.isCanceled()) press(mapped);
                 }
             } else {
-                SDLActivity.onNativeKeyUp(mapped);
+                release(mapped, MIN_PRESS_MS - (event.getEventTime() - downAt));
             }
         }
         return true;
+    }
+
+    private long downAt;
+
+    /** Key up now, or after `delay` ms. */
+    private void release(int key, long delay) {
+        if (delay <= 0) SDLActivity.onNativeKeyUp(key);
+        else handler.postDelayed(() -> SDLActivity.onNativeKeyUp(key), delay);
     }
 
     /** Back as a gesture (Android 13+ hands it to the app as a callback, not a key): Esc. */
@@ -198,8 +215,8 @@ final class KiriKiriInput {
         press(KeyEvent.KEYCODE_ESCAPE);
     }
 
-    private static void press(int key) {
+    private void press(int key) {
         SDLActivity.onNativeKeyDown(key);
-        SDLActivity.onNativeKeyUp(key);
+        release(key, MIN_PRESS_MS);
     }
 }

@@ -1218,9 +1218,10 @@ ovAgain:
 					tjs_uint32 c = src[X - bx];
 					tjs_uint32 a = (c >> 24) * sh.opacity / 255;
 					// (premultiplied with alpha 0 but some colour: light added, kept. KiriKiri's C
-					// Photoshop-style blends, used on ARM, leave such pixels: G-Senjou's speaker tint,
-					// omPsMultiplicative over a line layer's add-alpha text, zeroes their alpha, and the
-					// add-alpha layer still shows them. Skipped, the text vanished on the Shield)
+					// Photoshop-style blends, used on ARM, left such pixels before krkrz-psalpha.patch:
+					// G-Senjou's speaker tint, omPsMultiplicative over a line layer's add-alpha text,
+					// zeroed their alpha, and the add-alpha layer still showed them. Skipped, the text
+					// vanished on the Shield)
 					if (!a && !(r.premul && (c & 0xffffff))) continue;
 					// straight alpha: colour times alpha; premultiplied: colour times the layer's opacity
 					tjs_uint32 k = r.premul ? (tjs_uint32)sh.opacity : a;

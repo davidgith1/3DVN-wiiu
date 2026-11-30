@@ -34,6 +34,8 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-audio.patch"   # sound: lock order (deadlock)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-pilerect.patch"   # Layer.pileRect/blendRect
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontcache.patch"   # fonts: faces kept, metrics in pages
+# C pixel routines (ARM): alpha as KiriKiri 2's MMX / the SSE2 ones, Photoshop blends as SSE2
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-psalpha.patch"
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
 # log switch and frame profiler (src/Profile3dvn.cpp; KRKR_LOG / KRKR_PROF, -krkrlog / -krkrprof)

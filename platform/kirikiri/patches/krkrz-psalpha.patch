@@ -1,0 +1,554 @@
+diff --git a/visual/gl/blend_function.cpp b/visual/gl/blend_function.cpp
+index 4357bad..8aaf241 100644
+--- a/visual/gl/blend_function.cpp
++++ b/visual/gl/blend_function.cpp
+@@ -506,6 +506,51 @@ TVP##DEST_FUNC##_HDA = TVP_##FUNC##_HDA;		\
+ TVP##DEST_FUNC##_o = TVP_##FUNC##_o;			\
+ TVP##DEST_FUNC##_HDA_o = TVP_##FUNC##_HDA_o;
+ 
++// 3DVN: the stretched, affine and universal-transition blends of tvpgl.c leave alpha 0; KiriKiri
++// 2's MMX and Kirikiri Z's SSE2 versions blend it like a colour (pre-multiplied: da + sa - da*sa).
++// Same loops with the alpha-keeping functors of blend_functor_c.h, set in TVPGL_C_Init below.
++template<typename functor>
++static inline void stretch_blend_func_c( tjs_uint32 *dest, tjs_int len, const tjs_uint32 *src, tjs_int srcstart, tjs_int srcstep, const functor& func ) {
++	for( int i = 0; i < len; i++, srcstart += srcstep ) dest[i] = func( dest[i], src[srcstart >> 16] );
++}
++template<typename functor>
++static inline void lintrans_blend_func_c( tjs_uint32 *dest, tjs_int len, const tjs_uint32 *src, tjs_int sx, tjs_int sy, tjs_int stepx, tjs_int stepy, tjs_int srcpitch, const functor& func ) {
++	for( int i = 0; i < len; i++, sx += stepx, sy += stepy )
++		dest[i] = func( dest[i], *( (const tjs_uint32*)((const tjs_uint8*)src + (sy>>16)*srcpitch) + (sx>>16)) );
++}
++#define DEFINE_3DVN_STRETCH_LINTRANS( NAME, FUNCTOR )																	\
++static void TVP3dvnStretch##NAME( tjs_uint32 *dest, tjs_int len, const tjs_uint32 *src, tjs_int srcstart, tjs_int srcstep ) {	\
++	FUNCTOR func; stretch_blend_func_c( dest, len, src, srcstart, srcstep, func );										\
++}																														\
++static void TVP3dvnLinTrans##NAME( tjs_uint32 *dest, tjs_int len, const tjs_uint32 *src, tjs_int sx, tjs_int sy, tjs_int stepx, tjs_int stepy, tjs_int srcpitch ) {	\
++	FUNCTOR func; lintrans_blend_func_c( dest, len, src, sx, sy, stepx, stepy, srcpitch, func );						\
++}
++#define DEFINE_3DVN_STRETCH_LINTRANS_O( NAME, FUNCTOR )																	\
++static void TVP3dvnStretch##NAME( tjs_uint32 *dest, tjs_int len, const tjs_uint32 *src, tjs_int srcstart, tjs_int srcstep, tjs_int opa ) {	\
++	FUNCTOR func(opa); stretch_blend_func_c( dest, len, src, srcstart, srcstep, func );									\
++}																														\
++static void TVP3dvnLinTrans##NAME( tjs_uint32 *dest, tjs_int len, const tjs_uint32 *src, tjs_int sx, tjs_int sy, tjs_int stepx, tjs_int stepy, tjs_int srcpitch, tjs_int opa ) {	\
++	FUNCTOR func(opa); lintrans_blend_func_c( dest, len, src, sx, sy, stepx, stepy, srcpitch, func );					\
++}
++DEFINE_3DVN_STRETCH_LINTRANS( AlphaBlend, normal_op<alpha_blend_argb_func> )
++DEFINE_3DVN_STRETCH_LINTRANS_O( AlphaBlend_o, alpha_blend_o_functor )
++DEFINE_3DVN_STRETCH_LINTRANS( AdditiveAlphaBlend, premulalpha_blend_functor )
++DEFINE_3DVN_STRETCH_LINTRANS_O( AdditiveAlphaBlend_o, premulalpha_blend_o_functor )
++DEFINE_3DVN_STRETCH_LINTRANS_O( ConstAlphaBlend, const_alpha_blend_functor )
++static void TVP3dvnUnivTransBlend( tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_uint32 *src2, const tjs_uint8 *rule, const tjs_uint32 *table, tjs_int len ) {
++	alpha_blend_argb_func func;
++	for( int i = 0; i < len; i++ ) dest[i] = func( src1[i], src2[i], table[rule[i]] );
++}
++static void TVP3dvnUnivTransBlend_switch( tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_uint32 *src2, const tjs_uint8 *rule, const tjs_uint32 *table, tjs_int len, tjs_int src1lv, tjs_int src2lv ) {
++	alpha_blend_argb_func func;
++	for( int i = 0; i < len; i++ ) {
++		tjs_int opa = rule[i];
++		if( opa >= src1lv ) dest[i] = src1[i];
++		else if( opa < src2lv ) dest[i] = src2[i];
++		else dest[i] = func( src1[i], src2[i], table[opa] );
++	}
++}
++
+ // dummy
+ static void (*TVPAdditiveAlphaBlend_d)(tjs_uint32*,const tjs_uint32*,tjs_int);
+ static void (*TVPAdditiveAlphaBlend_do)(tjs_uint32*,const tjs_uint32*,tjs_int,tjs_int);
+@@ -614,5 +659,19 @@ void TVPGL_C_Init() {
+ 	TVPChBlurCopy = TVP_ch_blur_copy;
+ 
+ 	TVPPsInitTable();
++
++	// 3DVN: alpha kept (see TVP3dvnStretchAlphaBlend above)
++	TVPStretchAlphaBlend = TVP3dvnStretchAlphaBlend;
++	TVPStretchAlphaBlend_o = TVP3dvnStretchAlphaBlend_o;
++	TVPStretchAdditiveAlphaBlend = TVP3dvnStretchAdditiveAlphaBlend;
++	TVPStretchAdditiveAlphaBlend_o = TVP3dvnStretchAdditiveAlphaBlend_o;
++	TVPStretchConstAlphaBlend = TVP3dvnStretchConstAlphaBlend;
++	TVPLinTransAlphaBlend = TVP3dvnLinTransAlphaBlend;
++	TVPLinTransAlphaBlend_o = TVP3dvnLinTransAlphaBlend_o;
++	TVPLinTransAdditiveAlphaBlend = TVP3dvnLinTransAdditiveAlphaBlend;
++	TVPLinTransAdditiveAlphaBlend_o = TVP3dvnLinTransAdditiveAlphaBlend_o;
++	TVPLinTransConstAlphaBlend = TVP3dvnLinTransConstAlphaBlend;
++	TVPUnivTransBlend = TVP3dvnUnivTransBlend;
++	TVPUnivTransBlend_switch = TVP3dvnUnivTransBlend_switch;
+ }
+ 
+diff --git a/visual/gl/blend_functor_c.h b/visual/gl/blend_functor_c.h
+index 832eb80..b5d4389 100644
+--- a/visual/gl/blend_functor_c.h
++++ b/visual/gl/blend_functor_c.h
+@@ -70,7 +70,32 @@ struct alpha_blend_func {
+ 		return d1 + ((d + ((s - d) * a >> 8)) & 0xff00);
+ 	}
+ };
+-DEFINE_BLEND_VARIATION( alpha_blend )
++// 3DVN: TVPAlphaBlend / _o blend the destination alpha like a colour, as KiriKiri 2's MMX
++// (alphablend.nas) and Kirikiri Z's SSE2 versions do (here before: alpha 0), and TVPAlphaBlend
++// copies an opaque source pixel. (_d / _do add their own alpha: alpha_blend_func stays as it is.)
++struct alpha_blend_argb_func {
++	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
++		tjs_uint32 d1 = d & 0xff00ff;
++		d1 = (d1 + (((s & 0xff00ff) - d1) * a >> 8)) & 0xff00ff;
++		tjs_uint32 d2 = (d >> 8) & 0xff00ff;
++		d2 = (d2 + ((((s >> 8) & 0xff00ff) - d2) * a >> 8)) & 0xff00ff;
++		return d1 + (d2 << 8);
++	}
++};
++struct alpha_blend_straight_op {
++	alpha_blend_argb_func func_;
++	inline alpha_blend_straight_op() {}
++	inline alpha_blend_straight_op(tjs_uint32 opa) {}
++	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s ) const {
++		return s >= 0xff000000 ? s : func_( d, s, s >> 24 );
++	}
++};
++typedef alpha_blend_straight_op						alpha_blend_functor;
++typedef translucent_op<alpha_blend_argb_func >		alpha_blend_o_functor;
++typedef hda_op<alpha_blend_func >					alpha_blend_HDA_functor;
++typedef hda_translucent_op<alpha_blend_func >		alpha_blend_HDA_o_functor;
++typedef dest_alpha_op<alpha_blend_func >			alpha_blend_d_functor;
++typedef dest_alpha_translucent_op<alpha_blend_func >	alpha_blend_do_functor;
+ 
+ //------------------------------------------------------------------------------
+ struct alpha_blend_a_functor {
+@@ -104,9 +129,19 @@ struct premulalpha_blend_func {
+ };
+ DEFINE_BLEND_VARIATION( premulalpha_blend )
+ */
++// 3DVN: TVPAdditiveAlphaBlend / _o: the destination alpha becomes da + sa - da * sa (as MMX
++// addalphablend.nas and SSE2 compute every channel: d - (d * sa >> 8) + s); here before it was sa
++struct premulalpha_blend_argb_func {
++	premulalpha_blend_n_a_func blend_;
++	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s ) const {
++		tjs_uint32 da = d >> 24, sa = s >> 24;
++		tjs_uint32 a = da - (da * sa >> 8) + sa;
++		return (blend_( d, s ) & 0xffffff) | ((a > 255 ? 255 : a) << 24);
++	}
++};
+ struct premulalpha_blend_o_functor {
+ 	tjs_int opa_;
+-	premulalpha_blend_n_a_func add_alpha_;
++	premulalpha_blend_argb_func add_alpha_;
+ 	inline premulalpha_blend_o_functor( tjs_int opa ) : opa_(opa) {}
+ 	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s ) const {
+ 		s = (((s & 0xff00ff)*opa_ >> 8) & 0xff00ff) + (((s >> 8) & 0xff00ff)*opa_ & 0xff00ff00);
+@@ -137,7 +172,7 @@ struct premulalpha_blend_HDA_o_functor {
+ 	}
+ };
+ 
+-typedef premulalpha_blend_n_a_func premulalpha_blend_functor;
++typedef premulalpha_blend_argb_func premulalpha_blend_functor;
+ typedef hda_nsa_op<premulalpha_blend_n_a_func> premulalpha_blend_HDA_functor;
+ // premulalpha_blend_o_functor
+ // premulalpha_blend_HDA_o_functor;
+@@ -210,13 +245,13 @@ struct mul_blend_functor {
+ 		tjs_uint32 tmp  = (d & 0xff) * (s & 0xff) & 0xff00;
+ 		tmp |= ((d & 0xff00) >> 8) * (s & 0xff00) & 0xff0000;
+ 		tmp |= ((d & 0xff0000) >> 16) * (s & 0xff0000) & 0xff000000;
+-		return tmp >> 8;
++		return (tmp >> 8) | (((d >> 24) * (s >> 24) >> 8) << 24);	// 3DVN: alpha too, as SSE2
+ 	}
+ };
+ struct mul_blend_func : public mul_blend_functor {
+ 	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+ 		s = ~s;
+-		s = ~( ( ((s&0x00ff00)  * a >> 8)&0x00ff00) + (( (s&0xff00ff) * a >> 8)&0xff00ff));
++		s = ~( ( ((s&0x00ff00)  * a >> 8)&0x00ff00) + (( (s&0xff00ff) * a >> 8)&0xff00ff) + (((s >> 24) * a >> 8) << 24));
+ 		return mul_blend_functor::operator()( d, s );
+ 	}
+ };
+@@ -306,18 +341,20 @@ struct screen_blend_functor {
+ 		tmp |= ((d & 0xff00) >> 8) * (s & 0xff00) & 0xff0000;
+ 		tmp |= ((d & 0xff0000) >> 16) * (s & 0xff0000) & 0xff000000;
+ 		tmp >>= 8;
++		tmp |= ((d >> 24) * (s >> 24) >> 8) << 24;	// 3DVN: alpha too, as SSE2
+ 		return ~tmp;
+ 	}
+ };
+ struct screen_blend_func {
+ 	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+ 		d = ~d;
+-		s = ~( ( ((s&0x00ff00)  * a >> 8)&0x00ff00) + (( (s&0xff00ff) * a >> 8)&0xff00ff));
++		s = ~( ( ((s&0x00ff00)  * a >> 8)&0x00ff00) + (( (s&0xff00ff) * a >> 8)&0xff00ff) + (((s >> 24) * a >> 8) << 24));
+ 		tjs_uint32 tmp  = (d & 0xff) * (s & 0xff) & 0xff00;
+ 		tmp |= ((d & 0xff00) >> 8) * (s & 0xff00) & 0xff0000;
+ 		tmp |= ((d & 0xff0000) >> 16) * (s & 0xff0000) & 0xff000000;
+ 		tmp >>= 8;
+-		return tmp;
++		tmp |= ((d >> 24) * (s >> 24) >> 8) << 24;
++		return ~tmp;	// 3DVN: was tmp (TVPScreenBlend_o gave the inverted colours); alpha too, as SSE2
+ 	}
+ };
+ struct screen_blend_HDA_o_func {
+@@ -341,81 +378,6 @@ typedef translucent_nsa_op<screen_blend_HDA_o_func>	screen_blend_HDA_o_functor;
+   (c)2004-2005 Kengo Takagi (Kenjo) <kenjo@ceres.dti.ne.jp>
+ */
+ 
+-/** Photoshop互換のアルファ合成 */
+-struct ps_alpha_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		tjs_uint32 d1 = d & 0x00ff00ff;
+-		tjs_uint32 d2 = d & 0x0000ff00;
+-		return ((((((s&0x00ff00ff)-d1)*a)>>8)+d1)&0x00ff00ff) | ((((((s&0x0000ff00)-d2)*a)>>8)+d2)&0x0000ff00);
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_alpha_blend )
+-
+-/** Photoshop互換の「覆い焼き(リニア)」合成 */
+-struct ps_add_blend_func : public ps_alpha_blend_func {
+-//	ps_alpha_blend_func func;
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		tjs_uint32		n;
+-		n = (((d&s)<<1)+((d^s)&0x00fefefe))&0x01010100;
+-		n = ((n>>8)+0x007f7f7f)^0x007f7f7f;
+-		s = (d+s-n)|n;
+-		return ps_alpha_blend_func::operator()( d, s, a );
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_add_blend )
+-
+-//--------------------------------------------------------------------------------------------------------
+-//! Photoshop互換の「焼き込み(リニア)」合成
+-struct ps_sub_blend_func : public ps_alpha_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		tjs_uint32		n;
+-		s = ~s;
+-		n = (((~d&s)<<1)+((~d^s)&0x00fefefe))&0x01010100;
+-		n = ((n>>8)+0x007f7f7f)^0x007f7f7f;
+-		s = (d|n)-(s|n);
+-		return ps_alpha_blend_func::operator()( d, s, a );
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_sub_blend )
+-
+-//--------------------------------------------------------------------------------------------------------
+-//! Photoshop互換の「乗算」合成
+-struct ps_mul_blend_func : public ps_alpha_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		s = ( ((((d>>16)&0xff)*(s&0x00ff0000))&0xff000000) |
+-			  ((((d>>8 )&0xff)*(s&0x0000ff00))&0x00ff0000) |
+-			  ((((d>>0 )&0xff)*(s&0x000000ff))           ) ) >> 8;
+-		return ps_alpha_blend_func::operator()( d, s, a );
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_mul_blend )
+-
+-//--------------------------------------------------------------------------------------------------------
+-//! Photoshop互換の「スクリーン」合成
+-struct ps_screen_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		/* c = ((s+d-(s*d)/255)-d)*a + d = (s-(s*d)/255)*a + d */
+-		tjs_uint32 sd1, sd2;
+-		sd1 = ( ((((d>>16)&0xff)*(s&0x00ff0000))&0xff000000) |
+-				((((d>>0 )&0xff)*(s&0x000000ff))           ) ) >> 8;
+-		sd2 = ( ((((d>>8 )&0xff)*(s&0x0000ff00))&0x00ff0000) ) >> 8;
+-		return ((((((s&0x00ff00ff)-sd1)*a)>>8)+(d&0x00ff00ff))&0x00ff00ff) |
+-				((((((s&0x0000ff00)-sd2)*a)>>8)+(d&0x0000ff00))&0x0000ff00);
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_screen_blend )
+-
+-//--------------------------------------------------------------------------------------------------------
+-//! テーブル使用合成
+-template<typename TTable>
+-struct ps_table_blend_func : public ps_alpha_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		s = (TTable::TABLE[(s>>16)&0xff][(d>>16)&0xff]<<16) |
+-			(TTable::TABLE[(s>>8 )&0xff][(d>>8 )&0xff]<<8 ) |
+-			(TTable::TABLE[(s>>0 )&0xff][(d>>0 )&0xff]<<0 );
+-		return ps_alpha_blend_func::operator()( d, s, a );
+-	}
+-};
+ //--------------------------------------------------------------------------------------------------------
+ //! Photoshop互換の「ソフトライト」合成テーブル
+ struct ps_soft_light_table { static unsigned char TABLE[256][256]; };
+@@ -431,165 +393,159 @@ struct ps_color_burn_table { static unsigned char TABLE[256][256]; };
+ struct ps_overlay_table { static unsigned char TABLE[256][256]; };
+ #endif
+ 
+-//--------------------------------------------------------------------------------------------------------
+-//! Photoshop互換の「ソフトライト」合成
+-//typedef ps_table_blend_func<ps_soft_light_table> ps_soft_light_blend_func
+-struct ps_soft_light_blend_func : public ps_table_blend_func<ps_soft_light_table> {};
+-DEFINE_BLEND_PS_VARIATION( ps_soft_light_blend )
++/*
++  3DVN: the Photoshop-like blends computed as KiriKiri 2's MMX versions (tvpps_asm.nas, what
++  KiriKiri 2 ran on Windows) and Kirikiri Z's SSE2 ones (blend_ps_functor_sse2.h, x86) do: each
++  channel, alpha included, in a 16-bit lane, with the source alpha cut to 7 bits (s >> 25):
++      result = d + (((op(d, s) - d) * a) >> 7)          (saturated to 0..255)
++  so the destination alpha is blended like a colour (HDA: kept). The C versions here before
++  used 8-bit alpha (other rounding) and returned alpha 0, so a layer drawn into on ARM (no
++  SSE2) got transparent holes (G-Senjou's speaker-coloured text).
++*/
++// one lane: d + (int16)(delta * a) >> 7, packed to 0..255 (as _mm_mullo_epi16 / _mm_srai_epi16 /
++// _mm_add_epi16 / _mm_packus_epi16)
++static inline tjs_uint32 ps_sse2_lane( tjs_int d, tjs_int delta, tjs_int a ) {
++	tjs_int v = d + ((tjs_int)(tjs_int16)(delta * a) >> 7);
++	return v < 0 ? 0 : v > 255 ? 255 : (tjs_uint32)v;
++}
++// op::delta( d, s, alpha ) = op(d, s) - d for one channel (alpha: the alpha lane)
++template<typename op, bool HDA>
++struct ps_sse2_blend_func {
++	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
++		tjs_uint32 r = 0;
++		for( int i = 0; i < 32; i += 8 ) {
++			tjs_int dc = (d >> i) & 0xff, sc = (s >> i) & 0xff;
++			r |= ps_sse2_lane( dc, op::delta( dc, sc, i == 24 ), (HDA && i == 24) ? 0 : (tjs_int)a ) << i;
++		}
++		return r;
++	}
++};
++// 7-bit source alpha; with opacity
++template<typename blend_func>
++struct ps_sse2_op {
++	blend_func func_;
++	inline ps_sse2_op() {}
++	inline ps_sse2_op( tjs_uint32 opa ) {}
++	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s ) const { return func_( d, s, s >> 25 ); }
++};
++template<typename blend_func>
++struct ps_sse2_translucent_op {
++	const tjs_int32 opa_;
++	blend_func func_;
++	inline ps_sse2_translucent_op() : opa_(255) {}
++	inline ps_sse2_translucent_op( tjs_int32 opa ) : opa_(opa) {}
++	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s ) const { return func_( d, s, ((s >> 25) * opa_) >> 8 ); }
++};
++#define DEFINE_BLEND_PS_SSE2_VARIATION( FUNC, NFUNC, HFUNC ) \
++typedef ps_sse2_op<NFUNC >				FUNC##_functor;			\
++typedef ps_sse2_translucent_op<NFUNC >	FUNC##_o_functor;		\
++typedef ps_sse2_op<HFUNC >				FUNC##_HDA_functor;		\
++typedef ps_sse2_translucent_op<HFUNC >	FUNC##_HDA_o_functor;
++#define DEFINE_BLEND_PS_SSE2_OP( FUNC, OP ) \
++DEFINE_BLEND_PS_SSE2_VARIATION( FUNC, ps_sse2_blend_func<OP COMMA false>, ps_sse2_blend_func<OP COMMA true> )
++#define COMMA ,
+ 
+-//--------------------------------------------------------------------------------------------------------
+-//! Photoshop互換の「覆い焼きカラー」合成
+-//typedef ps_table_blend_func<ps_color_dodge_table> ps_color_dodge_blend_func
+-struct ps_color_dodge_blend_func : public ps_table_blend_func<ps_color_dodge_table> {};
+-DEFINE_BLEND_PS_VARIATION( ps_color_dodge_blend )
++/** Photoshop互換のアルファ合成 */
++struct ps_alpha_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) { return s - d; } };
++DEFINE_BLEND_PS_SSE2_OP( ps_alpha_blend, ps_alpha_op )
+ 
+-//--------------------------------------------------------------------------------------------------------
++/** Photoshop互換の「覆い焼き(リニア)」合成 */
++struct ps_add_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) { return (d + s > 255 ? 255 : d + s) - d; } };
++DEFINE_BLEND_PS_SSE2_OP( ps_add_blend, ps_add_op )
++
++//! Photoshop互換の「焼き込み(リニア)」合成
++struct ps_sub_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) { return (d + s < 255 ? 0 : d + s - 255) - d; } };
++DEFINE_BLEND_PS_SSE2_OP( ps_sub_blend, ps_sub_op )
++
++//! Photoshop互換の「乗算」合成
++struct ps_mul_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) { return ((s * d) >> 8) - d; } };
++DEFINE_BLEND_PS_SSE2_OP( ps_mul_blend, ps_mul_op )
++
++//! Photoshop互換の「スクリーン」合成: d + (s - s * d / 255) * a
++struct ps_screen_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) { return s - ((s * d) >> 8); } };
++DEFINE_BLEND_PS_SSE2_OP( ps_screen_blend, ps_screen_op )
++
++//! テーブル使用合成 (the alpha lane's op is 0)
++template<typename TTable>
++struct ps_table_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool alpha ) { return (alpha ? 0 : TTable::TABLE[s][d]) - d; } };
++//! Photoshop互換の「ソフトライト」合成
++DEFINE_BLEND_PS_SSE2_OP( ps_soft_light_blend, ps_table_op<ps_soft_light_table> )
++//! Photoshop互換の「覆い焼きカラー」合成
++DEFINE_BLEND_PS_SSE2_OP( ps_color_dodge_blend, ps_table_op<ps_color_dodge_table> )
+ //! Photoshop互換の「焼き込みカラー」合成
+-//typedef ps_table_blend_func<ps_color_burn_table> ps_color_burn_blend_func
+-struct ps_color_burn_blend_func : public ps_table_blend_func<ps_color_burn_table> {};
+-DEFINE_BLEND_PS_VARIATION( ps_color_burn_blend )
++DEFINE_BLEND_PS_SSE2_OP( ps_color_burn_blend, ps_table_op<ps_color_burn_table> )
+ 
+-#ifdef TVPPS_USE_OVERLAY_TABLE
+-//--------------------------------------------------------------------------------------------------------
+ //! Photoshop互換の「オーバーレイ」合成
+-//typedef ps_table_blend_func<ps_overlay_table> ps_overlay_blend_func
+-struct ps_overlay_blend_func : public ps_table_blend_func<ps_overlay_table> {};
+-#else
+-struct ps_overlay_blend_func : public ps_alpha_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		tjs_uint32 n = (((d&0x00808080)>>7)+0x007f7f7f)^0x007f7f7f;
+-		tjs_uint32 sa1, sa2, d1 = d&n, s1 = s&n;
+-		/* some tricks to avoid overflow (error between /255 and >>8) */
+-		s |= 0x00010101;
+-		sa1 = ( ((((d>>16)&0xff)*(s&0x00ff0000))&0xff800000) |
+-				((((d>>0 )&0xff)*(s&0x000000ff))           ) ) >> 7;
+-		sa2 = ( ((((d>>8 )&0xff)*(s&0x0000ff00))&0x00ff8000) ) >> 7;
+-		s = ((sa1&~n)|(sa2&~n));
+-		s |= (((s1&0x00fe00fe)+(d1&0x00ff00ff))<<1)-(n&0x00ff00ff)-(sa1&n);
+-		s |= (((s1&0x0000fe00)+(d1&0x0000ff00))<<1)-(n&0x0000ff00)-(sa2&n);
+-		return ps_alpha_blend_func::operator()( d, s, a );
+-	}
+-};
+-#endif
+-DEFINE_BLEND_PS_VARIATION( ps_overlay_blend )
++struct ps_overlay_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) {
++	tjs_int m = (s * d) >> 7;
++	return (d < 128 ? m : ((s + d) << 1) - m - 255) - d;
++} };
++DEFINE_BLEND_PS_SSE2_OP( ps_overlay_blend, ps_overlay_op )
+ 
+-//--------------------------------------------------------------------------------------------------------
+ //! Photoshop互換の「ハードライト」合成
+-struct ps_hard_light_blend_func : public ps_alpha_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-#ifdef TVPPS_USE_OVERLAY_TABLE
+-		s = (ps_overlay_table::TABLE[(d>>16)&0xff][(s>>16)&0xff]<<16) |
+-			(ps_overlay_table::TABLE[(d>>8 )&0xff][(s>>8 )&0xff]<<8 ) |
+-			(ps_overlay_table::TABLE[(d>>0 )&0xff][(s>>0 )&0xff]<<0 );
+-#else
+-		tjs_uint32 n = (((s&0x00808080)>>7)+0x007f7f7f)^0x007f7f7f;
+-		tjs_uint32 sa1, sa2, d1 = d&n, s1 = s&n;
+-		/* some tricks to avoid overflow (error between /255 and >>8) */
+-		d |= 0x00010101;
+-		sa1 = ( ((((d>>16)&0xff)*(s&0x00ff0000))&0xff800000) |
+-                ((((d>>0 )&0xff)*(s&0x000000ff))           ) ) >> 7;
+-		sa2 = ( ((((d>>8 )&0xff)*(s&0x0000ff00))&0x00ff8000) ) >> 7;
+-		s = ((sa1&~n)|(sa2&~n));
+-		s |= (((s1&0x00ff00ff)+(d1&0x00fe00fe))<<1)-(n&0x00ff00ff)-(sa1&n);
+-		s |= (((s1&0x0000ff00)+(d1&0x0000fe00))<<1)-(n&0x0000ff00)-(sa2&n);
+-#endif
+-		return ps_alpha_blend_func::operator()( d, s, a );
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_hard_light_blend )
+-
+-//--------------------------------------------------------------------------------------------------------
+-//! Photoshop互換の「覆い焼きカラー」合成(Photoshop 5.x 以下と互換)
++struct ps_hard_light_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) {
++	tjs_int m = (s * d) >> 7;
++	return (s < 128 ? m : ((s + d) << 1) - m - 255) - d;
++} };
++DEFINE_BLEND_PS_SSE2_OP( ps_hard_light_blend, ps_hard_light_op )
++
++//! Photoshop互換の「覆い焼きカラー」合成(Photoshop 5.x 以下と互換): source faded first, then
++//! the table; alpha 0 (HDA: the destination's), as the SSE2 version
++template<bool HDA>
+ struct ps_color_dodge5_blend_func {
+ 	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		s = ((((s&0x00ff00ff)*a)>>8)&0x00ff00ff)|((((s&0x0000ff00)*a)>>8)&0x0000ff00);
+-		return	(ps_color_dodge_table::TABLE[(s>>16)&0xff][(d>>16)&0xff]<<16) |
+-				(ps_color_dodge_table::TABLE[(s>>8 )&0xff][(d>>8 )&0xff]<<8 ) |
+-				(ps_color_dodge_table::TABLE[(s>>0 )&0xff][(d>>0 )&0xff]<<0 );
++		tjs_uint32 r = HDA ? (d & 0xff000000) : 0;
++		for( int i = 0; i < 24; i += 8 ) {
++			tjs_uint32 sc = ps_sse2_lane( 0, (s >> i) & 0xff, a );
++			r |= (tjs_uint32)ps_color_dodge_table::TABLE[sc][(d >> i) & 0xff] << i;
++		}
++		return r;
+ 	}
+ };
+-DEFINE_BLEND_PS_VARIATION( ps_color_dodge5_blend )
++DEFINE_BLEND_PS_SSE2_VARIATION( ps_color_dodge5_blend, ps_color_dodge5_blend_func<false>, ps_color_dodge5_blend_func<true> )
+ 
+-//--------------------------------------------------------------------------------------------------------
+ //! Photoshop互換の「比較(明)」合成
+-struct ps_lighten_blend_func : public ps_alpha_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		tjs_uint32	n;
+-		n = (((~d&s)<<1)+((~d^s)&0x00fefefe))&0x01010100;
+-		n = ((n>>8)+0x007f7f7f)^0x007f7f7f;
+-		/* n=mask (d<s:0xff, d>=s:0x00) */
+-		s = (s&n)|(d&~n);
+-		return ps_alpha_blend_func::operator()( d, s, a );
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_lighten_blend )
++struct ps_lighten_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) { return (s > d ? s : d) - d; } };
++DEFINE_BLEND_PS_SSE2_OP( ps_lighten_blend, ps_lighten_op )
+ 
+-//--------------------------------------------------------------------------------------------------------
+ //! Photoshop互換の「比較(暗)」合成
+-struct ps_darken_blend_func : public ps_alpha_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		tjs_uint32	n;
+-		n = (((~d&s)<<1)+((~d^s)&0x00fefefe))&0x01010100;
+-		n = ((n>>8)+0x007f7f7f)^0x007f7f7f;
+-		/* n=mask (d<s:0xff, d>=s:0x00) */
+-		s = (d&n)|(s&~n);
+-		return ps_alpha_blend_func::operator()( d, s, a );
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_darken_blend )
++struct ps_darken_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) { return (s < d ? s : d) - d; } };
++DEFINE_BLEND_PS_SSE2_OP( ps_darken_blend, ps_darken_op )
+ 
+-//--------------------------------------------------------------------------------------------------------
+ //! Photoshop互換の「差の絶対値」合成
+-struct ps_diff_blend_func : public ps_alpha_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		tjs_uint32	n;
+-		n = (((~d&s)<<1)+((~d^s)&0x00fefefe))&0x01010100;
+-		n = ((n>>8)+0x007f7f7f)^0x007f7f7f;
+-		/* n=mask (d<s:0xff, d>=s:0x00) */
+-		s = ((s&n)-(d&n))|((d&~n)-(s&~n));
+-		return ps_alpha_blend_func::operator()( d, s, a );
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_diff_blend )
++struct ps_diff_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) { return (s > d ? s - d : d - s) - d; } };
++DEFINE_BLEND_PS_SSE2_OP( ps_diff_blend, ps_diff_op )
+ 
+-//--------------------------------------------------------------------------------------------------------
+-//! Photoshop互換の「差の絶対値」合成(Photoshop 5.x 以下と互換)
++//! Photoshop互換の「差の絶対値」合成(Photoshop 5.x 以下と互換): |d - s * a| (HDA: alpha kept)
++template<bool HDA>
+ struct ps_diff5_blend_func {
+ 	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		s = ((((s&0x00ff00ff)*a)>>8)&0x00ff00ff)|((((s&0x0000ff00)*a)>>8)&0x0000ff00);	/* Fade src first */
+-		tjs_uint32	n;
+-		n = (((~d&s)<<1)+((~d^s)&0x00fefefe))&0x01010100;
+-		n = ((n>>8)+0x007f7f7f)^0x007f7f7f;
+-		/* n=mask (d<s:0xff, d>=s:0x00) */
+-		return ((s&n)-(d&n))|((d&~n)-(s&~n));
++		tjs_uint32 r = 0;
++		for( int i = 0; i < 32; i += 8 ) {
++			tjs_int dc = (d >> i) & 0xff;
++			tjs_int sc = (tjs_int)ps_sse2_lane( 0, (s >> i) & 0xff, (HDA && i == 24) ? 0 : (tjs_int)a );
++			r |= (tjs_uint32)(sc > dc ? sc - dc : dc - sc) << i;
++		}
++		return r;
+ 	}
+ };
+-DEFINE_BLEND_PS_VARIATION( ps_diff5_blend )
++DEFINE_BLEND_PS_SSE2_VARIATION( ps_diff5_blend, ps_diff5_blend_func<false>, ps_diff5_blend_func<true> )
+ 
+-//--------------------------------------------------------------------------------------------------------
+-//! Photoshop互換の「除外」合成
+-struct ps_exclusion_blend_func {
+-	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
+-		/* c = ((s+d-(s*d*2)/255)-d)*a + d = (s-(s*d*2)/255)*a + d */
+-		tjs_uint32	sd1, sd2;
+-		sd1 = ( ((((d>>16)&0xff)*((s&0x00ff0000)>>7))&0x01ff0000) |
+-			((((d>>0 )&0xff)*( s&0x000000ff    ))>>7        ) );
+-		sd2 = ( ((((d>>8 )&0xff)*(s&0x0000ff00))&0x00ff8000) ) >> 7;
+-		return	((((((s&0x00ff00ff)-sd1)*a)>>8)+(d&0x00ff00ff))&0x00ff00ff) |
+-				((((((s&0x0000ff00)-sd2)*a)>>8)+(d&0x0000ff00))&0x0000ff00);
+-	}
+-};
+-DEFINE_BLEND_PS_VARIATION( ps_exclusion_blend )
++//! Photoshop互換の「除外」合成: d + (s - s * d * 2 / 255) * a
++struct ps_exclusion_op { static inline tjs_int delta( tjs_int d, tjs_int s, bool ) { return s - ((s * d) >> 7); } };
++DEFINE_BLEND_PS_SSE2_OP( ps_exclusion_blend, ps_exclusion_op )
++#undef COMMA
+ //--------------------------------------------------------------------------------------------------------
+ struct const_alpha_blend_functor {
+ 	const tjs_int32 opa_;
+ 	inline const_alpha_blend_functor( tjs_int32 opa ) : opa_(opa) {}
+ 	inline tjs_uint32 operator()( tjs_uint32 s1, tjs_uint32 s2 ) const {
++		// 3DVN: alpha blended too, as KiriKiri 2's MMX and Kirikiri Z's SSE2 versions (was 0)
+ 		tjs_uint32 s1_ = s1 & 0xff00ff;
+ 		s1_ = (s1_ + (((s2 & 0xff00ff) - s1_) * opa_ >> 8)) & 0xff00ff;
+-		s2 &= 0xff00;
+-		s1 &= 0xff00;
+-		return s1_ | ((s1 + ((s2 - s1) * opa_ >> 8)) & 0xff00);
++		s2 = (s2 >> 8) & 0xff00ff;
++		s1 = (s1 >> 8) & 0xff00ff;
++		return s1_ | (((s1 + ((s2 - s1) * opa_ >> 8)) & 0xff00ff) << 8);
+ 	}
+ };
+ struct sd_const_alpha_blend_a_functor {

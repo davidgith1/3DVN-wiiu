@@ -1,0 +1,79 @@
+diff --git a/visual/GraphicsLoaderIntf.cpp b/visual/GraphicsLoaderIntf.cpp
+index 70daf9d..16e7a92 100644
+--- a/visual/GraphicsLoaderIntf.cpp
++++ b/visual/GraphicsLoaderIntf.cpp
+@@ -31,6 +31,7 @@
+ #include <cstdlib>
+ #include <cmath>
+ #include "StorageImpl.h"
++#include "Profile3dvn.h"   // 3DVN
+ 
+ //---------------------------------------------------------------------------
+ 
+@@ -1828,6 +1829,7 @@ void TVPLoadGraphic(tTVPBaseBitmap *dest, const ttstr &name, tjs_int32 keyidx,
+ 	}
+ 
+ 	// not found
++	TVP3dvnProfImageScope prof(nname.c_str());   // 3DVN: src/3dvn/Profile3dvn.h (image loads and their time)
+ 
+ 	// load into dest
+ 	tTVPGraphicImageData * data = NULL;
+diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
+index db0b539..c50c2d7 100644
+--- a/visual/LayerIntf.cpp
++++ b/visual/LayerIntf.cpp
+@@ -43,6 +43,7 @@
+ #endif
+ #ifdef TVP_COMPILING_KRKRSDL2
+ #include "VirtualKey.h"
++#include "Profile3dvn.h"   // 3DVN
+ #endif
+ 
+ extern void TVPSetFontRasterizer( tjs_int index );
+@@ -5090,7 +5091,7 @@ void tTJSNI_BaseLayer::BeforeCompletion()
+ 				// tTJSNI_BaseLayer::InvokeTransition
+ 				TransTick = GetTransTick();
+ 			}
+-			er = DivisibleTransHandler->StartProcess(TransTick);
++			{ TVP3dvnProfScope prof(TVP3DVN_PROF_TRANS); er = DivisibleTransHandler->StartProcess(TransTick); }   // 3DVN
+ 			if(er != TJS_S_TRUE) StopTransitionByHandler();
+ 		}
+ 		else if(GiveUpdateTransHandler)
+@@ -6564,7 +6565,7 @@ void tTJSNI_BaseLayer::DoDivisibleTransition(tTVPBaseBitmap *dest,
+ 	data.DestTop = dy;
+ 
+ 	// process
+-	DivisibleTransHandler->Process(&data);
++	{ TVP3dvnProfScope prof(TVP3DVN_PROF_TRANS); DivisibleTransHandler->Process(&data); }   // 3DVN: src/3dvn/Profile3dvn.h
+ 
+ 	if(data.Dest == data.Src1)
+ 	{
+@@ -6682,7 +6683,7 @@ void tTJSNI_BaseLayer::tTransDrawable::DrawCompleted(const tTVPRect &destrect,
+ 
+ 	try
+ 	{
+-		Owner->DivisibleTransHandler->Process(&data);
++		{ TVP3dvnProfScope prof(TVP3DVN_PROF_TRANS); Owner->DivisibleTransHandler->Process(&data); }   // 3DVN
+ 		tTVPRect cr = cliprect;
+ 
+ 		if(data.Dest == Owner->DestSLP)
+diff --git a/visual/LayerManager.cpp b/visual/LayerManager.cpp
+index 6019c24..7047084 100644
+--- a/visual/LayerManager.cpp
++++ b/visual/LayerManager.cpp
+@@ -21,6 +21,7 @@
+ #include "TickCount.h"
+ #include "DebugIntf.h"
+ #include "LayerTreeOwner.h"
++#include "Profile3dvn.h"   // 3DVN
+ 
+ 
+ 
+@@ -1059,6 +1060,7 @@ void TJS_INTF_METHOD tTVPLayerManager::UpdateToDrawDevice()
+ {
+ 	// drawdevice -> layer
+ 	if(!Primary) return;
++	TVP3dvnProfScope prof(TVP3DVN_PROF_COMPOSE);   // 3DVN: src/3dvn/Profile3dvn.h
+ 	Primary->CompleteForWindow(this);
+ }
+ //---------------------------------------------------------------------------

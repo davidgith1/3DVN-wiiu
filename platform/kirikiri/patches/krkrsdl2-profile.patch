@@ -1,0 +1,97 @@
+diff --git a/src/core/environ/sdl2/Application.cpp b/src/core/environ/sdl2/Application.cpp
+index 52ac172..06426b5 100644
+--- a/src/core/environ/sdl2/Application.cpp
++++ b/src/core/environ/sdl2/Application.cpp
+@@ -121,6 +121,7 @@ static MemoryLeaksDebugBreakPoint gMemoryLeaksDebugBreakPoint;
+ #ifndef _WIN32
+ #include <unistd.h>
+ #endif
++#include "Profile3dvn.h"   // 3DVN: log switch, frame profiler
+ #if defined(__APPLE__)
+ #include <TargetConditionals.h>
+ #if TARGET_OS_MAC && !TARGET_OS_IPHONE
+@@ -660,7 +661,8 @@ void tTVPApplication::PrintConsole( const tjs_char* mes, unsigned long len, bool
+ 	tjs_int u8len = TVPWideCharToUtf8String( mes, &(console_cache_[0]) );
+ 	console_cache_[u8len] = '\0';
+ #ifdef __ANDROID__
+-	if (iserror)
++	if (!iserror && !TVP3dvnLogOn()) {}   /* 3DVN: the log costs CPU (logcat); off unless asked for (-krkrlog, KRKR_LOG) */
++	else if (iserror)
+ 	{
+ 		SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "%s", &(console_cache_[0]) );
+ 	}
+@@ -693,7 +695,7 @@ void tTVPApplication::PrintConsole( const tjs_char* mes, unsigned long len, bool
+ #else
+ 	if (is_attach_console_)
+ 		fprintf(stdout, "%s\n", &(console_cache_[0]) );
+-	else if (getenv("KRKR_LOG") != NULL)   /* 3DVN: the log without a terminal (tests, 3DVN's launcher) */
++	else if (TVP3dvnLogOn())   /* 3DVN: the log without a terminal (tests, 3DVN's launcher): KRKR_LOG=1 or -krkrlog */
+ 		fprintf(stderr, "%s\n", &(console_cache_[0]) );
+ #endif
+ #if 0
+@@ -770,17 +772,22 @@ void tTVPApplication::Run() {
+ 	}
+ 	tarminate_ = true;
+ #endif
++	TVP3dvnProfFrameBegin();   // 3DVN: KRKR_PROF / -krkrprof (src/3dvn/Profile3dvn.cpp)
+ 	sdl_process_events();
+ 	if (tarminate_)
+ 	{
++		TVP3dvnProfFrameEnd();
+ 		return;
+ 	}
+ 	bool done = TVPSystemControl && TVPSystemControl->ApplicationIdle();
+ 	tjs_int count = TVPGetWindowCount();
++	{ TVP3dvnProfScope prof(TVP3DVN_PROF_PRESENT);
+ 	for( tjs_int i = 0; i<count; i++ ) {
+ 		tTJSNI_Window *win = TVPGetWindowListAt(i);
+ 		win->TickBeat();
+ 	}
++	}
++	TVP3dvnProfFrameEnd();
+ 	if (should_sync_savedata_ && syncfs_is_finished_)
+ 	{
+ 		should_sync_savedata_ = false;
+diff --git a/src/core/sdl2/SDLApplication.cpp b/src/core/sdl2/SDLApplication.cpp
+index cb5d3a5..a3e061c 100644
+--- a/src/core/sdl2/SDLApplication.cpp
++++ b/src/core/sdl2/SDLApplication.cpp
+@@ -20,6 +20,7 @@
+ #include "ScriptMgnIntf.h"
+ #include "SystemControl.h"
+ #include "PluginImpl.h"
++#include "Profile3dvn.h"   // 3DVN
+ #ifdef KRKRZ_ENABLE_CANVAS
+ #include "OpenGLScreenSDL2.h"
+ #endif
+@@ -1828,8 +1829,10 @@ void TVPWindowWindow::TickBeat()
+ 						{
+ 							rect.h = this->surface->h;
+ 						}
++						TVP3dvnProfScope prof(TVP3DVN_PROF_UPLOAD);   // 3DVN: src/3dvn/Profile3dvn.h
+ 						SDL_UpdateTexture(this->texture, &rect, this->surface->pixels, this->surface->pitch);
+ 					}
++					if (TVP3dvnProfOn) TVP3dvnProfPresented();
+ 					TVP3dvnSharpScaling(this->renderer, this->texture);   // 3DVN: sharp at exact multiples
+ #if !defined(KRKRSDL2_ENABLE_ZOOM)
+ 					// 3DVN: text drawn again at the screen's resolution: the whole window is redrawn
+diff --git a/src/core/sound/sdl2/WaveImpl.cpp b/src/core/sound/sdl2/WaveImpl.cpp
+index 1766911..8474905 100644
+--- a/src/core/sound/sdl2/WaveImpl.cpp
++++ b/src/core/sound/sdl2/WaveImpl.cpp
+@@ -50,6 +50,7 @@
+ #include "Application.h"
+ #include "UserEvent.h"
+ #include "NativeEventQueue.h"
++#include "Profile3dvn.h"   // 3DVN
+ 
+ #define DWORD uint32_t
+ 
+@@ -2557,6 +2558,7 @@ tjs_uint tTJSNI_WaveSoundBuffer::Decode(void *buffer, tjs_uint bufsamplelen,
+ {
+ 	// decode one buffer unit
+ 	tjs_uint w = 0;
++	TVP3dvnProfScope prof(TVP3DVN_PROF_SOUND);   // 3DVN: src/3dvn/Profile3dvn.h
+ 
+ 	try
+ 	{

@@ -75,6 +75,12 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
 - Text is replayed the way the layer drew it: `drawText`'s method follows the layer's draw face
   (add-alpha layers are premultiplied, as G-Senjou's are), and such runs go into the overlay as
   premultiplied pixels.
+- Speaker colours (G-Senjou): every character is multiplied with a 28x30 block of the speaker's
+  colour, which also reaches the next character; items are numbered in the order they happened,
+  and runs merged into the message layer replay each drawText / tint once, in that order. Checked
+  at 2x and 1.5x against `-hirestext=no` (same colours, shadow, borders option on). G-Senjou
+  (English) shows no speaker names in the text window (only the face); the names in Config ->
+  Text Color are stretchCopy'd from a temporary layer (not followed: shown scaled).
 - Status: G-Senjou at 2x (2560x1440), first scene: checked in screenshots: sharp white text with
   its shadow over the panning background, identical in colour to the scaled text. Not yet tested
   at non-integer scales, with speaker names / coloured text, menus or history over the text, or

@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 
 namespace {
@@ -437,6 +438,39 @@ tTVPBaseBitmap *G = nullptr;
 
 bool TypeOk(tTVPLayerType t) { return t == ltOpaque || t == ltAlpha || t == ltAddAlpha; }
 
+// KRKR_HIRES_PROF=1: every 2 s, the average ms per present of each phase, the time
+// between presents and the process's CPU time per present (also with -hirestext=no)
+struct Prof
+{
+	enum { Verify, Compose, Dump, Mask, UploadG, Overlay, UploadOv, Total, N };
+	double sum[N] = {}, cpu0 = 0, wall0 = 0, start = 0;
+	Uint64 t = 0, t0 = 0;
+	int frames = 0, active = 0;
+	static bool On() { static int on = -1; if (on < 0) { const char *e = getenv("KRKR_HIRES_PROF"); on = e && *e ? 1 : 0; } return on == 1; }
+	static double Ms(Uint64 a, Uint64 b) { return (double)(b - a) * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
+	static double CpuMs() { timespec ts; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts); return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6; }
+	void Start() { if (On()) t = t0 = SDL_GetPerformanceCounter(); }
+	void Lap(int phase) { if (!On()) return; Uint64 n = SDL_GetPerformanceCounter(); sum[phase] += Ms(t, n); t = n; }
+	void End(bool act)
+	{
+		if (!On()) return;
+		sum[Total] += Ms(t0, SDL_GetPerformanceCounter());
+		active += act;
+		frames++;
+		double cpu = CpuMs(), wall = SDL_GetPerformanceCounter() * 1000.0 / (double)SDL_GetPerformanceFrequency();
+		if (wall0 == 0) start = wall;
+		else if (wall - wall0 < 2000) return;
+		else
+			fprintf(stderr, "(3DVN) hires prof: t=%.0fs %d presents (%d on), ms each: verify %.3f compose %.3f dump %.3f mask %.3f uploadG %.3f "
+				"overlay %.3f uploadOv %.3f total %.3f | between presents %.2f, process CPU %.2f\n", (wall - start) / 1000, frames, active,
+				sum[Verify] / frames, sum[Compose] / frames, sum[Dump] / frames, sum[Mask] / frames, sum[UploadG] / frames,
+				sum[Overlay] / frames, sum[UploadOv] / frames, sum[Total] / frames, (wall - wall0) / frames, (cpu - cpu0) / frames);
+		cpu0 = cpu; wall0 = wall;
+		for (double &v : sum) v = 0;
+		frames = active = 0;
+	}
+} Pf;
+
 class tGDrawable : public tTVPDrawable
 {
 	tTVPBaseBitmap *Bitmap;
@@ -532,7 +566,10 @@ void RenderRun(Run &r, double s)
 // when the caller must redraw the whole window although the overlay is off (it just went off).
 bool TVP3dvnHiresPresent(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surface *surf, bool *full)
 {
-	return tTVP3dvnHires::Impl::Present(ren, tex, surf, full);
+	Pf.Start();
+	bool on = tTVP3dvnHires::Impl::Present(ren, tex, surf, full);
+	Pf.End(on);
+	return on;
 }
 
 bool tTVP3dvnHires::Impl::AnyTransition(tTJSNI_BaseLayer *l)
@@ -624,6 +661,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		}
 	}
 
+	Pf.Lap(Prof::Verify);
 	static bool wasActive = false;
 	static size_t lastRuns = (size_t)-1, lastShown = (size_t)-1;
 	if (Log() && (active != wasActive || (active && (TotalRuns() != lastRuns || shown.size() != lastShown))))
@@ -676,6 +714,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	}
 	for (size_t i = 0; i < shown.size(); i++)
 		WritePatch(shown[i].layer->MainImage, Layers[shown[i].layer].ubox, saved[i]);
+	Pf.Lap(Prof::Compose);
 
 	// debug: G may differ from the frame only where a run changed pixels (dilated by 2)
 	if (getenv("KRKR_HIRES_DUMP"))
@@ -754,6 +793,8 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		}
 	}
 
+	Pf.Lap(Prof::Dump);
+
 	// 2. where the text shows: F and G differ (widened by a pixel)
 	tjs_int uw = U.get_width(), uh = U.get_height();
 	std::vector<unsigned char> diff((size_t)uw * uh), mask((size_t)uw * uh, 0);
@@ -769,6 +810,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 				for (tjs_int yy = std::max<tjs_int>(0, y - 1); yy <= std::min(uh - 1, y + 1); yy++)
 					for (tjs_int xx = std::max<tjs_int>(0, x - 1); xx <= std::min(uw - 1, x + 1); xx++)
 						mask[(size_t)yy * uw + xx] = 1;
+	Pf.Lap(Prof::Mask);
 
 	// 3. the texture shows G in U
 	{
@@ -782,6 +824,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		SDL_UpdateTexture(tex, &r, rows.data(), uw * 4);
 		PrevU = U;
 	}
+	Pf.Lap(Prof::UploadG);
 
 	// 4. the text at the screen's resolution
 	tjs_int pw = (tjs_int)std::lround(lw * s), ph = (tjs_int)std::lround(lh * s);
@@ -847,6 +890,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 			}
 		}
 	}
+	Pf.Lap(Prof::Overlay);
 	tTVPRect up = cur;
 	if (!PrevOv.is_empty()) Unite(up, PrevOv);
 	if (!up.is_empty())
@@ -855,6 +899,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		SDL_UpdateTexture(Overlay, &r, &OvBuf[(size_t)up.top * pw + up.left], pw * 4);
 	}
 	PrevOv = cur;
+	Pf.Lap(Prof::UploadOv);
 	return true;
 }
 

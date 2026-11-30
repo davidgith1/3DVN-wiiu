@@ -33,8 +33,9 @@ for abi in ${NEON_TEST_ABIS:-aarch64 armv7a}; do
 	echo "== $abi"
 	if [ $abi = armv7a ] && [ "$(cat /proc/sys/kernel/pid_max)" -gt 65535 ]; then
 		# 32-bit bionic aborts on a pid over 65535: run it in a container (own pid numbers;
-		# the host's binfmt qemu-arm runs it there)
-		podman run --rm -v "$OUT:/o:Z" docker.io/library/debian:12 /o/neon_test-$abi "$@"
+		# the host's binfmt qemu-arm runs it there; bionic calls personality(), which podman's seccomp
+		# filter refuses)
+		podman run --rm --security-opt seccomp=unconfined -v "$OUT:/o:Z" docker.io/library/debian:12 /o/neon_test-$abi "$@"
 	else
 		$QEMU "$OUT/neon_test-$abi" "$@"
 	fi

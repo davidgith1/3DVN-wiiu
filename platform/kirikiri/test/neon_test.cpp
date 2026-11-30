@@ -120,6 +120,33 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	// neon_test calls NAME c|neon N: only N calls on one 1280-pixel row (for counting executed
+	// instructions under qemu: the difference between two N is the cost of the calls)
+	if (argc > 4 && !strcmp(argv[1], "calls"))
+	{
+		const int W = 1280;
+		static tjs_uint32 d[W], a[W], b[W], table[256];
+		static tjs_uint8 r[W];
+		for (int i = 0; i < W; i++) { d[i] = rnd_premul(); a[i] = rnd_premul(); b[i] = rnd_pixel(); r[i] = rnd(); }
+		TVPInitUnivTransBlendTable_c(table, 128, 64);
+		for (const Fn &f : fns)
+		{
+			if (strcmp(f.name, argv[2])) continue;
+			void *p = strcmp(argv[3], "neon") ? f.c : f.neon;
+			for (int n = atoi(argv[4]); n > 0; n--)
+				switch (f.kind)
+				{
+				case 0: ((F0)p)(d, a, W); break;
+				case 1: ((F1)p)(d, a, W, 200); break;
+				case 2: ((F2)p)(d, a, b, W, 200); break;
+				case 3: ((F3)p)(d, a, b, r, table, W); break;
+				case 4: ((F4)p)(d, a, b, r, table, W, 160, 96); break;
+				case 5: ((F5)p)(d, W, 0x80402010); break;
+				}
+		}
+		return 0;
+	}
+
 	int failures = 0;
 	long cases = 0;
 	const int N = 1400;

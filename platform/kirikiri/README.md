@@ -499,3 +499,31 @@ background; 3DVN played on to "Now, it's time for school." -> KiriKiri opened th
 same background); a quick save there at "Well, I'm ready to go." -> 3DVN Continue at that
 line.
 
+
+## Drawing speed on ARM (`src/Neon3dvn.cpp`)
+
+KiriKiri composes every frame on the CPU. On x86 Kirikiri SDL2 uses its SSE2 routines; on
+Android ARM it ran the plain C ones (`visual/gl/blend_function.cpp`, `visual/tvpgl.c`).
+`src/Neon3dvn.cpp` replaces the ones G-Senjou spends its drawing time in with NEON versions
+(arm64 and 32-bit ARM), hooked in after `TVPGL_SSE2_Init`: `TVPAlphaBlend` (+`_HDA`, `_o`,
+`_HDA_o`), `TVPAdditiveAlphaBlend` (+`_HDA`, `_o`, `_HDA_o`, `_a`), `TVPConstAlphaBlend`
+and `_SD` (crossfades), `TVPUnivTransBlend` and `_switch` (rule transitions). They give the
+same pixels as the C, bit for bit:
+
+    platform/kirikiri/test/neon_test.sh          # C against NEON, arm64 + armv7 under qemu-user
+    platform/kirikiri/test/neon_test.sh bench 20 # also ms per 1280x720 frame (qemu: not representative)
+
+(Android NDK + qemu-aarch64-static / qemu-arm-static; the armv7 run goes into a podman
+container.) On a device: `adb push build-kirikiri/neon_test/neon_test-aarch64 /data/local/tmp/`,
+then `adb shell /data/local/tmp/neon_test-aarch64 bench 20`.
+
+Executed instructions per 1280-pixel row, arm64 (qemu, `neon_test calls`): alpha blend 6105
+(C -O2, which clang already vectorizes) -> 2423 (NEON), at -O0 94766; add-alpha 8987 -> 1542;
+crossfade 5793 -> 2435; rule transition 19864 -> 3679. The debug APK used to build all native
+code but 3DVN's own -O0 (the NDK's Debug flags have no -O): `app/jni/CMakeLists.txt` adds -O2.
+
+Where G-Senjou's engine time goes (PC, C routines forced with `-cpusse2=no`, perf, 3 minutes
+of play at 2560x1440 with hi-res text): crossfade 12 %, alpha blend 10 + 3 %, add-alpha
+10 + 5 %, rule transitions 2-3 %, bilinear stretch 0.7 %; besides drawing:
+`tFreeTypeFace::EnsureGlyphMetricsCache` 11 % and `TJS_strcpy_maxlen` / `TJS_strlen` 9 %
+(font set-up while text is drawn, not yet looked into).

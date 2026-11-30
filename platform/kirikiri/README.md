@@ -113,8 +113,14 @@ steps are drawn on the GPU instead; on by default, `-gputrans=no` turns it off.
 - **Checked** (Linux, Mesa llvmpipe, G-Senjou at 2x): with `KRKR_GPUTRANS_CHECK=1` every GPU
   step is read back and compared with the handler's own CPU `Process` on the same pictures, and
   the window's picture before / after with the captured ones: crossfade, universal (rule_c_l)
-  and mosaic, also skipped by a click, all identical (max difference 0). `KRKR_LOG=1` logs
-  per transition GPU / CPU (and why), frames and the main thread's CPU time.
+  and mosaic, also skipped by a click, all identical (max difference 0); the same on the Android
+  emulator (OpenGL ES 2, x86_64). `KRKR_LOG=1` (or `-gputranslog=yes`, Android: logcat) logs
+  per transition GPU / CPU (and why), frames and the main thread's CPU time;
+  `-gputranscheck=yes` is the check.
+- **Speed** (Android emulator, debug APK, host GPU): the main thread spent 17-35 ms per frame on
+  a transition (always busy, 27-50 fps); on the GPU 1-5 ms per frame at 60 fps (a 1 s crossfade:
+  999 -> 74 ms of CPU; G-Senjou's 2 s mosaic: 2029 -> 137 ms). On PC with llvmpipe (software
+  GL) the gain is small, the shader runs on the CPU there. Not yet measured on the Shield.
 
 ## In 3DVN's game list (PC)
 

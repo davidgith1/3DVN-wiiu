@@ -23,7 +23,7 @@ Haze, Collage, Summer Cicadas and the Girl, Until We Meet Again):
 | `wuvorbis.dll` (Ogg Vorbis music and voices) | **built in** (stb_vorbis), under that name |
 | `extrans.dll` (rotating, ripple, mosaic ... transitions) | to add, or fall back to cross-fades |
 | `wump3.dll` (MP3) | to add (dr_mp3), or convert the files |
-| `krmovie.dll` (movies) | later |
+| `krmovie.dll` (movies) | **built in** for MPEG-1 `.mpg` (pl_mpeg): `src/Movie3dvn.cpp` |
 | Windows-only plugins (DirectX, custom DLLs) | not supported: per game |
 | encrypted `.xp3` (many commercial games, G-Senjou) | unpack your own copy once (e.g. KrkrExtract), then `prepare_game.py` |
 
@@ -54,7 +54,34 @@ for G-Senjou's sizes) instead of its pre-rendered bitmap fonts; fullscreen at an
 of the game's size (2x at 1440p) scales with sharp pixels.
 
 Still to do for G-Senjou: text at screen resolution (below), `layerExImage` effects and
-`extrans` transitions (stand-ins now), the opening movie (`krmovie`), a full play-through.
+`extrans` transitions (stand-ins now), a full play-through.
+
+## Movies (`src/Movie3dvn.cpp`)
+
+KiriKiri's `VideoOverlay` (krmovie.dll on Windows; Kirikiri SDL2's own does nothing elsewhere)
+is replaced by one built on [pl_mpeg](../../third_party/pl_mpeg/) (MIT): MPEG-1 video + MP2
+sound in `.mpg` files, which is what KiriKiri 2 games of that era ship. Same code on Linux,
+Windows and Android, no FFmpeg. Other codecs (WMV, MPEG-4) are not supported: such a game
+would need its movies converted (`ffmpeg -i in.wmv -c:v mpeg1video -q:v 2 -c:a mp2 out.mpg`).
+
+- **layer mode** (KAG `[video mode=layer]` + `[videolayer]`): every frame is drawn into the
+  game's layer, as krmovie does; **overlay / mixer modes**: into a layer of our own on top
+  (clicks pass through to the game).
+- Sound: a `WaveSoundBuffer` with a decoder for the movie's MP2 stream (the engine's sound
+  device and volume; KAG's `[video volume=]` applies).
+- Events as on Windows: `onStatusChanged` (`play`, `stop` at the end), `onPeriod` (prepare,
+  loop, segment loop, period frame), `onFrameUpdate`; so `[preparevideo]`, `[wp]`, `[wv]`,
+  `[stopvideo]` and click-to-skip work. Video runs on the main thread against a clock (a
+  dropped frame is decoded but not drawn when the device is slow).
+- Not done: play rate, the mixer's picture/colour controls, seeking the sound to other than
+  the start (`frame=` on a playing movie keeps the sound going).
+
+G-Senjou plays `video/op_movie.mpg` (1280x720, 30 fps, MP2 44.1 kHz, 97 s) at the end of the
+prologue (scenario `g06.ks`, macro `play_movie` in `macro.ks`); the movie is a plain file in
+the game's `video/` folder (not in an archive): put that folder into the unpacked folder
+before `prepare_game.py`, or next to the engine. To test without playing that far:
+`-3dvn-test-eval=kag.process('title.ks','*extra_movie')` (the game's unused movie-test label;
+`-3dvn-test-evaldelay=MS` after start, default 10000, when the title screen is up).
 
 ## Text at screen resolution (design, not started)
 

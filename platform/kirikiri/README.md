@@ -200,7 +200,8 @@ KiriKiriInput.java, app/jni/, patches/krkrsdl2-android.patch):
   save folder and the font are reached through lower-case links in `files/krkr/` (`game`,
   `data`, `font.ttf`); KAGParser is found through
   `-krkrsdl2_pluginsearchpath` (the native library folder)
-- default font: the system's Noto Serif
+- default font: Liberation Serif, bundled in the APK (`assets/kirikiri/`, copied to
+  `files/kirikiri-font/`), as on PC; the system's Noto Serif if that fails
 - always landscape; the picture is drawn again on return from the background
 - one SDL window on Android: KAG's dialog windows (yes / no, quit) share it, drawn centred
   over the darkened game, as modal windows

@@ -23,9 +23,10 @@
 // and the rest of the transition go back to the CPU, from the whole frame. When a transition
 // ends, the whole frame is composed again by the engine (the end state as before).
 //
-// -gputrans=no turns it off. KRKR_LOG=1 logs per transition: GPU or CPU (and why), frames and the
-// main thread's CPU time. KRKR_GPUTRANS_CHECK=1 compares every GPU step with the handler's own
-// CPU result (read back), and the window's pictures before and after with the captured ones.
+// -gputrans=no turns it off. KRKR_LOG=1 or -gputranslog=yes (on Android: logcat) logs per
+// transition: GPU or CPU (and why), frames and the main thread's CPU time. KRKR_GPUTRANS_CHECK=1
+// or -gputranscheck=yes compares every GPU step with the handler's own CPU result (read back),
+// and the window's pictures before and after with the captured ones.
 
 #include "tjsCommHead.h"
 #include "LayerIntf.h"
@@ -40,6 +41,7 @@
 #include <vector>
 #include <string>
 #include <cstdio>
+#include <cstdarg>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -65,7 +67,31 @@ bool Enabled()
 	return on == 1;
 }
 
-bool Log() { static const bool l = getenv("KRKR_LOG") != nullptr; return l; }
+bool Option(const tjs_char *name)   // -name=yes
+{
+	tTJSVariant v;
+	return TVPGetCommandLine(name, &v) && ttstr(v) == TJS_W("yes");
+}
+
+bool Log()
+{
+	static int l = -1;
+	if (l < 0) l = (getenv("KRKR_LOG") != nullptr || Option(TJS_W("-gputranslog"))) ? 1 : 0;
+	return l == 1;
+}
+
+// the log: stderr, or on Android logcat (tag SDL; stderr goes nowhere there)
+void Say(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+#if defined(__ANDROID__)
+	SDL_LogMessageV(SDL_LOG_CATEGORY_APPLICATION, SDL_LOG_PRIORITY_INFO, fmt, ap);
+#else
+	vfprintf(stderr, fmt, ap);
+#endif
+	va_end(ap);
+}
 
 double ThreadCpuMs()
 {
@@ -108,7 +134,12 @@ unsigned Compositions = 0;   // of the windows' pictures (by the engine)
 Uint64 ComposeStart = 0;     // of the transition's last composition, until the window's next beat
 
 double Ms(Uint64 from) { return (SDL_GetPerformanceCounter() - from) * 1000.0 / SDL_GetPerformanceFrequency(); }
-bool Checking() { static const bool c = getenv("KRKR_GPUTRANS_CHECK") != nullptr; return c; }
+bool Checking()
+{
+	static int c = -1;
+	if (c < 0) c = (getenv("KRKR_GPUTRANS_CHECK") != nullptr || Option(TJS_W("-gputranscheck"))) ? 1 : 0;
+	return c == 1;
+}
 
 // a window picture (SDL surface, 32 bits) against one of ours: largest / average channel difference
 void ComparePicture(const char *what, SDL_Surface *surf, const std::vector<tjs_uint32> &pix, tjs_int w, tjs_int h)
@@ -130,7 +161,7 @@ void ComparePicture(const char *what, SDL_Surface *surf, const std::vector<tjs_u
 			}
 		}
 	}
-	fprintf(stderr, "(3DVN) gputrans check: %s: max %d, avg %.4f\n", what, maxd, sum / ((double)w * h * 3));
+	Say("(3DVN) gputrans check: %s: max %d, avg %.4f\n", what, maxd, sum / ((double)w * h * 3));
 }
 
 bool GLFailed = false;   // the GPU drawing failed once: transitions stay on the CPU
@@ -161,7 +192,7 @@ void Impl::GiveUp(const char *why)
 		// the window's picture is from before the GPU steps: the whole frame is composed again
 		tTJSNI_BaseLayer *l = S.layer;
 		if (l && l->Manager) l->Manager->AddUpdateRegion(tTVPRect(0, 0, S.w, S.h));
-		if (Log()) fprintf(stderr, "(3DVN) gputrans: %s back on the CPU: %s\n", S.method.c_str(), why);
+		if (Log()) Say("(3DVN) gputrans: %s back on the CPU: %s\n", S.method.c_str(), why);
 	}
 }
 
@@ -215,7 +246,7 @@ const char *Impl::Covering(tTJSNI_BaseLayer *l, bool start)
 			{
 				if (start && AddsNothing(o)) { S.clear.push_back(o); continue; }
 				if (!start && std::find(S.clear.begin(), S.clear.end(), o) != S.clear.end()) continue;
-				if (Log()) fprintf(stderr, "(3DVN) gputrans: above: %s %d,%d %dx%d type %d opa %d\n", o->GetName().AsNarrowStdString().c_str(),
+				if (Log()) Say("(3DVN) gputrans: above: %s %d,%d %dx%d type %d opa %d\n", o->GetName().AsNarrowStdString().c_str(),
 					(int)o->Rect.left, (int)o->Rect.top, (int)o->Rect.get_width(), (int)o->Rect.get_height(), (int)o->DisplayType, (int)o->Opacity);
 				return "a layer above it";
 			}
@@ -355,7 +386,7 @@ void tTVP3dvnGpuTrans::Started(tTJSNI_BaseLayer *l, const ttstr &method)
 	S.clear.swap(clear);
 	if (*why)
 	{
-		if (Log()) fprintf(stderr, "(3DVN) gputrans: %s of a layer: CPU (%s)\n", method.AsNarrowStdString().c_str(), why);
+		if (Log()) Say("(3DVN) gputrans: %s of a layer: CPU (%s)\n", method.AsNarrowStdString().c_str(), why);
 		return;
 	}
 	S = State();
@@ -389,7 +420,7 @@ bool tTVP3dvnGpuTrans::Tick(tTJSNI_BaseLayer *l)
 		if (!Impl::Capture(l)) { Impl::GiveUp("pictures"); return false; }
 		S.active = true;
 		S.lastPresent = SDL_GetTicks();
-		if (Log()) fprintf(stderr, "(3DVN) gputrans: %s on the GPU (%dx%d)\n", S.method.c_str(), (int)S.w, (int)S.h);
+		if (Log()) Say("(3DVN) gputrans: %s on the GPU (%dx%d)\n", S.method.c_str(), (int)S.w, (int)S.h);
 	}
 	else if (others) { Impl::GiveUp("other drawing during the transition"); return false; }
 	else if (SDL_GetTicks() - S.lastPresent > 300) { Impl::GiveUp("not presented"); return false; }
@@ -419,7 +450,7 @@ void tTVP3dvnGpuTrans::Stopping(tTJSNI_BaseLayer *l)
 	{
 		int steps = S.cpuSteps + S.gpuSteps;
 		double cpu = ThreadCpuMs() - S.startCpu;
-		fprintf(stderr, "(3DVN) gputrans: %s done, %u ms, %d CPU + %d GPU frames, main thread CPU %.1f ms (%.2f ms/frame); "
+		Say("(3DVN) gputrans: %s done, %u ms, %d CPU + %d GPU frames, main thread CPU %.1f ms (%.2f ms/frame); "
 			"composing %.2f ms/CPU frame, GPU step + drawing %.2f ms/GPU frame%s%s\n",
 			S.method.c_str(), (unsigned)(SDL_GetTicks() - S.startTicks), S.cpuSteps, S.gpuSteps, cpu,
 			steps ? cpu / steps : 0.0, S.cpuSteps ? S.composeMs / S.cpuSteps : 0.0, S.gpuSteps ? S.gpuMs / S.gpuSteps : 0.0,
@@ -556,7 +587,7 @@ struct Renderer
 bool Fail(const char *what)
 {
 	GLFailed = true;
-	fprintf(stderr, "(3DVN) gputrans: GPU drawing failed (%s): transitions on the CPU\n", what);
+	Say("(3DVN) gputrans: GPU drawing failed (%s): transitions on the CPU\n", what);
 	return false;
 }
 
@@ -578,7 +609,7 @@ GTuint Compile(GTenum type, const char *src, bool es)
 	{
 		char buf[1024] = "";
 		gl.GetShaderInfoLog(s, sizeof buf, nullptr, buf);
-		fprintf(stderr, "(3DVN) gputrans: shader: %s\n", buf);
+		Say("(3DVN) gputrans: shader: %s\n", buf);
 		return 0;
 	}
 	return s;
@@ -641,7 +672,7 @@ bool Init(SDL_Renderer *ren)
 	{
 		char buf[1024] = "";
 		gl.GetProgramInfoLog(p, sizeof buf, nullptr, buf);
-		fprintf(stderr, "(3DVN) gputrans: program: %s\n", buf);
+		Say("(3DVN) gputrans: program: %s\n", buf);
 		return Fail("program");
 	}
 	R.uS1 = gl.GetUniformLocation(p, "s1"); R.uS2 = gl.GetUniformLocation(p, "s2");
@@ -659,7 +690,7 @@ bool Init(SDL_Renderer *ren)
 	if (Log())
 	{
 		const unsigned char *gr = gl.GetString(0x1F01 /* GL_RENDERER */);
-		fprintf(stderr, "(3DVN) gputrans: shaders ready (%s, %s)\n", info.name, gr ? (const char *)gr : "?");
+		Say("(3DVN) gputrans: shaders ready (%s, %s)\n", info.name, gr ? (const char *)gr : "?");
 	}
 	return true;
 }
@@ -688,7 +719,7 @@ void Check()
 	static std::vector<tjs_uint32> want;
 	got.resize((size_t)S.w * S.h * 4);
 	gl.ReadPixels(0, 0, S.w, S.h, 0x1908 /* GL_RGBA */, 0x1401 /* GL_UNSIGNED_BYTE */, got.data());
-	if (!Impl::Reference(want)) { fprintf(stderr, "(3DVN) gputrans check: no reference\n"); return; }
+	if (!Impl::Reference(want)) { Say("(3DVN) gputrans check: no reference\n"); return; }
 	// GL ES: the bytes as uploaded (B, G, R, A); GL: the texture is BGRA, read as R, G, B, A
 	int maxd = 0;
 	double sum = 0;
@@ -705,7 +736,7 @@ void Check()
 		if (m) differ++;
 		sum += d0 + d1 + d2;
 	}
-	fprintf(stderr, "(3DVN) gputrans check: %s mode %d opa %g phase %g: max %d, avg %.4f, %u pixels differ\n",
+	Say("(3DVN) gputrans check: %s mode %d opa %g phase %g: max %d, avg %.4f, %u pixels differ\n",
 		S.method.c_str(), S.mode, S.opa, S.phase, maxd, sum / (want.size() * 3.0), (unsigned)differ);
 }
 
@@ -773,8 +804,7 @@ bool Draw(SDL_Renderer *ren)
 	gl.EnableVertexAttribArray(0);
 	gl.DrawArrays(GT_TRIANGLE_STRIP, 0, 4);
 	GTenum err = gl.GetError();
-	static const bool check = getenv("KRKR_GPUTRANS_CHECK") != nullptr;
-	if (check && !err) Check();
+	if (Checking() && !err) Check();
 
 	// back to SDL's state (it binds its textures again: they were unbound through SDL)
 	if (!attr0) gl.DisableVertexAttribArray(0);

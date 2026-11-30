@@ -19,7 +19,7 @@ index 70daf9d..16e7a92 100644
  	// load into dest
  	tTVPGraphicImageData * data = NULL;
 diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
-index db0b539..c50c2d7 100644
+index db0b539..9ff447f 100644
 --- a/visual/LayerIntf.cpp
 +++ b/visual/LayerIntf.cpp
 @@ -43,6 +43,7 @@
@@ -30,7 +30,15 @@ index db0b539..c50c2d7 100644
  #endif
  
  extern void TVPSetFontRasterizer( tjs_int index );
-@@ -5090,7 +5091,7 @@ void tTJSNI_BaseLayer::BeforeCompletion()
+@@ -4026,6 +4027,7 @@ void tTJSNI_BaseLayer::DrawText(tjs_int x, tjs_int y, const ttstr &text,
+ 		tjs_int shadowofsy)
+ {
+ 	// draw text
++	TVP3dvnProfScope prof(TVP3DVN_PROF_TEXT);   // 3DVN: src/3dvn/Profile3dvn.h
+ 	if(!MainImage) TVPThrowExceptionMessage(TVPNotDrawableLayerType);
+ 
+ 	tTVPBBBltMethod met;
+@@ -5090,7 +5092,7 @@ void tTJSNI_BaseLayer::BeforeCompletion()
  				// tTJSNI_BaseLayer::InvokeTransition
  				TransTick = GetTransTick();
  			}
@@ -39,7 +47,7 @@ index db0b539..c50c2d7 100644
  			if(er != TJS_S_TRUE) StopTransitionByHandler();
  		}
  		else if(GiveUpdateTransHandler)
-@@ -6564,7 +6565,7 @@ void tTJSNI_BaseLayer::DoDivisibleTransition(tTVPBaseBitmap *dest,
+@@ -6564,7 +6566,7 @@ void tTJSNI_BaseLayer::DoDivisibleTransition(tTVPBaseBitmap *dest,
  	data.DestTop = dy;
  
  	// process
@@ -48,7 +56,7 @@ index db0b539..c50c2d7 100644
  
  	if(data.Dest == data.Src1)
  	{
-@@ -6682,7 +6683,7 @@ void tTJSNI_BaseLayer::tTransDrawable::DrawCompleted(const tTVPRect &destrect,
+@@ -6682,7 +6684,7 @@ void tTJSNI_BaseLayer::tTransDrawable::DrawCompleted(const tTVPRect &destrect,
  
  	try
  	{

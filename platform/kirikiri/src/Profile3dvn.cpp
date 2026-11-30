@@ -4,7 +4,7 @@
 // one line per period:
 //
 //   (3DVN) prof: t=35s fps=29.9 presents=150 loops=812 work/frame=8.1 maxpass=31.0 busy=24% cpu=41% main=26%
-//     | ms/s: events=91.2 compose=60.3 trans=12.0 upload=20.1 present=40.5 image=8.0(3) sound=0.0+bg9.1
+//     | ms/s: events=91.2 text=20.1 compose=60.3 trans=12.0 upload=20.1 present=40.5 image=8.0(3) sound=0.0+bg9.1
 //     movie=0.0+bg0.0 bgimage=0.0(0) | hires ms/s: compose=.. mask=.. uploadG=.. overlay=.. uploadOv=.. | at g01.ks:120 *p12
 //
 // fps = pictures put on the screen per second; loops = main loop passes (KiriKiri runs them
@@ -17,7 +17,8 @@
 // whole core; "+bg" is the same work on other threads (sound decoding, async image loads).
 // image=MS(N): N images loaded (cache misses). "at" is KAG's current scenario, line and label.
 // A pass longer than 50 ms (KRKR_PROF_SLOW=MS) gets a line of its own with its phases and the
-// images it loaded:   (3DVN) prof slow: 73.2 ms at g01.ks:120 *p12 | events=50.1 compose=20.0 ... | bgimage/x.png 30.2
+// images it loaded, and the main thread's CPU time in it (far less: it waited on a lock or the
+// disk):   (3DVN) prof slow: 73.2 ms (CPU 70.1) at g01.ks:120 *p12 | events=50.1 compose=20.0 ... | bgimage/x.png 30.2
 //
 // On Android the lines go to logcat with the tag "krkrprof" (adb logcat -s krkrprof), on the PC
 // to stderr.
@@ -41,7 +42,7 @@ namespace
 {
 
 const char *const PhaseName[TVP3DVN_PROF_N] =
-	{ "events", "compose", "trans", "upload", "present", "image", "sound", "movie" };
+	{ "events", "compose", "trans", "upload", "present", "image", "sound", "movie", "text" };
 
 int EnvLevel(const char *name)   // unset / empty / "0" / "no": 0; "yes": 1; a number: itself
 {
@@ -119,7 +120,7 @@ int Interval = 5;        // seconds
 double SlowMs = 50;
 // main thread, this pass
 double FramePh[TVP3DVN_PROF_N];
-double FrameStart = 0;
+double FrameStart = 0, FrameCpu = 0;
 std::vector<std::pair<std::string, double>> FrameImages;
 // main thread, this period
 double Ph[TVP3DVN_PROF_N];
@@ -184,11 +185,11 @@ void Report(double now)
 	char line[1024];
 	snprintf(line, sizeof line,
 		"(3DVN) prof: t=%.0fs fps=%.1f presents=%d loops=%d work/frame=%.1f maxpass=%.1f busy=%.0f%% cpu=%.0f%% main=%.0f%% | ms/s: "
-		"events=%.1f compose=%.1f trans=%.1f upload=%.1f present=%.1f image=%.1f(%d) sound=%.1f+bg%.1f movie=%.1f+bg%.1f bgimage=%.1f(%d) | "
+		"events=%.1f text=%.1f compose=%.1f trans=%.1f upload=%.1f present=%.1f image=%.1f(%d) sound=%.1f+bg%.1f movie=%.1f+bg%.1f bgimage=%.1f(%d) | "
 		"hires ms/s: compose=%.1f mask=%.1f uploadG=%.1f overlay=%.1f uploadOv=%.1f | at %s",
 		(now - Start) / 1000, Presents * k, Presents, Loops, Presents ? BusySum / Presents : 0.0, BusyMax, BusySum * 100 / wall,
 		(cpu - Cpu0) * 100 / wall, (mcpu - MainCpu0) * 100 / wall,
-		Ph[TVP3DVN_PROF_EVENTS] * k, Ph[TVP3DVN_PROF_COMPOSE] * k, Ph[TVP3DVN_PROF_TRANS] * k, Ph[TVP3DVN_PROF_UPLOAD] * k,
+		Ph[TVP3DVN_PROF_EVENTS] * k, Ph[TVP3DVN_PROF_TEXT] * k, Ph[TVP3DVN_PROF_COMPOSE] * k, Ph[TVP3DVN_PROF_TRANS] * k, Ph[TVP3DVN_PROF_UPLOAD] * k,
 		Ph[TVP3DVN_PROF_PRESENT] * k, Ph[TVP3DVN_PROF_IMAGE] * k, Images, Ph[TVP3DVN_PROF_SOUND] * k, bg[TVP3DVN_PROF_SOUND] * k,
 		Ph[TVP3DVN_PROF_MOVIE] * k, bg[TVP3DVN_PROF_MOVIE] * k, bg[TVP3DVN_PROF_IMAGE] * k, bgimages,
 		Hires[1] * k, Hires[3] * k, Hires[4] * k, Hires[5] * k, Hires[6] * k, at.empty() ? "-" : at.c_str());
@@ -244,6 +245,7 @@ void TVP3dvnProfFrameBegin()
 	TS.main = true;
 	TS.depth = 0;
 	FrameStart = TVP3dvnProfNow();
+	FrameCpu = Clock(CLOCK_THREAD_CPUTIME_ID);
 	TVP3dvnProfEnter(TVP3DVN_PROF_EVENTS);
 }
 
@@ -262,7 +264,9 @@ void TVP3dvnProfFrameEnd()
 		std::string at = Where();
 		std::string s;
 		char buf[256];
-		snprintf(buf, sizeof buf, "(3DVN) prof slow: %.1f ms at %s |", busy, at.empty() ? "-" : at.c_str());
+		// its CPU time: much less than the time means the main thread waited (a lock, the disk)
+		snprintf(buf, sizeof buf, "(3DVN) prof slow: %.1f ms (CPU %.1f) at %s |", busy,
+			Clock(CLOCK_THREAD_CPUTIME_ID) - FrameCpu, at.empty() ? "-" : at.c_str());
 		s = buf;
 		for (int i = 0; i < TVP3DVN_PROF_N; i++)
 			if (FramePh[i] >= 0.05) { snprintf(buf, sizeof buf, " %s=%.1f", PhaseName[i], FramePh[i]); s += buf; }

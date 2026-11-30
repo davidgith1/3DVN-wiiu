@@ -308,6 +308,51 @@ is at best sharp-but-blocky (exact multiples) or soft. To draw it at the screen'
 
 Start with KAG's message layers (the reading view), then the history layer.
 
+## Log and profiler (`src/Profile3dvn.cpp`)
+
+Both are **off by default**: the engine's log (every KAG tag and macro, hundreds of lines a
+second) went to logcat line by line on Android and cost CPU. Errors and the few "important"
+lines (start-up, options) are still printed; script exceptions are in the log, so turn it on
+when a game fails to start.
+
+| | PC | Android |
+|---|---|---|
+| engine log | `KRKR_LOG=1`, or `-krkrlog=yes` (stderr) | `-krkrlog=yes` in the args (logcat, tag `SDL/APP`) |
+| profiler | `KRKR_PROF=1` (every 5 s) or `=N` (every N s), or `-krkrprof=yes` / `=N` (stderr) | `-krkrprof=yes` / `=N` in the args (logcat, tag `krkrprof`) |
+
+"The args": the `args` line of the game's `<name>.kirikiri.txt` (both PC and Android, e.g.
+`args -realfontscale=1.17 -krkrprof=5`), or by hand `am start ... --es args "-krkrprof=5"`
+(KiriKiriActivity turns these options into the environment variables before the engine
+loads). `KRKR_PROF_SLOW=MS` changes the slow pass limit (50 ms).
+
+Every period one line: fps (pictures presented), main loop passes, the main loop's work per
+picture and its longest pass, main thread busy %, process / main thread CPU %, then **ms per
+second** of each phase on the main thread (each phase's own time; 1000 = a whole core):
+`events` (SDL events, timers, TJS / KAG script: all not below), `text` (Layer.drawText:
+glyphs into the message layer), `compose` (layer composition,
+LayerManager::UpdateToDrawDevice), `trans` (transition handlers), `upload`
+(SDL_UpdateTexture), `present` (drawing to the screen, hi-res text included; its own phases
+follow under `hires`), `image` (image loads that missed the cache, with their count), `sound`
+and `movie` decoding (`+bg`: on other threads), and KAG's scenario, line and label. A pass
+over 50 ms gets a `prof slow` line with its phases, the images it loaded and the main
+thread's CPU time in it (far below the pass's time: it waited, on a lock or the disk).
+
+    (3DVN) prof: t=25s fps=71.0 presents=355 loops=184667 work/frame=10.7 maxpass=109.9 busy=76% cpu=267% main=49% | ms/s: events=193.4 text=0.0 compose=151.2 trans=12.3 upload=24.2 present=352.5 image=23.8(3) sound=0.0+bg0.0 movie=0.0+bg0.0 bgimage=0.0(0) | hires ms/s: compose=23.9 mask=5.2 uploadG=6.9 overlay=7.5 uploadOv=1.9 | at g01.ks:12 *p1
+    (3DVN) prof slow: 109.9 ms (CPU 104.2) at g01.ks:8 *start_game | events=9.8 compose=3.6 upload=0.3 present=2.7 image=93.6 | game_frame_novel 43.6 ev_other_09a 50.1
+
+Measuring:
+
+- Android: `platform/kirikiri/tests/profile_android.sh SERIAL [-g GAMEDIR] [-o DIR]` starts
+  the game in the installed app with the profiler on (args from the game's `.kirikiri.txt`
+  plus `-krkrprof=5`), taps through the logos to the title, starts a new game, reads 12
+  lines, opens and closes the menu and the backlog, clicks fast, idles, and writes
+  `report.txt` (per phase averages, CPU, fps, per scenario file, the slowest passes),
+  `prof.txt` and `logcat.txt`. It installs and pushes nothing; it force-stops the app before
+  and after (`-k` keeps it running); saves go to the app's internal `files/` (no
+  `-datapath`). Game files pushed by `adb` into `Android/data/<app>/files/` need
+  `chmod -R a+rX` there (else the app can't read them: "Cannot find storage startup.tjs").
+- PC: `KRKR_PROF=5` with the game; `tests/profile_report.sh console.log` makes the same report.
+
 ## Plan
 
 1. **PC prototype**: build krkrsdl2 on Linux, run the test games unmodified, list what fails.

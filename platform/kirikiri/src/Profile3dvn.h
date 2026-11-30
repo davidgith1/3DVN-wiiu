@@ -21,6 +21,7 @@ enum
 	TVP3DVN_PROF_IMAGE,     // image loading and decoding (cache misses)
 	TVP3DVN_PROF_SOUND,     // sound decoding
 	TVP3DVN_PROF_MOVIE,     // movie decoding (pl_mpeg)
+	TVP3DVN_PROF_TEXT,      // Layer.drawText (glyphs into the layer, hi-res text's record)
 	TVP3DVN_PROF_N
 };
 

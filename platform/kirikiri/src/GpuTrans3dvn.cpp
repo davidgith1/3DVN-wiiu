@@ -98,12 +98,16 @@ struct State
 	Uint32 startTicks = 0;
 	double startCpu = 0;
 	int cpuSteps = 0, gpuSteps = 0;
+	double composeMs = 0, gpuMs = 0;          // the engine composing a step; our step and drawing
 	std::vector<tTJSNI_BaseLayer *> clear;   // visible layers above it that add nothing (at the start)
 } S;
 
 // (KRKR_GPUTRANS_CHECK) after a GPU transition: the next picture of that window, against its "after" picture
 struct EndCheck { const void *owner = nullptr; std::string method; std::vector<tjs_uint32> pix; tjs_int w = 0, h = 0; unsigned after = 0; } E;
 unsigned Compositions = 0;   // of the windows' pictures (by the engine)
+Uint64 ComposeStart = 0;     // of the transition's last composition, until the window's next beat
+
+double Ms(Uint64 from) { return (SDL_GetPerformanceCounter() - from) * 1000.0 / SDL_GetPerformanceFrequency(); }
 bool Checking() { static const bool c = getenv("KRKR_GPUTRANS_CHECK") != nullptr; return c; }
 
 // a window picture (SDL surface, 32 bits) against one of ours: largest / average channel difference
@@ -391,10 +395,12 @@ bool tTVP3dvnGpuTrans::Tick(tTJSNI_BaseLayer *l)
 	else if (SDL_GetTicks() - S.lastPresent > 300) { Impl::GiveUp("not presented"); return false; }
 
 	// one step, as BeforeCompletion / AfterCompletion do it around a composition
+	Uint64 t0 = SDL_GetPerformanceCounter();
 	tjs_error er = l->DivisibleTransHandler->StartProcess(l->TransTick);
 	if (er != TJS_S_TRUE) { l->StopTransitionByHandler(); return true; }
 	if (!Impl::Step(l)) { Impl::GiveUp("blend type"); return false; }
 	S.dirty = true;
+	S.gpuMs += Ms(t0);
 	er = l->DivisibleTransHandler->EndProcess();
 	if (er != TJS_S_TRUE) l->StopTransitionByHandler();
 	return true;
@@ -413,9 +419,11 @@ void tTVP3dvnGpuTrans::Stopping(tTJSNI_BaseLayer *l)
 	{
 		int steps = S.cpuSteps + S.gpuSteps;
 		double cpu = ThreadCpuMs() - S.startCpu;
-		fprintf(stderr, "(3DVN) gputrans: %s done, %u ms, %d CPU + %d GPU frames, main thread CPU %.1f ms (%.2f ms/frame)%s%s\n",
+		fprintf(stderr, "(3DVN) gputrans: %s done, %u ms, %d CPU + %d GPU frames, main thread CPU %.1f ms (%.2f ms/frame); "
+			"composing %.2f ms/CPU frame, GPU step + drawing %.2f ms/GPU frame%s%s\n",
 			S.method.c_str(), (unsigned)(SDL_GetTicks() - S.startTicks), S.cpuSteps, S.gpuSteps, cpu,
-			steps ? cpu / steps : 0.0, S.why.empty() ? "" : ", CPU: ", S.why.c_str());
+			steps ? cpu / steps : 0.0, S.cpuSteps ? S.composeMs / S.cpuSteps : 0.0, S.gpuSteps ? S.gpuMs / S.gpuSteps : 0.0,
+			S.why.empty() ? "" : ", CPU: ", S.why.c_str());
 	}
 	S.layer = nullptr;
 	S.active = false;
@@ -426,6 +434,7 @@ void tTVP3dvnGpuTrans::Composing(tTJSNI_BaseLayer *primary)
 {
 	Compositions++;
 	if (!S.layer || primary != S.primary) return;
+	ComposeStart = SDL_GetPerformanceCounter();
 	if (S.active) Impl::GiveUp("other drawing during the transition");
 	S.cpuSteps++;
 }
@@ -486,6 +495,7 @@ struct GL
 	void (GT_APIENTRY *DrawArrays)(GTenum, GTint, GTint);
 	GTenum (GT_APIENTRY *GetError)();
 	void (GT_APIENTRY *ReadPixels)(GTint, GTint, GTint, GTint, GTenum, GTenum, void *);
+	const unsigned char *(GT_APIENTRY *GetString)(GTenum);
 } gl;
 
 // the handler's arithmetic on bytes (0..255 in floats): s1 + floor((s2 - s1) * opa / 256) per channel
@@ -599,7 +609,7 @@ bool Init(SDL_Renderer *ren)
 		Load(gl.EnableVertexAttribArray, "glEnableVertexAttribArray") &&
 		Load(gl.DisableVertexAttribArray, "glDisableVertexAttribArray") &&
 		Load(gl.GetVertexAttribiv, "glGetVertexAttribiv") && Load(gl.DrawArrays, "glDrawArrays") &&
-		Load(gl.GetError, "glGetError") && Load(gl.ReadPixels, "glReadPixels");
+		Load(gl.GetError, "glGetError") && Load(gl.ReadPixels, "glReadPixels") && Load(gl.GetString, "glGetString");
 	if (!ok) return Fail("GL functions");
 	SDL_RenderFlush(ren);
 	while (gl.GetError() != 0) {}
@@ -633,7 +643,11 @@ bool Init(SDL_Renderer *ren)
 	R.ren = ren;
 	R.prog = p;
 	R.es = es;
-	if (Log()) fprintf(stderr, "(3DVN) gputrans: shaders ready (%s)\n", info.name);
+	if (Log())
+	{
+		const unsigned char *gr = gl.GetString(0x1F01 /* GL_RENDERER */);
+		fprintf(stderr, "(3DVN) gputrans: shaders ready (%s, %s)\n", info.name, gr ? (const char *)gr : "?");
+	}
 	return true;
 }
 
@@ -775,6 +789,11 @@ bool Draw(SDL_Renderer *ren)
 // Returns true while such a transition runs (the window's own picture is then not shown).
 bool TVP3dvnGpuTransPresent(SDL_Renderer *ren, SDL_Texture *wintex, SDL_Surface *surf, tTJSNI_BaseWindow *win, int passes)
 {
+	if (ComposeStart)   // the engine composed a step of the followed transition (and showed it) since the last beat
+	{
+		if (S.layer) S.composeMs += Ms(ComposeStart);
+		ComposeStart = 0;
+	}
 	if (E.owner && win && E.owner == static_cast<iTVPLayerTreeOwner *>(win) && Compositions != E.after)
 	{
 		// the engine's first picture after a GPU transition (composed whole) against its "after" picture
@@ -790,6 +809,7 @@ bool TVP3dvnGpuTransPresent(SDL_Renderer *ren, SDL_Texture *wintex, SDL_Surface 
 		Impl::GiveUp("window size");
 		return false;
 	}
+	Uint64 t0 = SDL_GetPerformanceCounter();
 	if (S.gpuSteps == 0 && Checking())   // the last picture drawn by the engine against our "before"
 		ComparePicture((S.method + ": start, the window's picture vs the transition's first").c_str(), surf, S.pix1, S.w, S.h);
 	if (GLFailed || !Init(ren) || !Textures(ren, S.w, S.h) || !Draw(ren))
@@ -798,6 +818,7 @@ bool TVP3dvnGpuTransPresent(SDL_Renderer *ren, SDL_Texture *wintex, SDL_Surface 
 		return false;
 	}
 	Scaling(ren, R.target);
+	S.gpuMs += Ms(t0);   // (presenting it is the same work as for the engine's picture)
 	SDL_Rect lr;
 	SDL_RenderGetLogicalSize(ren, &lr.w, &lr.h);
 	for (int pass = 0; pass < passes; pass++)

@@ -57,7 +57,7 @@ diff --git a/src/config/src_list/kirikirisdl2/sources.txt b/src/config/src_list/
 index 063fe75..7ad4710 100644
 --- a/src/config/src_list/kirikirisdl2/sources.txt
 +++ b/src/config/src_list/kirikirisdl2/sources.txt
-@@ -476,3 +476,6 @@ src/core/visual/sdl2/TVPScreen.cpp
+@@ -476,3 +476,7 @@ src/core/visual/sdl2/TVPScreen.cpp
 -src/core/visual/sdl2/VideoOvlImpl.cpp
 +src/3dvn/Movie3dvn.cpp
  src/core/visual/sdl2/WindowImpl.cpp
@@ -65,6 +65,7 @@ index 063fe75..7ad4710 100644
 +src/3dvn/Builtin3dvn.cpp
 +src/3dvn/Effects3dvn.cpp
 +src/3dvn/HiresText3dvn.cpp
++src/3dvn/Neon3dvn.cpp
 diff --git a/src/core/base/sdl2/PluginImpl.cpp b/src/core/base/sdl2/PluginImpl.cpp
 index 836c0f4..88fe4a0 100644
 --- a/src/core/base/sdl2/PluginImpl.cpp
@@ -112,6 +113,15 @@ index dca49d8..00d0657 100644
  		{
  			TVPProjectDir = TVPNormalizeStorageName(found_dir);
  			TVPSetCurrentDirectory(TVPProjectDir);
+@@ -1569,6 +1577,8 @@ void TVPAfterSystemInit()
+ 	TVPGL_IA32_Init();
+ #endif
+ #endif
+ 	TVPGL_SSE2_Init();
++	extern void TVP3dvnNeonInit();   // 3DVN: NEON pixel routines on ARM (src/3dvn/Neon3dvn.cpp)
++	TVP3dvnNeonInit();
+ 
+ 	// timer precision
 diff --git a/src/core/environ/sdl2/Application.cpp b/src/core/environ/sdl2/Application.cpp
 index 73d3aee..52ac172 100644
 --- a/src/core/environ/sdl2/Application.cpp

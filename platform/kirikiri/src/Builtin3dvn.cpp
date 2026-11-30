@@ -413,6 +413,81 @@ tvp3dvnPadWait.interval = 200;
 tvp3dvnPadWait.enabled = true;
 )TJS";
 
+//---------------------------------------------------------------------------
+// A click in auto mode reads on at once (KAG games; run with the prelude, it waits for the
+// game's KAG window). With G-Senjou's "Cancel automode by left click" off
+// (sysAutoModeClickNoStop true) its onPrimaryClick only completes the line being typed: during
+// auto mode's pause at [l] / [p] (showLineBreak / showPageBreak return autoModeLineWait /
+// autoModePageWait, the conductor's timer runs) a click did nothing useful. Here it ends the
+// pause and the next line or page follows, auto mode staying on; the pause at a full page
+// (showPageBreakAndClear, whose click handler leaves auto mode) ends as on its timeout. Mouse,
+// touch, Enter / space and the remote's or controller's A all come here (KAG's primary
+// click). Anything else (auto off, skipping, the option on, hooks) goes to the game's own.
+// The window's onPrimaryClick and showLineBreak are wrapped on the KAG window object once
+// the game made it (its class methods, override.tjs included, are final by then).
+//---------------------------------------------------------------------------
+static const char TVP3dvnAutoClickScript[] = R"TJS(
+var tvp3dvnAutoClick = %[];
+function tvp3dvnAutoClickOn(w)
+{
+	// auto mode with "Cancel automode by left click" off
+	return w.autoMode && typeof global.sysAutoModeClickNoStop != 'undefined' && global.sysAutoModeClickNoStop;
+}
+function tvp3dvnAutoClickHandled(w)
+{
+	if(!tvp3dvnAutoClickOn(w) || w.skipMode || w.messageLayerHiding) return false;
+	if(typeof w.leftClickHook != 'undefined' && w.leftClickHook.count) return false;
+	var c = w.conductor;
+	if(c.status == c.mRun && !c.inProcessing && c.timerEnabled && c.timer.enabled &&
+		c.timer.interval > 0 && (c.lastTagName == 'l' || c.lastTagName == 'p'))
+	{
+		// auto mode's pause after [l] / [p]: the next tag now
+		w.clickCount++;
+		c.run();
+		return true;
+	}
+	if(c.status == c.mWait && c.waitUntil.click !== void && c.waitUntil.timeout !== void)
+	{
+		// a timed wait that a click may end: as its timeout (the full page's click leaves auto)
+		w.clickCount++;
+		c.timeOutTimer.enabled = false;
+		c.trigger('timeout');
+		return true;
+	}
+	return false;
+}
+function tvp3dvnAutoClickInstall(w)
+{
+	tvp3dvnAutoClick.click = w.onPrimaryClick;
+	w.onPrimaryClick = function()
+	{
+		try { if(tvp3dvnAutoClickHandled(this)) return; }
+		catch(e) { Debug.message('(3DVN) auto mode click: ' + e.message); }
+		tvp3dvnAutoClick.click(...);
+	} incontextof w;
+	// a click while the line is typed completes it (the game's skipToClick, skipMode 1); KAG
+	// ends that at [l] only outside auto mode, so in auto mode the next lines were shown at
+	// once (and their voice waits skipped) up to the page's end: ended at [l] here too
+	tvp3dvnAutoClick.lineBreak = w.showLineBreak;
+	w.showLineBreak = function()
+	{
+		if(skipMode == 1 && tvp3dvnAutoClickOn(this)) cancelSkip();
+		return tvp3dvnAutoClick.lineBreak(...);
+	} incontextof w;
+}
+var tvp3dvnAutoClickWait = new Timer(function() {
+	try {
+		if(typeof global.kag == 'undefined' || global.kag === null || !isvalid global.kag) return;
+		tvp3dvnAutoClickWait.enabled = false;
+		if(typeof kag.conductor == 'undefined' || typeof kag.onPrimaryClick == 'undefined' ||
+			typeof kag.showLineBreak == 'undefined' || typeof kag.cancelSkip == 'undefined') return;
+		tvp3dvnAutoClickInstall(kag);
+	} catch(e) { tvp3dvnAutoClickWait.enabled = false; Debug.message('(3DVN) auto mode click: ' + e.message); }
+}, '');
+tvp3dvnAutoClickWait.interval = 200;
+tvp3dvnAutoClickWait.enabled = true;
+)TJS";
+
 // -plugindir=DIR, -fontfile=FILE (local paths, from the Android app) as storage names for the
 // prelude: -3dvn-plugindir, -3dvn-fontfile
 static void TVP3dvnStorageArgument(const tjs_char *in, const tjs_char *out, bool folder)
@@ -433,5 +508,6 @@ void TVP3dvnRunPrelude()
 	TVP3dvnStorageArgument(TJS_W("-fontfile"), TJS_W("-3dvn-fontfile"), false);
 	TVPExecuteScript(ttstr(TVP3dvnPrelude), ttstr(TJS_W("3dvn-prelude.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnPadScript), ttstr(TJS_W("3dvn-pad.tjs")), 0);
+	TVPExecuteScript(ttstr(TVP3dvnAutoClickScript), ttstr(TJS_W("3dvn-autoclick.tjs")), 0);
 	TVPAddLog(TJS_W("(3DVN) compatibility prelude loaded"));
 }

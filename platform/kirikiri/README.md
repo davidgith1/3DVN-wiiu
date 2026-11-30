@@ -356,6 +356,16 @@ F4 quick save, F5 quick load, Backspace backlog, S skip, Ctrl held skip, Delete 
 V replay the voice; changeable in its Config). Other KAG games may bind other keys: leave
 those buttons out (below).
 
+**Clicks in auto mode** (all platforms; `TVP3dvnAutoClickScript` in `src/Builtin3dvn.cpp`).
+With G-Senjou's Config → Message → "Cancel automode by left click" off (the default), a click,
+tap, Enter / space, A or the remote's centre in auto mode completes the line being typed (as
+the game does) and, during auto mode's pause after a line or page (or its voice wait), goes on
+to the next line or page at once; auto mode stays on. The game itself ignored a click in that
+pause, and a click while typing showed the rest of the page at once (KAG ends that "skip to
+the click" at a line only outside auto mode; here at every line). With the option on, a click
+leaves auto mode, as before. The game's `onPrimaryClick` and `showLineBreak` are wrapped on its
+KAG window once it exists; the game's files are not changed. Auto mode off and skipping: unchanged.
+
 The bar keeps clear of the display cutout (a camera hole in a side bar) and, where the bar is
 wide enough, of the edge back-gesture strip; a side too narrow takes no buttons and hands them
 to the other side. It is dimmed after 4 s unused and lights up when touched; a touch anywhere

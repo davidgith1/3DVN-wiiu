@@ -35,6 +35,12 @@ licenses. No game content is included anywhere in this repository or its release
   Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org).
   All rights reserved.
 
+## KiriKiri engine (`kirikiri-engine` branch, PC and Android)
+
+- **pl_mpeg** (`third_party/pl_mpeg/pl_mpeg.h`, by Dominic Szablewski; MPEG-1 video and MP2
+  audio for KiriKiri games' movies, compiled into the engine): MIT license (text in
+  `third_party/pl_mpeg/README.md`). No FFmpeg is used.
+
 ## PSP build (`psp-port` branch)
 
 Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licenses/` folder

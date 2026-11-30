@@ -58,7 +58,8 @@ index 063fe75..2a579c2 100644
 --- a/src/config/src_list/kirikirisdl2/sources.txt
 +++ b/src/config/src_list/kirikirisdl2/sources.txt
 @@ -476,3 +476,5 @@ src/core/visual/sdl2/TVPScreen.cpp
- src/core/visual/sdl2/VideoOvlImpl.cpp
+-src/core/visual/sdl2/VideoOvlImpl.cpp
++src/3dvn/Movie3dvn.cpp
  src/core/visual/sdl2/WindowImpl.cpp
  src/core/visual/sdl2/opengl/OpenGLPlatformSDL2.cpp
 +src/3dvn/Builtin3dvn.cpp

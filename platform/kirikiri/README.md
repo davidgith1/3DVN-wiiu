@@ -21,7 +21,8 @@ Haze, Collage, Summer Cicadas and the Girl, Until We Meet Again):
 |---|---|
 | data in the game's `.exe` (XP3 appended) | supported by the XP3 reader |
 | `wuvorbis.dll` (Ogg Vorbis music and voices) | **built in** (stb_vorbis), under that name |
-| `extrans.dll` (rotating, ripple, mosaic ... transitions) | to add, or fall back to cross-fades |
+| `extrans.dll` (mosaic, wave, turn, ripple, rotatezoom / rotatevanish / rotateswap transitions) | **built in** (`src/Effects3dvn.cpp`, ported from KiriKiri 2's plugin) |
+| `layerExImage.dll` (Layer.light, colorize, modulate, noise, gaussianBlur ...) | **built in** (`src/Effects3dvn.cpp`) |
 | `wump3.dll` (MP3) | to add (dr_mp3), or convert the files |
 | `krmovie.dll` (movies) | later |
 | Windows-only plugins (DirectX, custom DLLs) | not supported: per game |
@@ -53,8 +54,10 @@ Since then: the game's text is drawn in a real font (Liberation Serif, `-realfon
 for G-Senjou's sizes) instead of its pre-rendered bitmap fonts; fullscreen at an exact multiple
 of the game's size (2x at 1440p) scales with sharp pixels.
 
-Still to do for G-Senjou: text at screen resolution (below), `layerExImage` effects and
-`extrans` transitions (stand-ins now), the opening movie (`krmovie`), a full play-through.
+Still to do for G-Senjou: text at screen resolution (below), the opening movie (`krmovie`), a
+full play-through. (`extrans` and `layerExImage` are built in: G-Senjou's scenario uses the
+mosaic transition 54 times, `bg_mosaic` / `ev_mosaic` / `displeasure`; its other extrans macros
+and the layerExImage calls are defined but not reached by the scenario.)
 
 ## In 3DVN's game list (PC)
 

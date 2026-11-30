@@ -145,6 +145,21 @@ index ed71dd3..33529dc 100644
  		GlyphMetricsCache[code].baseline = baseline;
  		/*
  		FT_Render_Glyph でレンダリングしないと以下の各値は取得できない
+diff --git a/visual/FreeTypeFontRasterizer.cpp b/visual/FreeTypeFontRasterizer.cpp
+index c7545fa..e811238 100644
+--- a/visual/FreeTypeFontRasterizer.cpp
++++ b/visual/FreeTypeFontRasterizer.cpp
+@@ -153,6 +153,10 @@ tTVPCharacterData* FreeTypeFontRasterizer::GetBitmap( const tTVPFontAndCharacter
+ 	tTVPCharacterData* data = Face->GetGlyphFromCharcode(font.Character);
+ 	if( data == NULL ) {
+ 		data = Face->GetGlyphFromCharcode( Face->GetDefaultChar() );
++		// 3DVN: a character no face has advances as far as GetTextExtent measures it (the
++		// height), not as far as the default character: text placed by measured widths (hi-res
++		// text, right-aligned text) landed where it was not drawn
++		if( data ) data->Metrics.CellIncX = Face->GetHeight();
+ 	}
+ 	if( data == NULL ) {
+ 		data = Face->GetGlyphFromCharcode( Face->GetFirstChar() );
 diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
 index f871955..db0b539 100644
 --- a/visual/LayerIntf.cpp

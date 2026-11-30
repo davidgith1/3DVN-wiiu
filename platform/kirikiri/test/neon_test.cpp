@@ -120,6 +120,18 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	// the C routines must be the ones of patches/krkrz-psalpha.patch: alpha as on x86 (a half
+	// transparent pixel over an opaque one stays opaque-ish, an opaque one is copied)
+	{
+		tjs_uint32 d[2] = { 0xff102030, 0x00405060 }, s[2] = { 0x80ffffff, 0xff112233 };
+		((F0)fns[0].c)(d, s, 2);
+		if ((d[0] >> 24) != 0xbf || d[1] != 0xff112233)
+		{
+			printf("FAIL: C TVPAlphaBlend gives %08x %08x: krkrz-psalpha.patch not applied?\n", d[0], d[1]);
+			return 1;
+		}
+	}
+
 	// neon_test calls NAME c|neon N: only N calls on one 1280-pixel row (for counting executed
 	// instructions under qemu: the difference between two N is the cost of the calls)
 	if (argc > 4 && !strcmp(argv[1], "calls"))

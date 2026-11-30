@@ -11,6 +11,10 @@
 // Pixels are loaded 16 at a time split into B, G, R, A planes (vld4q_u8); a tail shorter than
 // 16 pixels and unusual opacities (outside 0..255) go through scalar copies of the C formulas.
 //
+// Alpha as the C versions after patches/krkrz-psalpha.patch (KiriKiri 2's MMX / Kirikiri Z's SSE2
+// results): alpha blend, crossfade and rule transitions blend the alpha like a colour, add-alpha
+// gives da + sa - da * sa, an opaque source pixel of TVPAlphaBlend is copied.
+//
 // Hooked in by TVP3dvnNeonInit() (called after the engine's own TVPGL_SSE2_Init), ARM only.
 
 #include "tjsCommHead.h"
@@ -35,6 +39,14 @@ inline tjs_uint32 s_blend(tjs_uint32 d, tjs_uint32 s, tjs_uint32 a)   // alpha_b
 	s &= 0xff00;
 	return d1 + ((d + ((s - d) * a >> 8)) & 0xff00);
 }
+inline tjs_uint32 s_blend_argb(tjs_uint32 d, tjs_uint32 s, tjs_uint32 a)   // alpha_blend_argb_func
+{
+	tjs_uint32 d1 = d & 0xff00ff;
+	d1 = (d1 + (((s & 0xff00ff) - d1) * a >> 8)) & 0xff00ff;
+	tjs_uint32 d2 = (d >> 8) & 0xff00ff;
+	d2 = (d2 + ((((s >> 8) & 0xff00ff) - d2) * a >> 8)) & 0xff00ff;
+	return d1 + (d2 << 8);
+}
 inline tjs_uint32 s_sat_add(tjs_uint32 a, tjs_uint32 b)   // saturated_u8_add_func
 {
 	tjs_uint32 tmp = ((a & b) + (((a ^ b) >> 1) & 0x7f7f7f7f)) & 0x80808080;
@@ -45,6 +57,12 @@ inline tjs_uint32 s_premul_n_a(tjs_uint32 d, tjs_uint32 s)   // premulalpha_blen
 {
 	tjs_uint32 sopa = (~s) >> 24;
 	return s_sat_add((((d & 0xff00ff) * sopa >> 8) & 0xff00ff) + (((d & 0xff00) * sopa >> 8) & 0xff00), s);
+}
+inline tjs_uint32 s_premul_argb(tjs_uint32 d, tjs_uint32 s)   // premulalpha_blend_argb_func
+{
+	tjs_uint32 da = d >> 24, sa = s >> 24;
+	tjs_uint32 a = da - (da * sa >> 8) + sa;
+	return (s_premul_n_a(d, s) & 0xffffff) | ((a > 255 ? 255 : a) << 24);
 }
 inline tjs_uint32 s_premul_opa(tjs_uint32 s, tjs_int opa)   // premulalpha_blend_o_functor, first step
 {
@@ -92,6 +110,7 @@ inline void v_store(tjs_uint32 *p, const uint8x16x4_t &v) { vst4q_u8((uint8_t *)
 
 // ---- alpha blend (TVPAlphaBlend*) ----
 
+// not HDA: the alpha blended too; not HDA, not OPA: an opaque source pixel copied
 template<bool HDA, bool OPA>
 void alpha_blend_t(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len, tjs_int opa)
 {
@@ -99,15 +118,19 @@ void alpha_blend_t(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len, tjs_int
 	if (!OPA || (opa >= 0 && opa <= 255))
 	{
 		const uint8x8_t vo = vdup_n_u8((uint8_t)opa);
-		const uint8x16_t zero = vdupq_n_u8(0);
+		const uint8x16_t ff = vdupq_n_u8(0xff);
 		for (; i + 16 <= len; i += 16)
 		{
 			uint8x16x4_t d = v_load(dest + i), s = v_load(src + i);
 			uint8x16_t a = OPA ? v_mulhi_n(s.val[3], vo) : s.val[3];
-			d.val[0] = v_blend(d.val[0], s.val[0], a);
-			d.val[1] = v_blend(d.val[1], s.val[1], a);
-			d.val[2] = v_blend(d.val[2], s.val[2], a);
-			if (!HDA) d.val[3] = zero;
+			int nc = HDA ? 3 : 4;
+			if (!HDA && !OPA)
+			{
+				uint8x16_t opaque = vceqq_u8(s.val[3], ff);
+				for (int c = 0; c < 4; c++) d.val[c] = vbslq_u8(opaque, s.val[c], v_blend(d.val[c], s.val[c], a));
+			}
+			else
+				for (int c = 0; c < nc; c++) d.val[c] = v_blend(d.val[c], s.val[c], a);
 			v_store(dest + i, d);
 		}
 	}
@@ -115,8 +138,9 @@ void alpha_blend_t(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len, tjs_int
 	{
 		tjs_uint32 d = dest[i], s = src[i];
 		tjs_uint32 a = OPA ? ((s >> 24) * opa) >> 8 : (s >> 24);
-		tjs_uint32 r = s_blend(d, s, a);
-		dest[i] = HDA ? ((r & 0x00ffffff) | (d & 0xff000000)) : r;
+		if (HDA) dest[i] = (s_blend(d, s, a) & 0x00ffffff) | (d & 0xff000000);
+		else if (!OPA && s >= 0xff000000) dest[i] = s;
+		else dest[i] = s_blend_argb(d, s, a);
 	}
 }
 void AlphaBlend(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len) { alpha_blend_t<false, false>(d, s, len, 255); }
@@ -125,10 +149,11 @@ void AlphaBlend_o(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len, tjs_int opa) 
 void AlphaBlend_HDA_o(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len, tjs_int opa) { alpha_blend_t<true, true>(d, s, len, opa); }
 
 // ---- additive alpha = pre-multiplied alpha (TVPAdditiveAlphaBlend*) ----
-// result = sat(d * (255 - sa) >> 8 + s) per colour, alpha = sa (HDA: the destination's).
-// KiriKiri's HDA_o functor computes the destination alpha but never uses it: HDA_o == _o.
+// result = sat(d * (255 - sa) >> 8 + s) per colour; alpha (A): 0 the destination's (HDA),
+// 1 sa (KiriKiri's HDA_o functor computes the destination alpha but never uses it),
+// 2 sat(da - (da * sa >> 8) + sa) (plain and _o).
 
-template<bool HDA, bool OPA>
+template<int A, bool OPA>
 void premul_blend_t(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len, tjs_int opa)
 {
 	tjs_int i = 0;
@@ -149,7 +174,8 @@ void premul_blend_t(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len, tjs_in
 			d.val[0] = vqaddq_u8(v_mulhi(d.val[0], ia), s.val[0]);
 			d.val[1] = vqaddq_u8(v_mulhi(d.val[1], ia), s.val[1]);
 			d.val[2] = vqaddq_u8(v_mulhi(d.val[2], ia), s.val[2]);
-			if (!HDA) d.val[3] = s.val[3];
+			if (A == 1) d.val[3] = s.val[3];
+			if (A == 2) d.val[3] = vqaddq_u8(vsubq_u8(d.val[3], v_mulhi(d.val[3], s.val[3])), s.val[3]);
 			v_store(dest + i, d);
 		}
 	}
@@ -157,13 +183,14 @@ void premul_blend_t(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len, tjs_in
 	{
 		tjs_uint32 d = dest[i], s = src[i];
 		if (OPA) s = s_premul_opa(s, opa);
-		tjs_uint32 r = s_premul_n_a(d, s);
-		dest[i] = HDA ? ((r & 0x00ffffff) | (d & 0xff000000)) : r;
+		tjs_uint32 r = A == 2 ? s_premul_argb(d, s) : s_premul_n_a(d, s);
+		dest[i] = A == 0 ? ((r & 0x00ffffff) | (d & 0xff000000)) : r;
 	}
 }
-void AdditiveAlphaBlend(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len) { premul_blend_t<false, false>(d, s, len, 255); }
-void AdditiveAlphaBlend_HDA(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len) { premul_blend_t<true, false>(d, s, len, 255); }
-void AdditiveAlphaBlend_o(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len, tjs_int opa) { premul_blend_t<false, true>(d, s, len, opa); }
+void AdditiveAlphaBlend(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len) { premul_blend_t<2, false>(d, s, len, 255); }
+void AdditiveAlphaBlend_HDA(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len) { premul_blend_t<0, false>(d, s, len, 255); }
+void AdditiveAlphaBlend_o(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len, tjs_int opa) { premul_blend_t<2, true>(d, s, len, opa); }
+void AdditiveAlphaBlend_HDA_o(tjs_uint32 *d, const tjs_uint32 *s, tjs_int len, tjs_int opa) { premul_blend_t<1, true>(d, s, len, opa); }
 
 // both pre-multiplied: alpha = da + sa - (da * sa >> 8), minus its own >> 8
 void AdditiveAlphaBlend_a(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len)
@@ -192,7 +219,7 @@ void AdditiveAlphaBlend_a(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len)
 	for (; i < len; i++) dest[i] = s_premul_a_a(dest[i], src[i]);
 }
 
-// ---- constant opacity (crossfade): TVPConstAlphaBlend, TVPConstAlphaBlend_SD; alpha = 0 ----
+// ---- constant opacity (crossfade): TVPConstAlphaBlend, TVPConstAlphaBlend_SD ----
 
 void ConstAlphaBlend_SD(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_uint32 *src2, tjs_int len, tjs_int opa)
 {
@@ -200,18 +227,14 @@ void ConstAlphaBlend_SD(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_uint
 	if (opa >= 0 && opa <= 255)
 	{
 		const uint8x16_t a = vdupq_n_u8((uint8_t)opa);
-		const uint8x16_t zero = vdupq_n_u8(0);
 		for (; i + 16 <= len; i += 16)
 		{
 			uint8x16x4_t p = v_load(src1 + i), q = v_load(src2 + i);
-			p.val[0] = v_blend(p.val[0], q.val[0], a);
-			p.val[1] = v_blend(p.val[1], q.val[1], a);
-			p.val[2] = v_blend(p.val[2], q.val[2], a);
-			p.val[3] = zero;
+			for (int c = 0; c < 4; c++) p.val[c] = v_blend(p.val[c], q.val[c], a);
 			v_store(dest + i, p);
 		}
 	}
-	for (; i < len; i++) dest[i] = s_blend(src1[i], src2[i], opa);
+	for (; i < len; i++) dest[i] = s_blend_argb(src1[i], src2[i], opa);
 }
 void ConstAlphaBlend(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len, tjs_int opa)
 {
@@ -264,22 +287,18 @@ void UnivTransBlend(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_uint32 *
 	if (len >= 64)
 	{
 		const RuleTable rt(table);
-		const uint8x16_t zero = vdupq_n_u8(0);
 		for (; i + 16 <= len; i += 16)
 		{
 			uint8x16_t a = rt.lookup(rule + i);
 			uint8x16x4_t p = v_load(src1 + i), q = v_load(src2 + i);
-			p.val[0] = v_blend(p.val[0], q.val[0], a);
-			p.val[1] = v_blend(p.val[1], q.val[1], a);
-			p.val[2] = v_blend(p.val[2], q.val[2], a);
-			p.val[3] = zero;
+			for (int c = 0; c < 4; c++) p.val[c] = v_blend(p.val[c], q.val[c], a);
 			v_store(dest + i, p);
 		}
 	}
-	for (; i < len; i++) dest[i] = s_blend(src1[i], src2[i], table[rule[i]]);
+	for (; i < len; i++) dest[i] = s_blend_argb(src1[i], src2[i], table[rule[i]]);
 }
 
-// rule >= src1lv: src1 as it is; else rule < src2lv: src2 as it is; else blended (alpha 0)
+// rule >= src1lv: src1 as it is; else rule < src2lv: src2 as it is; else blended
 void UnivTransBlend_switch(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_uint32 *src2, const tjs_uint8 *rule, const tjs_uint32 *table, tjs_int len, tjs_int src1lv, tjs_int src2lv)
 {
 	tjs_int i = 0;
@@ -300,12 +319,11 @@ void UnivTransBlend_switch(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_u
 			uint8x16_t a = rt.lookup(rule + i);
 			uint8x16x4_t p = v_load(src1 + i), q = v_load(src2 + i);
 			uint8x16x4_t o;
-			for (int c = 0; c < 3; c++)
+			for (int c = 0; c < 4; c++)
 			{
 				uint8x16_t b = v_blend(p.val[c], q.val[c], a);
 				o.val[c] = vbslq_u8(m1, p.val[c], vbslq_u8(m2, q.val[c], b));
 			}
-			o.val[3] = vbslq_u8(m1, p.val[3], vandq_u8(m2, q.val[3]));
 			v_store(dest + i, o);
 		}
 	}
@@ -314,7 +332,7 @@ void UnivTransBlend_switch(tjs_uint32 *dest, const tjs_uint32 *src1, const tjs_u
 		tjs_int opa = rule[i];
 		if (opa >= src1lv) dest[i] = src1[i];
 		else if (opa < src2lv) dest[i] = src2[i];
-		else dest[i] = s_blend(src1[i], src2[i], table[opa]);
+		else dest[i] = s_blend_argb(src1[i], src2[i], table[opa]);
 	}
 }
 
@@ -330,7 +348,7 @@ void TVP3dvnNeonInit()
 	TVPAdditiveAlphaBlend = AdditiveAlphaBlend;
 	TVPAdditiveAlphaBlend_HDA = AdditiveAlphaBlend_HDA;
 	TVPAdditiveAlphaBlend_o = AdditiveAlphaBlend_o;
-	TVPAdditiveAlphaBlend_HDA_o = AdditiveAlphaBlend_o;   // same as _o in KiriKiri's C (see above)
+	TVPAdditiveAlphaBlend_HDA_o = AdditiveAlphaBlend_HDA_o;
 	TVPAdditiveAlphaBlend_a = AdditiveAlphaBlend_a;
 	TVPConstAlphaBlend = ConstAlphaBlend;
 	TVPConstAlphaBlend_SD = ConstAlphaBlend_SD;

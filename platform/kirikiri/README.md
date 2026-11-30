@@ -432,12 +432,12 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
   narration and speaker-coloured text, menus, dialogs and history over the text; 3x (4K) and a
   4K window of another size too. `copyRect` and `stretchCopy` from text layers aren't followed
   (logged; shown scaled).
-- ARM (Android): KiriKiri's pixel routines there are the C ones (x86 uses SSE2), and they differ:
-  the C Photoshop-style blends return alpha 0, so G-Senjou's speaker tint (omPsMultiplicative
-  over the line layer's add-alpha text) leaves white with alpha 0, which the add-alpha layer
-  still shows as added light (and the dark shadow disappears: the game itself shows no text
-  shadow in adventure mode on ARM). The overlay keeps such pixels. Test the ARM path on PC with
-  `-cpusse2=no -cpusse=no -cpummx=no -cpussse3=no`.
+- ARM (Android): KiriKiri's pixel routines there are the C ones (x86 uses SSE2). Before
+  `patches/krkrz-psalpha.patch` (see "Drawing speed on ARM") their Photoshop-style blends
+  returned alpha 0, so G-Senjou's speaker tint (omPsMultiplicative over the line layer's
+  add-alpha text) left white with alpha 0, which the add-alpha layer still showed as added light
+  (and the text had no dark shadow). The overlay still keeps such pixels. Test the ARM path on PC
+  with `-cpusse2=no -cpusse=no -cpummx=no -cpussse3=no`.
 - Debugging: `KRKR_HIRES_DUMP=DIR` checks each frame that the text-free picture differs from the
   game's only where text was drawn (logs "hires BAD" and writes PPMs otherwise);
   `KRKR_HIRES_NOOV=1` shows the text-free picture without the text. krkr bitmaps are bottom-up:
@@ -749,6 +749,23 @@ same pixels as the C, bit for bit:
 (Android NDK + qemu-aarch64-static / qemu-arm-static; the armv7 run goes into a podman
 container.) On a device: `adb push build-kirikiri/neon_test/neon_test-aarch64 /data/local/tmp/`,
 then `adb shell /data/local/tmp/neon_test-aarch64 bench 20`.
+
+The C routines themselves (`patches/krkrz-psalpha.patch`): Kirikiri Z's C versions of the
+alpha blend (`bmAlpha`, the source's alpha ignoring the destination's), add-alpha, crossfade,
+rule transition, stretched / affine blends, multiply / screen and all Photoshop-style blends
+(`omPs*`) returned alpha 0 (add-alpha: the source's), where KiriKiri 2's MMX versions (what
+Windows ran) and Kirikiri Z's SSE2 ones blend the destination alpha like a colour. G-Senjou
+loads a sprite with a face (`*.pos`) as the body plus `operateRect` of the face image, before the
+layer gets its alpha type: on ARM that rectangle came out with alpha 0, a transparent hole where
+the face is (the Shield, school entrance). Now: alpha as MMX / SSE2 (an opaque source pixel of
+`TVPAlphaBlend` copied, as MMX), the Photoshop-style blends computed as the MMX / SSE2 ones
+(7-bit source alpha, every channel in 16 bits: same pixels as SSE2), and `TVPScreenBlend_o`
+no longer inverted. Checked on PC against SSE2 (all 150 blend routines of `tvpgl.h` taking a
+source line: the Photoshop ones, multiply, screen, crossfade, rule transitions the same pixel
+for pixel; alpha blend, add-alpha differ by 1-2 in colour as before, and SSE2's own `_d` / `_a`
+variants by rounding), and in the game: G-Senjou's first scenes with `-cpusse2=no ...` and
+`-hirestext=no` give the same screenshots as SSE2, the face is there, the speaker-coloured text
+has its shadow. `src/Neon3dvn.cpp` follows (same pixels as the new C, `neon_test.sh`).
 
 Executed instructions per 1280-pixel row, arm64 (qemu, `neon_test calls`): alpha blend 6105
 (C -O2, which clang already vectorizes) -> 2423 (NEON), at -O0 94766; add-alpha 8987 -> 1542;

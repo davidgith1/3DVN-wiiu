@@ -227,6 +227,22 @@ bool tTVP3dvnHires::Impl::Verify(tTJSNI_BaseLayer *l, LayerRuns &lr)
 		Run &r = lr.runs[i];
 		ok[i] = SubEquals(lr.textfree, u, r.box, r.after);
 		if (ok[i]) SubWrite(lr.textfree, u, r.box, r.before);
+		else if (getenv("KRKR_HIRES_DEBUG"))
+		{
+			size_t n = 0; tjs_int fx = -1, fy = -1; tjs_uint32 fa = 0, fn = 0;
+			tjs_int bw = r.box.get_width(), uw = u.get_width();
+			for (tjs_int y = r.box.top; y < r.box.bottom; y++)
+				for (tjs_int x = r.box.left; x < r.box.right; x++)
+				{
+					tjs_uint32 a = r.after[(size_t)(y - r.box.top) * bw + x - r.box.left];
+					tjs_uint32 c = lr.textfree[(size_t)(y - u.top) * uw + x - u.left];
+					if (a != c && c) { if (!n) fx = x, fy = y, fa = a, fn = c; n++; }
+				}
+			// (not when cleared: then all those pixels are 0)
+			if (n) fprintf(stderr, "(3DVN) hires forget: layer %p run %u/%u box %d,%d-%d,%d items %u: %u px differ (not cleared), first %d,%d after %08x now %08x\n",
+				(void *)l, (unsigned)i, (unsigned)lr.runs.size(), (int)r.box.left, (int)r.box.top, (int)r.box.right, (int)r.box.bottom,
+				(unsigned)r.items.size(), (unsigned)n, (int)fx, (int)fy, (unsigned)fa, (unsigned)fn);
+		}
 	}
 	size_t j = 0;
 	for (size_t i = 0; i < lr.runs.size(); i++)
@@ -369,6 +385,10 @@ void tTVP3dvnHires::BeforeBlt(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, co
 	}
 	if (sel.empty()) { if (sl != dest) Impl::Tint(dest, dx, dy, src, rect, met, opa, hda); return; }
 	tjs_int ox = dx - rect.left, oy = dy - rect.top;
+	if (getenv("KRKR_HIRES_DEBUG"))
+		fprintf(stderr, "(3DVN) hires blend: %p (face %d type %d) -> %p (face %d type %d) at %d,%d rect %d,%d-%d,%d met %d opa %d hda %d, runs %d,%d-%d,%d\n",
+			(void *)sl, (int)sl->DrawFace, (int)sl->DisplayType, (void *)dest, (int)dest->DrawFace, (int)dest->DisplayType, (int)dx, (int)dy, (int)rect.left, (int)rect.top, (int)rect.right, (int)rect.bottom,
+			(int)met, (int)opa, (int)hda, (int)gbox.left, (int)gbox.top, (int)gbox.right, (int)gbox.bottom);
 	tTVPRect dbox = gbox;
 	dbox.add_offsets(ox, oy);
 	tjs_int w = (tjs_int)dest->MainImage->GetWidth(), h = (tjs_int)dest->MainImage->GetHeight();
@@ -395,6 +415,47 @@ void tTVP3dvnHires::BeforeBlt(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, co
 			static bool told = false;
 			if (Log() && !told) { fprintf(stderr, "(3DVN) hires text: blend of a non-transparent text background, left scaled\n"); told = true; }
 			return;
+		}
+	}
+	// The blend also reaches text the destination already has outside the copied text (KAG's line
+	// layer is taller than its text: blended in, it overlaps the bottom of the line above). There
+	// the text-free source is blended as a tint (as in Tint): KiriKiri's C blends (ARM) change
+	// pixels under a transparent source by a level (TVPAddAlphaBlend_a_a: d * 255 >> 8), which made
+	// the line above fail verification when the next line was blended in: that line fell back to
+	// the scaled text (the "jitter" of the old lines when the third line starts, on the Shield).
+	if (sl != dest)
+	{
+		auto f = Layers.find(dest);
+		if (f != Layers.end() && !f->second.runs.empty())
+		{
+			tTVPRect R = rect;
+			R.add_offsets(ox, oy);
+			std::vector<tjs_uint32> sp;   // the text-free source over rect
+			tjs_uint seq = 0;
+			for (Run &r : f->second.runs)
+			{
+				tTVPRect o;
+				if (!TVPIntersectRect(&o, r.box, R)) continue;
+				if (sp.empty())
+				{
+					ReadPatch(src, rect, sp);
+					tjs_int rw = rect.get_width(), gw = gbox.get_width();
+					for (tjs_int y = gbox.top; y < gbox.bottom; y++)
+						memcpy(&sp[(size_t)(y - rect.top) * rw + (gbox.left - rect.left)], &srctf[(size_t)(y - gbox.top) * gw], gw * 4);
+				}
+				std::vector<tjs_uint32> b = r.before, a = r.after;
+				BltPatch(b, r.box, o, sp, R, met, opa, hda);
+				BltPatch(a, r.box, o, sp, R, met, opa, hda);
+				if (a == r.after && b == r.before) continue;   // (SSE2: a transparent source changes nothing)
+				r.before.swap(b); r.after.swap(a);
+				Item it;
+				it.blend = true; it.rect = R; it.src = sp; it.met = met; it.opa = opa; it.hda = hda;
+				it.x = it.y = 0;
+				it.seq = seq ? seq : (seq = ++Seq);
+				r.items.push_back(std::move(it));
+				r.cpix.clear(); r.cscale = 0;
+				r.serial = ++RunSerial;
+			}
 		}
 	}
 	Pend.items.clear();
@@ -638,12 +699,64 @@ void RenderRun(Run &r, double s)
 // was uploaded into "tex" (from "surf"). Returns true when the overlay is to be drawn (then the
 // caller redraws the whole window: the picture, then TVP3dvnHiresDrawOverlay). "full" is set
 // when the caller must redraw the whole window although the overlay is off (it just went off).
+static bool FrameDumpOn() { static int on = -1; if (on < 0) { const char *e = getenv("KRKR_FRAME_DUMP"); on = e && *e ? 1 : 0; } return on == 1; }
+static bool FrameHiresOn = false;
+
 bool TVP3dvnHiresPresent(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surface *surf, bool *full)
 {
 	Pf.Start();
 	bool on = tTVP3dvnHires::Impl::Present(ren, tex, surf, full);
 	Pf.End(on);
+	FrameHiresOn = on;
+	if (FrameDumpOn()) *full = true;   // (every frame through the whole-window redraw, which dumps it)
 	return on;
+}
+
+// debug: KRKR_FRAME_DUMP=DIR writes every presented frame (the window as drawn, in screen pixels)
+// that differs from the one before as DIR/NNNNN_<ms>_<on|off>.ppm (on: hi-res text drawn);
+// KRKR_FRAME_DUMP_RECT=x,y,w,h limits it to that part of the window, KRKR_FRAME_DUMP_TIME=from,to
+// (ms) to that time. Called before the present.
+void TVP3dvnFrameDump(SDL_Renderer *ren)
+{
+	if (!FrameDumpOn()) return;
+	// KRKR_FRAME_DUMP_TIME=from,to: only frames in that time (ms since the start)
+	if (const char *e = getenv("KRKR_FRAME_DUMP_TIME"))
+	{
+		unsigned a = 0, b = ~0u;
+		sscanf(e, "%u,%u", &a, &b);
+		if (SDL_GetTicks() < a || SDL_GetTicks() > b) return;
+	}
+	static std::vector<tjs_uint32> last, cur;
+	static int seq = 0;
+	int ow = 0, oh = 0, lw = 0, lh = 0;
+	if (SDL_GetRendererOutputSize(ren, &ow, &oh) != 0) return;
+	SDL_Rect r = { 0, 0, ow, oh };
+	if (const char *e = getenv("KRKR_FRAME_DUMP_RECT")) sscanf(e, "%d,%d,%d,%d", &r.x, &r.y, &r.w, &r.h);
+	if (r.x < 0 || r.y < 0 || r.w <= 0 || r.h <= 0 || r.x + r.w > ow || r.y + r.h > oh) return;
+	SDL_RenderGetLogicalSize(ren, &lw, &lh);
+	SDL_RenderSetLogicalSize(ren, 0, 0);
+	cur.resize((size_t)r.w * r.h);
+	int err = SDL_RenderReadPixels(ren, &r, SDL_PIXELFORMAT_ARGB8888, cur.data(), r.w * 4);
+	SDL_RenderSetLogicalSize(ren, lw, lh);
+	if (err != 0 || cur == last) return;
+	last = cur;
+	char path[512];
+	snprintf(path, sizeof path, "%s/%05d_%u_%s.ppm", getenv("KRKR_FRAME_DUMP"), seq++, (unsigned)SDL_GetTicks(),
+		FrameHiresOn ? "on" : "off");
+	FILE *f = fopen(path, "wb");
+	if (!f) return;
+	fprintf(f, "P6\n%d %d\n255\n", r.w, r.h);
+	std::vector<unsigned char> row((size_t)r.w * 3);
+	for (int y = 0; y < r.h; y++)
+	{
+		for (int x = 0; x < r.w; x++)
+		{
+			tjs_uint32 c = cur[(size_t)y * r.w + x];
+			row[x * 3] = (unsigned char)(c >> 16); row[x * 3 + 1] = (unsigned char)(c >> 8); row[x * 3 + 2] = (unsigned char)c;
+		}
+		fwrite(row.data(), 1, row.size(), f);
+	}
+	fclose(f);
 }
 
 bool tTVP3dvnHires::Impl::AnyTransition(tTJSNI_BaseLayer *l)

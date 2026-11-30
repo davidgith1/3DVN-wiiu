@@ -231,7 +231,7 @@ index 5c16a31..c83d22e 100644
  	if (this->needsGraphicUpdate)
  	{
  		if (this->bitmapCompletion)
-@@ -1719,6 +1772,34 @@ void TVPWindowWindow::TickBeat()
+@@ -1719,6 +1772,35 @@ void TVPWindowWindow::TickBeat()
  						}
  						SDL_UpdateTexture(this->texture, &rect, this->surface->pixels, this->surface->pitch);
  					}
@@ -256,6 +256,7 @@ index 5c16a31..c83d22e 100644
 +							SDL_RenderSetLogicalSize(this->renderer, lr.w, lr.h);
 +							SDL_RenderCopy(this->renderer, this->texture, nullptr, nullptr);
 +							if (hires) TVP3dvnHiresDrawOverlay(this->renderer);
++							if (pass == 0) { extern void TVP3dvnFrameDump(SDL_Renderer *); TVP3dvnFrameDump(this->renderer); }   // debug: KRKR_FRAME_DUMP
 +							if (pass == 0) SDL_RenderPresent(this->renderer);
 +						}
 +						this->hasDrawn = true;
@@ -266,7 +267,7 @@ index 5c16a31..c83d22e 100644
  #if defined(KRKRSDL2_ENABLE_ZOOM)
  					SDL_Rect destrect;
  					destrect.x = this->LastSentDrawDeviceDestRect.left;
-@@ -1755,6 +1836,8 @@ void TVPWindowWindow::TickBeat()
+@@ -1755,6 +1837,8 @@ void TVPWindowWindow::TickBeat()
  			}
  			else if (this->window && this->surface)
  			{

@@ -1,0 +1,342 @@
+diff --git a/sound/QueueSoundBufferImpl.cpp b/sound/QueueSoundBufferImpl.cpp
+index 853364a..9538e3a 100644
+--- a/sound/QueueSoundBufferImpl.cpp
++++ b/sound/QueueSoundBufferImpl.cpp
+@@ -237,7 +237,12 @@ tjs_uint tTJSNI_QueueSoundBuffer::Decode( void *buffer, tjs_uint bufsamplelen, t
+ 	return w;
+ }
+ //---------------------------------------------------------------------------
+-void tTJSNI_QueueSoundBuffer::PushPlayStream( tTVPSoundSamplesBuffer* buffer ) {
++void tTJSNI_QueueSoundBuffer::PushPlayStream( tTVPSoundSamplesBuffer* buffer, bool reschedule ) {
++	// 3DVN: BufferPlaying checked and the labels queued with BufferCS (from the decoding thread);
++	// label events rescheduled without it (the sound event thread takes its lock, then BufferCS)
++	bool labeled = false;
++	{
++	tTJSCriticalSectionHolder holder(BufferCS);
+ 	if( !BufferPlaying ) return;
+ 
+ 	ResetLastCheckedDecodePos();
+@@ -261,10 +266,12 @@ void tTJSNI_QueueSoundBuffer::PushPlayStream( tTVPSoundSamplesBuffer* buffer ) {
+ 
+ 		// sort
+ 		std::sort(LabelEventQueue.begin(), LabelEventQueue.end(), tTVPWaveLabel::tSortByOffsetFuncObj());
+-
+-		// re-schedule label events
+-		TVPSoundBuffers.ReschedulePendingLabelEvent(GetNearestEventStep());
++		labeled = true;
++	}
+ 	}
++
++	// re-schedule label events
++	if( labeled && reschedule ) TVPSoundBuffers.ReschedulePendingLabelEvent(GetNearestEventStep());
+ }
+ //---------------------------------------------------------------------------
+ void tTJSNI_QueueSoundBuffer::Update() {
+@@ -386,12 +393,17 @@ void tTJSNI_QueueSoundBuffer::StartPlay()
+ 
+ 	// play from first
+ 	tjs_int64 predecodedSamples = 0;
++	tjs_int nearestEventStep;
++	// 3DVN: the decoding thread is stopped (Interrupt: waits for a decode in progress, which may
++	// need BufferCS) before taking BufferCS, not with it (was ClearQueue in the block below)
++	Thread->Interrupt();
+ 	{	// thread protected block
+ 		tTJSCriticalSectionHolder holder(BufferCS);
+-		Thread->ClearQueue();
+ 		Player.ClearSampleQueue();
+ 
+ 		CreateSoundBuffer();
++		// 3DVN: buffers the old stream's callbacks handed back meanwhile (that stream is gone)
++		Thread->DiscardQueue();
+ 
+ 		// reset filter chain
+ 		ResetFilterChain();
+@@ -404,7 +416,7 @@ void tTJSNI_QueueSoundBuffer::StartPlay()
+ 			Buffer[i]->Decode();
+ 			Buffer[i]->SetDecodePosition( predecodedSamples );
+ 			predecodedSamples += Buffer[i]->GetInSamples();
+-			PushPlayStream( Buffer[i] );
++			PushPlayStream( Buffer[i], false );   // 3DVN: rescheduled below
+ 		}
+ 
+ 		// start playing
+@@ -412,8 +424,10 @@ void tTJSNI_QueueSoundBuffer::StartPlay()
+ 
+ 		// re-schedule label events
+ 		ResetLastCheckedDecodePos();
+-		TVPSoundBuffers.ReschedulePendingLabelEvent(GetNearestEventStep());
++		nearestEventStep = GetNearestEventStep();
+ 	}	// end of thread protected block
++	// 3DVN: without BufferCS (the sound event thread takes its lock, then BufferCS)
++	TVPSoundBuffers.ReschedulePendingLabelEvent(nearestEventStep);
+ 
+ 	// ensure thread
+ 	TVPSoundBuffers.EnsureBufferWorking(); // wake the playing thread up again
+@@ -439,8 +453,8 @@ void tTJSNI_QueueSoundBuffer::Play() {
+ 
+ 	StopPlay();
+ 
+-	tTJSCriticalSectionHolder holder(BufferCS);
+-
++	// 3DVN: StartPlay takes BufferCS itself, after stopping the decoding thread (which may be
++	// waiting for BufferCS), so not here around it
+ 	StartPlay();
+ 	SetStatus(ssPlay);
+ }
+@@ -551,6 +565,7 @@ void tTJSNI_QueueSoundBuffer::SetSamplePosition(tjs_uint64 pos) {
+ 
+ 	if(BufferPlaying && Player.IsPlaying() ) {
+ 		StopPlay();
++		Thread->Interrupt();   // 3DVN: not seeking while the decoding thread reads
+ 		LoopManager->SetPosition(possamples);
+ 		StartPlay();
+ 	} else {
+diff --git a/sound/QueueSoundBufferImpl.h b/sound/QueueSoundBufferImpl.h
+index d4edcd3..c18a7dc 100644
+--- a/sound/QueueSoundBufferImpl.h
++++ b/sound/QueueSoundBufferImpl.h
+@@ -111,7 +111,7 @@ public:
+ 
+ 	tTJSCriticalSection & GetBufferCS() { return BufferCS; }
+ 
+-	void PushPlayStream( class tTVPSoundSamplesBuffer* buffer );
++	void PushPlayStream( class tTVPSoundSamplesBuffer* buffer, bool reschedule = true );
+ 	void ReleasePlayedSamples( class tTVPSoundSamplesBuffer* buffer, bool continued );
+ 
+ 	tjs_int FireLabelEventsAndGetNearestLabelEventStep(tjs_int64 tick);
+diff --git a/sound/SoundDecodeThread.cpp b/sound/SoundDecodeThread.cpp
+index 7b57973..a5bc2d2 100644
+--- a/sound/SoundDecodeThread.cpp
++++ b/sound/SoundDecodeThread.cpp
+@@ -19,7 +19,7 @@
+ static const tTVPThreadPriority TVPDecodeThreadHighPriority = ttpHigher;
+ //---------------------------------------------------------------------------
+ tTVPSoundDecodeThread::tTVPSoundDecodeThread( tTJSNI_QueueSoundBuffer * owner )
+- : Owner(owner), DecodedSamples(0) {
++ : Owner(owner), Accepting(false), DecodedSamples(0) {
+ 	StartTread();
+ }
+ //---------------------------------------------------------------------------
+@@ -36,19 +36,23 @@ void tTVPSoundDecodeThread::Execute(void) {
+ 		tjs_uint32 count = 0;
+ 		{
+ 			tTJSCriticalSectionHolder cs_holder(OneLoopCS);
+-			count = Samples.size();
+-			if( count ) {
++			tTVPSoundSamplesBuffer* buf = nullptr;
++			{
++				tTJSCriticalSectionHolder q_holder(QueueCS);   // 3DVN
++				if( Accepting && Samples.size() ) buf = Samples.front();
++			}
++			if( buf ) {
+ 				// バッファにデコードしたSampleを入れる
+-				auto itr = Samples.begin();
+-				tTVPSoundSamplesBuffer* buf = *itr;
+ 				buf->Decode();
+ 				buf->SetDecodePosition( DecodedSamples );
+ 				DecodedSamples += buf->GetInSamples();
+ 
+ 				// デコード済みSampleを再生ストリームへ移動
+ 				Owner->PushPlayStream( buf );
+-				Samples.erase( itr );
+-				count = Samples.size();
++				// 3DVN: the queue only grew meanwhile (emptied only with OneLoopCS, or not Accepting)
++				tTJSCriticalSectionHolder q_holder(QueueCS);
++				if( Samples.size() && Samples.front() == buf ) Samples.erase( Samples.begin() );
++				count = Accepting ? (tjs_uint32)Samples.size() : 0;
+ 			}
+ 		}
+ 
+@@ -73,24 +77,41 @@ void tTVPSoundDecodeThread::Execute(void) {
+ }
+ //---------------------------------------------------------------------------
+ void tTVPSoundDecodeThread::Interrupt() {
+-	ClearQueue();
++	// 3DVN: also stops decoding until StartDecoding (waits for a decode in progress)
++	tTJSCriticalSectionHolder cs_holder(OneLoopCS);
++	tTJSCriticalSectionHolder q_holder(QueueCS);
++	Accepting = false;
++	Samples.clear();
+ }
+ //---------------------------------------------------------------------------
+ void tTVPSoundDecodeThread::StartDecoding( tjs_int64 predecoded ) {
+-	DecodedSamples = predecoded;
++	{
++		tTJSCriticalSectionHolder cs_holder(OneLoopCS);   // 3DVN
++		tTJSCriticalSectionHolder q_holder(QueueCS);
++		DecodedSamples = predecoded;
++		Accepting = true;
++	}
+ 	Event.Set();
+ }
+ //---------------------------------------------------------------------------
+ void tTVPSoundDecodeThread::PushSamplesBuffer( tTVPSoundSamplesBuffer* buf ) {
+ 	// キューにバッファを入れ、スレッドを起こす
+-	tTJSCriticalSectionHolder cs_holder(OneLoopCS);
+-	Samples.push_back(buf);
++	{
++		tTJSCriticalSectionHolder q_holder(QueueCS);   // 3DVN: was OneLoopCS (held while decoding)
++		Samples.push_back(buf);
++	}
+ 	Event.Set();
+ }
+ //---------------------------------------------------------------------------
+ void tTVPSoundDecodeThread::ClearQueue() {
+ 	// キューを空にする
+ 	tTJSCriticalSectionHolder cs_holder(OneLoopCS);
++	tTJSCriticalSectionHolder q_holder(QueueCS);   // 3DVN
++	Samples.clear();
++}
++//---------------------------------------------------------------------------
++void tTVPSoundDecodeThread::DiscardQueue() {
++	tTJSCriticalSectionHolder q_holder(QueueCS);   // 3DVN
+ 	Samples.clear();
+ }
+ //---------------------------------------------------------------------------
+diff --git a/sound/SoundDecodeThread.h b/sound/SoundDecodeThread.h
+index 850abca..39ae720 100644
+--- a/sound/SoundDecodeThread.h
++++ b/sound/SoundDecodeThread.h
+@@ -21,6 +21,13 @@ class tTVPSoundDecodeThread : public tTVPThread
+ 	tTJSNI_QueueSoundBuffer * Owner;
+ 	tTVPThreadEvent Event;
+ 	tTJSCriticalSection OneLoopCS;
++	// 3DVN: QueueCS guards Samples and Accepting only, and is never held while decoding or calling
++	// out: PushSamplesBuffer comes from the audio thread's stream callback (with the audio
++	// backend's voice locks held), which must not wait for a decode in progress (OneLoopCS), as
++	// that queues to the same backend. Samples are decoded only between StartDecoding and
++	// Interrupt (Accepting).
++	tTJSCriticalSection QueueCS;
++	bool Accepting;
+ 	std::vector<tTVPSoundSamplesBuffer*> Samples;
+ 	tjs_int64 DecodedSamples;
+ 
+@@ -38,6 +45,9 @@ public:
+ 	void PushSamplesBuffer( tTVPSoundSamplesBuffer* buf );
+ 	// サンプルバッファキューを空にする
+ 	void ClearQueue();
++	// 3DVN: empties the queue without waiting for the decoding loop (only while not decoding:
++	// after Interrupt, before StartDecoding)
++	void DiscardQueue();
+ };
+ 
+ 
+diff --git a/sound/SoundPlayer.cpp b/sound/SoundPlayer.cpp
+index eea36c6..ae93950 100644
+--- a/sound/SoundPlayer.cpp
++++ b/sound/SoundPlayer.cpp
+@@ -17,7 +17,7 @@
+ 
+ //---------------------------------------------------------------------------
+ tTVPSoundPlayer::tTVPSoundPlayer( tTJSNI_QueueSoundBuffer* owner )
+- : Owner( owner ), Stream(nullptr), Paused(false), Playing(false), PlayStopPos(-1) {
++ : Owner( owner ), Stream(nullptr), Paused(false), Playing(false), BufferEnded(false), PlayStopPos(-1) {
+ }
+ //---------------------------------------------------------------------------
+ tTVPSoundPlayer::~tTVPSoundPlayer() {
+@@ -25,27 +25,36 @@ tTVPSoundPlayer::~tTVPSoundPlayer() {
+ //---------------------------------------------------------------------------
+ void tTVPSoundPlayer::PushSamplesBuffer( tTVPSoundSamplesBuffer* buf ) {
+ 	tTJSCriticalSectionHolder holder(Owner->GetBufferCS());
+-	Samples.push_back( buf );
+-	if( !BufferEnded ) {
+-		BufferEnded = buf->IsEnded();
+-		if( BufferEnded ) {
+-			PlayStopPos = buf->GetDecodePosition() + buf->GetInSamples();
++	{
++		tTJSCriticalSectionHolder sholder(SamplesCS);
++		Samples.push_back( buf );
++		if( !BufferEnded ) {
++			BufferEnded = buf->IsEnded();
++			if( BufferEnded ) {
++				PlayStopPos = buf->GetDecodePosition() + buf->GetInSamples();
++			}
+ 		}
+ 	}
++	// 3DVN: queued to the stream outside SamplesCS (the callback may need it meanwhile)
+ 	if( Stream ) buf->Enqueue( Stream );
+ }
+ //---------------------------------------------------------------------------
+ void tTVPSoundPlayer::Callback( class iTVPAudioStream* stream ) {
++	// 3DVN: on the audio thread, with the audio backend's voice locks held: takes no lock that is
++	// held by a thread calling into the backend (was BufferCS: a deadlock with Stop/ClearSampleQueue
++	// flushing the stream while holding it)
+ 	tTVPSoundSamplesBuffer* sample = nullptr;
++	bool continued;
+ 	{
+-		tTJSCriticalSectionHolder holder(Owner->GetBufferCS());
++		tTJSCriticalSectionHolder holder(SamplesCS);
+ 		if( Samples.size() > 0 ) {
+ 			auto itr = Samples.begin();
+ 			sample = *itr;
+ 			Samples.erase( itr );
+ 		}
++		continued = !BufferEnded;
+ 	}
+-	if( sample ) Owner->ReleasePlayedSamples( sample, !BufferEnded );
++	if( sample ) Owner->ReleasePlayedSamples( sample, continued );
+ }
+ //---------------------------------------------------------------------------
+ void tTVPSoundPlayer::CreateStream( iTVPAudioDevice* device, tTVPWaveFormat& format, tjs_uint samplesCount ) {
+@@ -79,6 +88,7 @@ tjs_int64 tTVPSoundPlayer::GetCurrentPlayingPosition() {
+ 	if( Stream ) {
+ 		tTJSCriticalSectionHolder holder(Owner->GetBufferCS());
+ 		tjs_uint64 pos = Stream->GetSamplesPlayed();
++		tTJSCriticalSectionHolder sholder(SamplesCS);   // 3DVN
+ 		if( Samples.size() > 0 ) {
+ 			auto itr = Samples.begin();
+ 			tTVPSoundSamplesBuffer* sample = *itr;
+@@ -95,6 +105,7 @@ tjs_uint64 tTVPSoundPlayer::GetSamplePosition() {
+ 	if( Stream ) {
+ 		tTJSCriticalSectionHolder holder(Owner->GetBufferCS());
+ 		tjs_uint64 pos = Stream->GetSamplesPlayed();
++		tTJSCriticalSectionHolder sholder(SamplesCS);   // 3DVN
+ 		if( Samples.size() > 0 ) {
+ 			auto itr = Samples.begin();
+ 			tTVPSoundSamplesBuffer* sample = *itr;
+@@ -126,6 +137,7 @@ tjs_int tTVPSoundPlayer::GetVisBuffer(tjs_int16 *dest, tjs_int numsamples, tjs_i
+ 	if( Stream ) {
+ 		tTJSCriticalSectionHolder holder(Owner->GetBufferCS());
+ 		tjs_uint64 pos = Stream->GetSamplesPlayed();
++		tTJSCriticalSectionHolder sholder(SamplesCS);   // 3DVN
+ 		if( Samples.size() > 0 ) {
+ 			auto itr = Samples.begin();
+ 			if( (*itr)->GetSegmentQueue().GetFilteredLength() == 0 ) return 0;
+@@ -165,12 +177,14 @@ void tTVPSoundPlayer::Stop() {
+ }
+ //---------------------------------------------------------------------------
+ void tTVPSoundPlayer::Reset() {
++	tTJSCriticalSectionHolder holder(SamplesCS);   // 3DVN
+ 	BufferEnded = false;
+ 	PlayStopPos = -1;
+ }
+ //---------------------------------------------------------------------------
+ void tTVPSoundPlayer::Clear() {
+ 	tTJSCriticalSectionHolder holder(Owner->GetBufferCS());
++	tTJSCriticalSectionHolder sholder(SamplesCS);   // 3DVN
+ 	Paused = false;
+ 	Playing = false;
+ 	PlayStopPos = -1;
+@@ -180,6 +194,7 @@ void tTVPSoundPlayer::Clear() {
+ void tTVPSoundPlayer::ClearSampleQueue() {
+ 	tTJSCriticalSectionHolder holder(Owner->GetBufferCS());
+ 	if( Stream ) Stream->ClearQueue();
++	tTJSCriticalSectionHolder sholder(SamplesCS);   // 3DVN: after the stream call, not around it
+ 	Samples.clear();
+ }
+ //---------------------------------------------------------------------------
+diff --git a/sound/SoundPlayer.h b/sound/SoundPlayer.h
+index 2546378..29996df 100644
+--- a/sound/SoundPlayer.h
++++ b/sound/SoundPlayer.h
+@@ -19,6 +19,10 @@ class iTVPAudioStream;
+ class tTVPSoundPlayer {
+ 	tTJSNI_QueueSoundBuffer* Owner;
+ 	std::vector<tTVPSoundSamplesBuffer*> Samples;
++	// 3DVN: guards Samples, BufferEnded and PlayStopPos only. The stream's callback runs on the
++	// audio thread while the audio backend (FAudio) holds its voice locks, so it takes only this
++	// lock (never the owner's BufferCS), and nothing calls into the stream while holding it.
++	tTJSCriticalSection SamplesCS;
+ 	iTVPAudioStream *Stream;
+ 	tTVPWaveFormat StreamFormat;	// 現在のStreamのSoundフォーマット。再生成を回避する
+ 

@@ -79,6 +79,14 @@ static void text_line(Scenario *ks, const char *line, int number)
 		const char *name = open + 1, *name_end = name;
 		while (isalnum((unsigned char)*name_end) || *name_end == '_') ++name_end;
 		const char *close = name_end > name ? strchr(name_end, ']') : NULL;
+		const char *spaced = open + 1 + strspn(open + 1, " ");
+		if (close == NULL && spaced > open + 1 && (!strncmp(spaced, "font", 4) || !strncmp(spaced, "resetfont", 9))
+			&& strchr(spaced, ']') != NULL) {
+			/* "[ font italic="true" ]": italics in the conversion (gsenjou-tools/fix_leaked_commands.py) */
+			add_text(ks, p, (size_t)(open - p));
+			p = strchr(spaced, ']') + 1;
+			continue;
+		}
 		if (close == NULL) {   /* not a tag: text */
 			add_text(ks, p, (size_t)(open + 1 - p));
 			p = open + 1;
@@ -182,55 +190,88 @@ static int key_within(const char *say, const char *segment)
 	return key_matches(say, segment) || (strlen(say) >= 12 && strstr(segment, say) != NULL);
 }
 
+/* the converted chapter's dialogue lines, as keys */
+typedef struct {
+	int pc;
+	char *key;
+} Say;
+
+/* The chapter's dialogue instructions with their keys (malloc'd; -1 on an error). */
+static int chapter_says(const GsProgram *chapter, Say **out)
+{
+	int code = gs_code_count(chapter), count = 0;
+	Say *says = malloc(sizeof(*says) * (size_t)(code > 0 ? code : 1));
+	*out = says;
+	if (says == NULL) return -1;
+	char key[GS_TEXT_LEN];
+	for (int pc = 0; pc < code; ++pc) {
+		if (gs_say_text(chapter, pc, key, sizeof(key)) == NULL) continue;
+		says[count].key = malloc(strlen(key) + 1);
+		if (says[count].key == NULL) break;
+		strcpy(says[count].key, key);
+		says[count++].pc = pc;
+	}
+	return count;
+}
+
+static void says_free(Say *says, int count)
+{
+	for (int i = 0; i < count; ++i) free(says[i].key);
+	free(says);
+}
+
+/* kirikiri_find_in_program on a read scenario and the chapter's dialogue: the index in
+   `says` of the first line after the label on line `at`, or -1. */
+static int label_start(const Scenario *ks, const Say *says, int say_count, int code, int at)
+{
+	int first = 0;
+	while (first < ks->count && ks->segments[first].line <= at) ++first;
+	int start = first;
+	while (start < ks->count && ks->segments[start].key[0] == '\0') ++start;
+	if (start >= ks->count) return -1;
+	int skipped = start - first, result = -1, best_score = -1, best_gap = 0;
+	double where = (double)at / (ks->line_count ? ks->line_count : 1), best_distance = 0;
+	for (int i = 0; i < say_count; ++i) {
+		if (!key_matches(says[i].key, ks->segments[start].key)) continue;
+		/* how many of the next lines follow it in the same order, and how many other
+		   lines come between them (the same line twice in a scene: the closer follow) */
+		int score = 0, gap = 0, from = i;
+		for (int s = start + 1; s < ks->count && s <= start + 6; ++s) {
+			if (ks->segments[s].key[0] == '\0') continue;
+			for (int next = from + 1; next < say_count && next <= from + 8; ++next) {
+				if (key_within(says[next].key, ks->segments[s].key)) {
+					++score;
+					gap += next - from - 1;
+					from = next;
+					break;
+				}
+			}
+		}
+		double distance = fabs((double)says[i].pc / (code ? code : 1) - where);
+		if (score > best_score || (score == best_score && (gap < best_gap || (gap == best_gap && distance < best_distance)))) {
+			best_score = score;
+			best_gap = gap;
+			best_distance = distance;
+			result = i;
+		}
+	}
+	if (result >= 0) result = result > skipped ? result - skipped : 0;   /* back over the wordless lines */
+	return result;
+}
+
 /* ---------- KiriKiri -> 3DVN ---------- */
 
 int kirikiri_find_in_program(const GsProgram *chapter, const char *ks_text, const char *label, int line)
 {
 	Scenario ks;
 	if (chapter == NULL || ks_text == NULL || !scenario_read(&ks, ks_text)) return -1;
-	int at = find_label_line(&ks, label, line), result = -1;
-	int first = 0;
-	while (at >= 0 && first < ks.count && ks.segments[first].line <= at) ++first;
-	int start = first;   /* the first line after the label; lines without words ("......") skipped */
-	while (start < ks.count && ks.segments[start].key[0] == '\0') ++start;
-	int skipped = start - first, code = gs_code_count(chapter);
-	if (at >= 0 && start < ks.count) {
-		double where = (double)at / (ks.line_count ? ks.line_count : 1);
-		int best_score = -1;
-		double best_distance = 0;
-		char key[GS_TEXT_LEN];
-		for (int pc = 0; pc < code; ++pc) {
-			if (gs_say_text(chapter, pc, key, sizeof(key)) == NULL || !key_matches(key, ks.segments[start].key)) continue;
-			/* how many of the next lines follow it in the same order */
-			int score = 0, from = pc;
-			for (int s = start + 1; s < ks.count && s <= start + 6; ++s) {
-				if (ks.segments[s].key[0] == '\0') continue;
-				int looked = 0;
-				for (int next = from + 1; next < code && looked < 8; ++next) {
-					if (gs_say_text(chapter, next, key, sizeof(key)) == NULL) continue;
-					++looked;
-					if (key_within(key, ks.segments[s].key)) {
-						++score;
-						from = next;
-						break;
-					}
-				}
-			}
-			double distance = fabs((double)pc / (code ? code : 1) - where);
-			if (score > best_score || (score == best_score && distance < best_distance)) {
-				best_score = score;
-				best_distance = distance;
-				result = pc;
-			}
-		}
-		/* back over the wordless lines before it */
-		for (int back = 0; result >= 0 && back < skipped; ++back) {
-			int pc = result - 1;
-			while (pc >= 0 && gs_say_text(chapter, pc, NULL, 0) == NULL) --pc;
-			if (pc < 0) break;
-			result = pc;
-		}
+	Say *says = NULL;
+	int at = find_label_line(&ks, label, line), result = -1, count = chapter_says(chapter, &says);
+	if (at >= 0 && count > 0) {
+		int index = label_start(&ks, says, count, gs_code_count(chapter), at);
+		if (index >= 0) result = says[index].pc;
 	}
+	says_free(says, count > 0 ? count : 0);
 	scenario_free(&ks);
 	return result;
 }
@@ -429,24 +470,26 @@ int kirikiri_find_label(const char *ks_text, const SaveData *save, const GsProgr
 	Scenario ks;
 	if (count == 0 || ks_text == NULL || !scenario_read(&ks, ks_text)) return 0;
 	double where = chapter != NULL && gs_code_count(chapter) > 0 ? (double)save->state.pc / gs_code_count(chapter) : -1.0;
-	int best = -1, best_score = -1;
+	int best = -1, best_score = -1, best_gap = 0;
 	double best_distance = 0;
 	for (int i = 0; i < ks.count; ++i) {
 		if (!key_within(keys[0], ks.segments[i].key)) continue;
-		int score = 0, from = i;
-		for (int k = 1; k < count; ++k) {   /* the lines before it, before it here too */
+		int score = 0, gap = 0, from = i;
+		for (int k = 1; k < count; ++k) {   /* the lines before it, before it here too (the closer the better) */
 			for (int back = from - 1; back >= 0 && back >= from - 8; --back) {
 				if (key_within(keys[k], ks.segments[back].key)) {
 					++score;
+					gap += from - back - 1;
 					from = back;
 					break;
 				}
 			}
 		}
 		double distance = where >= 0 ? fabs((double)ks.segments[i].line / (ks.line_count ? ks.line_count : 1) - where) : 0;
-		if (score > best_score || (score == best_score && distance < best_distance)) {
+		if (score > best_score || (score == best_score && (gap < best_gap || (gap == best_gap && distance < best_distance)))) {
 			best = i;
 			best_score = score;
+			best_gap = gap;
 			best_distance = distance;
 		}
 	}
@@ -522,4 +565,448 @@ char *kirikiri_start_script(const char *ks_text, const char *storage, const char
 	snprintf(out + used, cap - used, "@jump storage=\"%s\" target=\"%s\"\n", storage, label);
 	scenario_free(&ks);
 	return out;
+}
+
+/* ---------- progress shared by the two games ---------- */
+
+/* The next label line after line n (or the end). */
+static int next_label_line(const Scenario *ks, int n)
+{
+	for (++n; n < ks->line_count; ++n) {
+		if (ks->lines[n][0] == '*') return n;
+	}
+	return ks->line_count;
+}
+
+/* After the label's last line in `says`: its own lines followed from `first` (each within
+   the next 8), then the pieces of the last one (the converter splits long lines) and lines
+   without words. */
+static int label_walk_end(const Scenario *ks, const Say *says, int say_count, int first, int line)
+{
+	int next = next_label_line(ks, line), cursor = first;
+	const char *last = NULL;
+	for (int s = 0; s < ks->count; ++s) {
+		const Segment *segment = &ks->segments[s];
+		if (segment->line <= line || segment->line >= next || segment->key[0] == '\0') continue;
+		for (int k = cursor; k < say_count && k <= cursor + 8; ++k) {
+			if (key_within(says[k].key, segment->key)) {
+				cursor = k;
+				last = segment->key;
+				break;
+			}
+		}
+	}
+	while (last != NULL && cursor + 1 < say_count) {
+		const char *key = says[cursor + 1].key;
+		if (key[0] != '\0' && (strlen(key) < 4 || strstr(last, key) == NULL)) break;
+		++cursor;
+	}
+	return cursor + 1;
+}
+
+int kirikiri_label_lines(const GsProgram *chapter, const char *ks_text, KirikiriLabel **out)
+{
+	*out = NULL;
+	Scenario ks;
+	if (chapter == NULL || ks_text == NULL || !scenario_read(&ks, ks_text)) return -1;
+	Say *says = NULL;
+	int say_count = chapter_says(chapter, &says), code = gs_code_count(chapter), cap = 1, count = 0;
+	for (int n = 0; n < ks.line_count; ++n) cap += ks.lines[n][0] == '*';
+	KirikiriLabel *labels = calloc((size_t)cap, sizeof(*labels));
+	if (labels == NULL || say_count < 0) {
+		free(labels);
+		says_free(says, say_count > 0 ? say_count : 0);
+		scenario_free(&ks);
+		return -1;
+	}
+	for (int n = 0; n < ks.line_count; ++n) {
+		const char *text = ks.lines[n];
+		size_t length = text[0] == '*' ? strcspn(text + 1, "| \t") : 0;
+		if (length == 0 || length > 40 || text[2] == '-') continue;   /* "*-x": a local label, no read mark */
+		/* KAG names the n-th label of a repeated name "name:n" */
+		int same = 1;
+		for (int k = 0; k < count; ++k) {
+			same += !strncmp(labels[k].name, text + 1, length) && (labels[k].name[length] == '\0' || labels[k].name[length] == ':');
+		}
+		KirikiriLabel *label = &labels[count++];
+		if (same > 1) snprintf(label->name, sizeof(label->name), "%.*s:%d", (int)length, text + 1, same);
+		else snprintf(label->name, sizeof(label->name), "%.*s", (int)length, text + 1);
+		label->line = n;
+		label->first = label->end = -1;
+		/* only a label with text of its own has lines */
+		int next = next_label_line(&ks, n), own = 0;
+		for (int s = 0; s < ks.count; ++s) own += ks.segments[s].line > n && ks.segments[s].line < next && ks.segments[s].key[0];
+		if (own > 0) label->first = label_start(&ks, says, say_count, code, n);
+	}
+	/* a label's lines end where the next label found after it starts, or after its own last
+	   line (the converter puts the scenes a chapter calls after its end) */
+	for (int i = 0; i < count; ++i) {
+		if (labels[i].first < 0) continue;
+		int end = say_count;
+		for (int j = i + 1; j < count; ++j) {
+			if (labels[j].first > labels[i].first) {
+				end = labels[j].first;
+				break;
+			}
+		}
+		int walked = label_walk_end(&ks, says, say_count, labels[i].first, labels[i].line);
+		labels[i].end = walked < end ? walked : end;
+	}
+	for (int i = 0; i < count; ++i) {
+		if (labels[i].first < 0) continue;
+		labels[i].lines = labels[i].end - labels[i].first;
+		labels[i].first = says[labels[i].first].pc;
+		labels[i].end = labels[i].end < say_count ? says[labels[i].end].pc : code;
+	}
+	says_free(says, say_count);
+	scenario_free(&ks);
+	*out = labels;
+	return count;
+}
+
+/* the converted game's globals ("name value" lines) */
+typedef struct {
+	char name[GS_NAME_LEN];
+	long value;
+} Global;
+
+/* its read lines: records [u8 name length][name][u32 LE size][bits] */
+typedef struct {
+	char name[256];
+	unsigned char *bits;
+	unsigned size;
+} ReadRecord;
+
+typedef struct {
+	char name[64];
+	char vars[6][64];
+	int count;
+} EndingEntry;
+
+static int parse_endings(const char *text, EndingEntry *list, int max)
+{
+	int count = 0;
+	while (text != NULL && *text && count < max) {
+		size_t length = strcspn(text, "\n");
+		char line[256];
+		snprintf(line, sizeof(line), "%.*s", (int)(length < sizeof(line) ? length : sizeof(line) - 1), text);
+		text += length + (text[length] == '\n');
+		char *equals = strrchr(line, '='), *start = line;
+		while (*start == ' ' || *start == '\t') ++start;
+		if (equals == NULL || *start == '#') continue;
+		*equals = '\0';
+		char *end = equals;
+		while (end > start && (end[-1] == ' ' || end[-1] == '\t')) *--end = '\0';
+		EndingEntry *entry = &list[count];
+		snprintf(entry->name, sizeof(entry->name), "%.63s", start);
+		entry->count = 0;
+		for (char *word = strtok(equals + 1, " \t\r,|"); word != NULL && entry->count < 6; word = strtok(NULL, " \t\r,|")) {
+			if (!strncmp(word, "sf.", 3)) word += 3;
+			snprintf(entry->vars[entry->count++], sizeof(entry->vars[0]), "%s", word);
+		}
+		if (entry->name[0] && entry->count > 0) ++count;
+	}
+	return count;
+}
+
+static int same_name(const char *a, const char *b)
+{
+	for (; *a && *b; ++a, ++b) {
+		if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+	}
+	return *a == *b;
+}
+
+static int system_seen(const TjsValue *system, const char *path)
+{
+	double value = 0;
+	return system != NULL && tjs_number_at(system, path, &value) && value != 0;
+}
+
+/* sets "name" or "chapter.key" to 1 in the additions; 1 if it was not there yet */
+static int add_flag(TjsValue *add, const char *path)
+{
+	const char *dot = strchr(path, '.');
+	TjsValue *dict = add;
+	char chapter[128];
+	if (dot != NULL) {
+		snprintf(chapter, sizeof(chapter), "%.*s", (int)(dot - path), path);
+		dict = tjs_get(add, chapter);
+		if (dict == NULL) {
+			dict = tjs_new(TJS_DICT);
+			if (dict == NULL) return 0;
+			tjs_set(add, chapter, dict);
+		}
+		path = dot + 1;
+	}
+	if (tjs_get(dict, path) != NULL) return 0;
+	tjs_set(dict, path, tjs_new_number(1));
+	return 1;
+}
+
+static long *global_value(Global *globals, int count, const char *name)
+{
+	for (int i = 0; i < count; ++i) {
+		if (!strcmp(globals[i].name, name)) return &globals[i].value;
+	}
+	return NULL;
+}
+
+static ReadRecord *read_record(ReadRecord *records, int *count, int max, const char *name, int create)
+{
+	for (int i = 0; i < *count; ++i) {
+		if (!strcmp(records[i].name, name)) return &records[i];
+	}
+	if (!create || *count >= max || strlen(name) >= sizeof(records[0].name)) return NULL;
+	ReadRecord *record = &records[(*count)++];
+	snprintf(record->name, sizeof(record->name), "%s", name);
+	record->bits = NULL;
+	record->size = 0;
+	return record;
+}
+
+static int bit_set(const ReadRecord *record, int index)
+{
+	return record != NULL && index >= 0 && (unsigned)index / 8 < record->size && (record->bits[index / 8] >> (index % 8) & 1);
+}
+
+static int set_bit(ReadRecord *record, int index)
+{
+	if (index < 0 || bit_set(record, index)) return 0;
+	if ((unsigned)index / 8 >= record->size) {
+		unsigned size = (unsigned)index / 8 + 64;
+		unsigned char *grown = realloc(record->bits, size);
+		if (grown == NULL) return 0;
+		memset(grown + record->size, 0, size - record->size);
+		record->bits = grown;
+		record->size = size;
+	}
+	record->bits[index / 8] |= (unsigned char)(1u << (index % 8));
+	return 1;
+}
+
+/* The images a label's part of the scenario shows: KAG's simg (behind @bg, @ev, ...) sets
+   sf[storage], which unlocks it in the game's CG mode. */
+static int add_label_images(TjsValue *add, const TjsValue *system, const Scenario *ks, int line)
+{
+	static const char *const commands[] = {"bg", "ev", "addimg", "strans", "simg", "bg_mosaic", "ev_mosaic"};
+	int added = 0, end = next_label_line(ks, line);
+	for (int n = line + 1; n < end; ++n) {
+		const char *probe = trimmed(ks->lines[n]);
+		int image = 0;
+		for (size_t c = 0; c < sizeof(commands) / sizeof(commands[0]) && !image; ++c) image = command_is(probe, commands[c]);
+		const char *at = image ? strstr(probe, " storage=") : NULL;
+		if (at == NULL) continue;
+		at += 9;
+		if (*at == '"') ++at;
+		size_t length = strcspn(at, "\" \t");
+		if (length == 0 || length > 60 || *at == '&' || *at == '%') continue;
+		char storage[64];
+		snprintf(storage, sizeof(storage), "%.*s", (int)length, at);
+		if (strchr(storage, '.') != NULL || system_seen(system, storage)) continue;
+		added += add_flag(add, storage);
+	}
+	return added;
+}
+
+int kirikiri_share_progress(const TjsValue *system, const char *globals_text, const unsigned char *reads, size_t reads_size,
+	const char *kirikiri_endings, const char *converted_endings, KirikiriScenarioFn scenario, KirikiriChapterFn chapter,
+	void *context, KirikiriShared *out)
+{
+	enum { MAX_GLOBALS = 1024, MAX_RECORDS = 512, MAX_ENDINGS = 40, MAX_CHAPTERS = 512 };
+	memset(out, 0, sizeof(*out));
+	TjsValue *add = tjs_new(TJS_DICT);
+	Global *globals = calloc(MAX_GLOBALS, sizeof(*globals));
+	ReadRecord *records = calloc(MAX_RECORDS, sizeof(*records));
+	EndingEntry *endings = calloc(2 * MAX_ENDINGS, sizeof(*endings));
+	char (*chapters)[64] = calloc(MAX_CHAPTERS, sizeof(*chapters));
+	int global_count = 0, record_count = 0, chapter_count = 0, globals_changed = 0, reads_changed = 0, ok = 0;
+	if (add == NULL || globals == NULL || records == NULL || endings == NULL || chapters == NULL) goto done;
+	for (const char *p = globals_text; p != NULL && *p;) {
+		char name[GS_NAME_LEN];
+		long value;
+		if (global_count < MAX_GLOBALS && sscanf(p, "%31s %ld", name, &value) == 2) {
+			long *known = global_value(globals, global_count, name);
+			if (known != NULL) {
+				if (value > *known) *known = value;
+			} else {
+				snprintf(globals[global_count].name, GS_NAME_LEN, "%s", name);
+				globals[global_count++].value = value;
+			}
+		}
+		p = strchr(p, '\n');
+		if (p != NULL) ++p;
+	}
+	for (size_t pos = 0; reads != NULL && pos + 5 <= reads_size;) {
+		unsigned length = reads[pos];
+		if (pos + 1 + length + 4 > reads_size) break;
+		const unsigned char *s = reads + pos + 1 + length;
+		unsigned size = s[0] | s[1] << 8 | s[2] << 16 | (unsigned)s[3] << 24;
+		if (size > reads_size || pos + 5 + length + size > reads_size) break;
+		char name[256];
+		memcpy(name, reads + pos + 1, length);
+		name[length] = '\0';
+		ReadRecord *record = read_record(records, &record_count, MAX_RECORDS, name, 1);
+		for (unsigned k = 0; record != NULL && k < size * 8; ++k) {
+			if (s[4 + k / 8] >> (k % 8) & 1) set_bit(record, (int)k);
+		}
+		if (record != NULL && record->size < size) {   /* keep the record's length */
+			unsigned char *grown = realloc(record->bits, size);
+			if (grown != NULL) {
+				memset(grown + record->size, 0, size - record->size);
+				record->bits = grown;
+				record->size = size;
+			}
+		}
+		pos += 5 + length + size;
+	}
+
+	/* endings, paired by name */
+	EndingEntry *ours = endings, *theirs = endings + MAX_ENDINGS;
+	int our_count = parse_endings(kirikiri_endings, ours, MAX_ENDINGS);
+	int their_count = parse_endings(converted_endings, theirs, MAX_ENDINGS);
+	for (int e = 0; e < our_count; ++e) {
+		const EndingEntry *other = NULL;
+		for (int t = 0; t < their_count && other == NULL; ++t) {
+			if (same_name(ours[e].name, theirs[t].name)) other = &theirs[t];
+		}
+		if (other == NULL) continue;
+		int kirikiri_seen = 0, converted_seen = 0;
+		for (int v = 0; v < ours[e].count; ++v) kirikiri_seen |= system_seen(system, ours[e].vars[v]);
+		for (int v = 0; v < other->count; ++v) {
+			long *value = global_value(globals, global_count, other->vars[v]);
+			converted_seen |= value != NULL && *value != 0;
+		}
+		if (kirikiri_seen && !converted_seen && global_count < MAX_GLOBALS && strlen(other->vars[0]) < GS_NAME_LEN) {
+			long *value = global_value(globals, global_count, other->vars[0]);
+			if (value == NULL) {
+				snprintf(globals[global_count].name, GS_NAME_LEN, "%.31s", other->vars[0]);
+				value = &globals[global_count++].value;
+			}
+			*value = 1;
+			globals_changed = 1;
+			++out->endings_to_3dvn;
+		} else if (converted_seen && !kirikiri_seen) {
+			for (int v = 0; v < ours[e].count; ++v) add_flag(add, ours[e].vars[v]);
+			++out->endings_to_kirikiri;
+		}
+	}
+
+	/* read marks: the chapters either side has some for */
+	for (int i = 0; system != NULL && system->type == TJS_DICT && i < system->count && chapter_count < MAX_CHAPTERS; ++i) {
+		if (system->items[i]->type == TJS_DICT && strlen(system->keys[i]) < 60) {
+			snprintf(chapters[chapter_count++], 64, "%s", system->keys[i]);
+		}
+	}
+	for (int i = 0; i < record_count && chapter_count < MAX_CHAPTERS; ++i) {
+		const char *name = records[i].name;
+		if (strncmp(name, "ch/", 3) || strlen(name) >= 63) continue;
+		int known = 0;
+		for (int c = 0; c < chapter_count && !known; ++c) known = !strcmp(chapters[c], name + 3);
+		if (!known) snprintf(chapters[chapter_count++], 64, "%s", name + 3);
+	}
+	for (int c = 0; c < chapter_count; ++c) {
+		char storage[80], script[80];
+		snprintf(storage, sizeof(storage), "%s.ks", chapters[c]);
+		snprintf(script, sizeof(script), "ch/%s", chapters[c]);
+		if (strchr(chapters[c], '/') != NULL || strstr(chapters[c], "..") != NULL) continue;
+		char *ks_text = scenario(storage, context);
+		GsProgram *program = ks_text != NULL ? chapter(script, context) : NULL;
+		KirikiriLabel *labels = NULL;
+		int count = program != NULL ? kirikiri_label_lines(program, ks_text, &labels) : -1;
+		Scenario ks;
+		int have_ks = count > 0 && scenario_read(&ks, ks_text);
+		const TjsValue *marks = tjs_get(system, chapters[c]);
+		ReadRecord *record = read_record(records, &record_count, MAX_RECORDS, script, 0);
+		int *read_here = have_ks ? calloc((size_t)count, sizeof(int)) : NULL;
+		/* read in 3DVN: every line of the label; a label without text of its own: as the
+		   next label that has some */
+		for (int i = count - 1; read_here != NULL && i >= 0; --i) {
+			if (labels[i].first < 0) {
+				read_here[i] = i + 1 < count && read_here[i + 1];
+				continue;
+			}
+			int all = labels[i].lines > 0;
+			for (int pc = labels[i].first; pc < labels[i].end && all; ++pc) {
+				if (gs_say_text(program, pc, NULL, 0) != NULL) all = bit_set(record, pc + 1);
+			}
+			read_here[i] = all;
+		}
+		for (int i = 0; read_here != NULL && i < count; ++i) {
+			char key[80];
+			snprintf(key, sizeof(key), "trail_%s", labels[i].name);
+			int read_there = system_seen(marks, key);
+			if (read_there && !read_here[i] && labels[i].first >= 0) {
+				/* 3DVN marks a line read at the instruction after it */
+				if (record == NULL) record = read_record(records, &record_count, MAX_RECORDS, script, 1);
+				for (int pc = labels[i].first; record != NULL && pc < labels[i].end; ++pc) {
+					if (gs_say_text(program, pc, NULL, 0) != NULL && set_bit(record, pc + 1)) {
+						++out->lines_to_3dvn;
+						reads_changed = 1;
+					}
+				}
+			} else if (read_here[i] && !read_there) {
+				char path[160];
+				snprintf(path, sizeof(path), "%s.%s", chapters[c], key);
+				if (add_flag(add, path)) ++out->labels_to_kirikiri;
+				out->images_to_kirikiri += add_label_images(add, system, &ks, labels[i].line);
+			}
+		}
+		free(read_here);
+		if (have_ks) scenario_free(&ks);
+		free(labels);
+		gs_free(program);
+		free(ks_text);
+	}
+
+	if (globals_changed) {
+		out->globals = malloc((size_t)global_count * (GS_NAME_LEN + 24) + 1);
+		if (out->globals == NULL) goto done;
+		size_t used = 0;
+		out->globals[0] = '\0';
+		for (int i = 0; i < global_count; ++i) {
+			used += (size_t)sprintf(out->globals + used, "%s %ld\n", globals[i].name, globals[i].value);
+		}
+	}
+	if (reads_changed) {
+		size_t total = 0;
+		for (int i = 0; i < record_count; ++i) total += 5 + strlen(records[i].name) + records[i].size;
+		out->reads = malloc(total ? total : 1);
+		if (out->reads == NULL) goto done;
+		for (int i = 0; i < record_count; ++i) {
+			size_t length = strlen(records[i].name);
+			unsigned size = records[i].size;
+			unsigned char *at = out->reads + out->reads_size;
+			at[0] = (unsigned char)length;
+			memcpy(at + 1, records[i].name, length);
+			at[1 + length] = (unsigned char)size;
+			at[2 + length] = (unsigned char)(size >> 8);
+			at[3 + length] = (unsigned char)(size >> 16);
+			at[4 + length] = (unsigned char)(size >> 24);
+			if (size > 0) memcpy(at + 5 + length, records[i].bits, size);
+			out->reads_size += 5 + length + size;
+		}
+	}
+	if (add->count > 0) {
+		out->system = add;
+		add = NULL;
+	}
+	ok = 1;
+done:
+	tjs_free(add);
+	for (int i = 0; records != NULL && i < record_count; ++i) free(records[i].bits);
+	free(records);
+	free(globals);
+	free(endings);
+	free(chapters);
+	if (!ok) kirikiri_shared_free(out);
+	return ok;
+}
+
+void kirikiri_shared_free(KirikiriShared *shared)
+{
+	tjs_free(shared->system);
+	free(shared->globals);
+	free(shared->reads);
+	memset(shared, 0, sizeof(*shared));
 }

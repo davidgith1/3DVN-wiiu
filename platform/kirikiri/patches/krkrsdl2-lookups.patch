@@ -1,0 +1,189 @@
+diff --git a/src/core/base/sdl2/StorageImpl.cpp b/src/core/base/sdl2/StorageImpl.cpp
+--- a/src/core/base/sdl2/StorageImpl.cpp
++++ b/src/core/base/sdl2/StorageImpl.cpp
+@@ -65,12 +65,32 @@
+ #include <string>
+ #include <unordered_map>
+ #include <vector>
++#include <atomic>
++//---------------------------------------------------------------------------
++// 3DVN: lookups answered from the kept listings (patches/krkrsdl2-lookups.patch). Every image
++// the game loads is looked for under several names that are not there (each extension the
++// engine knows, the _p / _m companion images, _on / _over button states) in the game's folder
++// before the archives, and the auto path table is built again from folders the packed game
++// does not have: on Android 11 each of those stat / opendir calls goes through the FUSE file
++// system (on a USB drive: ~2 ms each), ~45 per image, ~100 ms an image. A name missing from a
++// kept listing is now missing without asking the disk, and whether a folder changed is asked
++// at most once a second; files and folders the engine itself creates or removes drop the
++// listing of their folder at once.
++//---------------------------------------------------------------------------
++static int64_t TVP3dvnNowMs()
++{
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++#define TVP3DVN_RECHECK_MS 1000
+ struct tTVP3dvnFolder
+ {
+ 	struct timespec MTime;
+ 	time_t Listed;
+ 	std::unordered_map<std::string, std::string> Names;   // lower case -> as on disk
+ 	std::vector<std::string> Files;   // regular files, in listing order
++	mutable std::atomic<int64_t> Checked{-1};   // TVP3dvnNowMs() when last seen unchanged (-1 never)
+ };
+ static std::mutex TVP3dvnFoldersLock;
+ static std::unordered_map<std::string, std::shared_ptr<const tTVP3dvnFolder> > TVP3dvnFolders;
+@@ -82,6 +102,50 @@
+ 	return r;
+ }
+ 
++static bool TVP3dvnFolderChanged(const std::string &path, const tTVP3dvnFolder &folder);
++
++// the kept listing of a folder, if there is one (not listed here)
++static std::shared_ptr<const tTVP3dvnFolder> TVP3dvnKeptFolder(const std::string &path)
++{
++	std::lock_guard<std::mutex> lock(TVP3dvnFoldersLock);
++	auto i = TVP3dvnFolders.find(path);
++	return i != TVP3dvnFolders.end() ? i->second : nullptr;
++}
++
++// splits "/a/b/c" or "/a/b/c/" into "/a/b/" and "c"; false if there is no parent
++static bool TVP3dvnSplitPath(const std::string &path, std::string &parent, std::string &name)
++{
++	size_t end = path.size();
++	while (end > 1 && path[end - 1] == '/') end--;
++	size_t slash = path.rfind('/', end - 1);
++	if (slash == std::string::npos || slash + 1 >= end) return false;
++	parent = path.substr(0, slash + 1);
++	name = path.substr(slash + 1, end - slash - 1);
++	return name != "." && name != "..";
++}
++
++// true when the kept (and current) listing of the folder of path has no such name, in any
++// case, or a folder on its way is known not to be there: then path does not exist and the disk
++// need not be asked; false when unsure
++static bool TVP3dvnKnownAbsent(const std::string &path)
++{
++	std::string parent, name;
++	if (!TVP3dvnSplitPath(path, parent, name)) return false;
++	auto folder = TVP3dvnKeptFolder(parent);
++	if (!folder) return TVP3dvnKnownAbsent(parent);
++	if (folder->Names.count(TVP3dvnLower(name.c_str()))) return false;
++	return !TVP3dvnFolderChanged(parent, *folder);
++}
++
++// the engine created or removed path: its folder's listing is out of date
++static void TVP3dvnForgetParent(const std::string &path)
++{
++	std::string parent, name;
++	if (!TVP3dvnSplitPath(path, parent, name)) return;
++	std::lock_guard<std::mutex> lock(TVP3dvnFoldersLock);
++	TVP3dvnFolders.erase(parent);
++}
++
+ // the folder's listing (kept, or listed again if again is true); nullptr with errno set when
+ // the folder cannot be listed
+ static std::shared_ptr<const tTVP3dvnFolder> TVP3dvnListFolder(const std::string &path, bool again)
+@@ -95,13 +159,20 @@
+ 			TVP3dvnFolders.erase(i);
+ 		}
+ 	}
++	if (TVP3dvnKnownAbsent(path))
++	{
++		errno = ENOENT;
++		return nullptr;
++	}
+ 	struct stat st;
++	int64_t now = TVP3dvnNowMs();
+ 	DIR *dirp = opendir(path.c_str());
+ 	if (!dirp) return nullptr;
+ 	auto folder = std::make_shared<tTVP3dvnFolder>();
+ 	if (fstat(dirfd(dirp), &st) == 0) folder->MTime = st.st_mtim;
+ 	else folder->MTime.tv_sec = 0, folder->MTime.tv_nsec = 0;
+ 	folder->Listed = time(nullptr);
++	if (folder->MTime.tv_sec != 0 && folder->Listed > folder->MTime.tv_sec + 1) folder->Checked = now;
+ 	struct dirent *entry;
+ 	while ((entry = readdir(dirp)))
+ 	{
+@@ -115,12 +186,18 @@
+ }
+ 
+ // a listing that may no longer be what is in the folder
++// (asked of the disk at most once a second while it has not changed)
+ static bool TVP3dvnFolderChanged(const std::string &path, const tTVP3dvnFolder &folder)
+ {
++	int64_t now = TVP3dvnNowMs();
++	int64_t checked = folder.Checked.load(std::memory_order_relaxed);
++	if (checked >= 0 && now - checked < TVP3DVN_RECHECK_MS) return false;
+ 	struct stat st;
+ 	if (stat(path.c_str(), &st) != 0) return true;
+-	return st.st_mtim.tv_sec != folder.MTime.tv_sec || st.st_mtim.tv_nsec != folder.MTime.tv_nsec ||
++	bool changed = st.st_mtim.tv_sec != folder.MTime.tv_sec || st.st_mtim.tv_nsec != folder.MTime.tv_nsec ||
+ 		folder.Listed <= folder.MTime.tv_sec + 1;
++	if (!changed) folder.Checked.store(now, std::memory_order_relaxed);
++	return changed;
+ }
+ 
+ // the name as it is on disk in that folder ("" if none): kept listings, listed again when the
+@@ -770,6 +847,9 @@
+ #else
+ 		bool res = 0 == remove(filename.c_str());
+ #endif
++#if defined(TVP3DVN_FOLDER_CACHE)
++		TVP3dvnForgetParent(filename);
++#endif
+ 		if (res)
+ 			Application->SyncSavedata();
+ 		return res;
+@@ -797,6 +877,9 @@
+ #else
+ 		bool res = 0==rmdir(filename.c_str());
+ #endif
++#if defined(TVP3DVN_FOLDER_CACHE)
++		TVP3dvnForgetParent(filename);
++#endif
+ 		if (res)
+ 			Application->SyncSavedata();
+ 		return res;
+@@ -861,6 +944,9 @@
+ 		if( sceIoGetstat( filename.c_str(), &st) >= 0)
+ 			if( SCE_S_ISREG(st.st_mode) )
+ #else
++#if defined(TVP3DVN_FOLDER_CACHE)
++		if (TVP3dvnKnownAbsent(filename)) return false;
++#endif
+ 		struct stat st;
+ 		if( stat( filename.c_str(), &st) == 0)
+ 			if( S_ISREG(st.st_mode) )
+@@ -907,6 +993,9 @@
+ 		if( sceIoGetstat( filename.c_str(), &st) >= 0)
+ 			if( SCE_S_ISDIR(st.st_mode) )
+ #else
++#if defined(TVP3DVN_FOLDER_CACHE)
++		if (TVP3dvnKnownAbsent(filename)) return false;
++#endif
+ 		struct stat st;
+ 		if( stat( filename.c_str(), &st) == 0)
+ 			if( S_ISDIR(st.st_mode) )
+@@ -1008,6 +1097,9 @@
+ #else
+ 		res = mkdir( filename.c_str(), 0777 );
+ #endif
++#if defined(TVP3DVN_FOLDER_CACHE)
++		TVP3dvnForgetParent(filename);
++#endif
+ 	}
+ 	return 0 == res;
+ #endif
+@@ -1084,6 +1176,10 @@
+ 		TVPThrowExceptionMessage(TVPCannotOpenStorage, origname);
+ 	}
+ 
++#if defined(TVP3DVN_FOLDER_CACHE)
++	if (access == TJS_BS_WRITE || access == TJS_BS_APPEND) TVP3dvnForgetParent(filename);
++#endif
++
+ 	if (access == TJS_BS_APPEND) // move the file pointer to last
+ 	{
+ 		SetEndOfStorage();

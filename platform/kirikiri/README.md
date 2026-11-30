@@ -801,3 +801,49 @@ page: 137.7 / 72.7 / 45.4 / 59.1 / 123.3 ms before, 28.2 / 20.3 ms and the rest 
 after (screenshots pixel-identical where the text is). Measure: `KRKR_PROF=1
 KRKR_PROF_SLOW=8`, the `prof slow` lines of the click passes (`events=`: script, the wrapping
 included).
+
+## Start-up on slow storage (the notice screen)
+
+G-Senjou's black "This is a work of fiction" notice stays while `first.ks` `@call`s ~20 system
+scripts; `staffroll.ks *staffroll_skip` loads 64 menu images in one pass. On the Shield (release
+b7f8535, packed game on the USB drive) that pass took 8.0 s, of which 6.5 s image loads at
+~100 ms each whatever their size, and 7.0 s went by before the first frame. The cause was not
+decoding but file-system calls: Android 11 puts app storage behind FUSE (~2-3 ms a call there),
+and the engine made ~45 per image:
+
+- every image is looked for under ~20 names that are not there (each extension the engine knows,
+  `_p` / `_m` companion images, `_on` / `_over` button states) in the game folder before the
+  auto path table: a `stat` of the name plus a `stat` of the folder (is the kept listing current?);
+- the auto path table was rebuilt 15 times at start, listing ~50 folders the packed game lacks
+  (`opendir` each time) and going through all 23,548 archive names again each time;
+- an archive member's reads came with ~200 seeks to where the file already was.
+
+Fixes (each its own patch, same behaviour; screenshots of title, load, config, first page, save
+and a saved slot identical before/after, the auto path table checked equal to a full rebuild):
+
+| patch | what |
+|---|---|
+| `krkrsdl2-lookups.patch` | a name missing from a kept folder listing (or under a folder known missing) is missing without a system call; whether a folder changed is asked at most once a second; files and folders the engine writes, removes or creates drop their folder's listing |
+| `krkrsdl2-filepos.patch` | a file read from knows its position: seeks to it are not system calls |
+| `krkrz-autopath.patch` | auto paths added (or added again) extend the table instead of rebuilding it, after checking that its folders list the same files |
+| `krkrsdl2-tlg.patch` + `src/Tlg3dvn.cpp` | TLG5 (all of G-Senjou's images) without SSE2: LZSS 8 literals / 8 match bytes at a time, NEON colour composing; same bytes (`test/tlg_test.sh` on random data and the game's images, x86-64 / arm64 / armv7 under qemu: menu images decompress 314 -> 204 ms, compose 199 -> 120 ms in qemu arm64) |
+
+Measured on the PC, packed game, ARM code path (`-cpusse2=no -cpusse=no -cpummx=no
+-cpussse3=no`), with `tests/slowfs/slowfs.c` (LD_PRELOAD: 2.5 ms per `stat` / `open` /
+`opendir` on the game's paths; with it the old engine matches the Shield: 6.0 s to `first.ks`,
+8.2 s of notice work):
+
+| | before | after |
+|---|---|---|
+| system calls on game paths, start to `first.ks` (strace) | 1,276 stat + 921 open | 86 + ~130 |
+| system calls, notice screen's work | 3,077 stat, 13,971 lseek | 4 stat, 682 lseek |
+| slow storage model: engine start -> `first.ks` | 5.95 s | 0.68 s |
+| slow storage model: notice screen's work | 8.19 s | 0.23 s |
+| main thread CPU (perf), start -> `first.ks` | 207 ms | 165 ms |
+| main thread CPU (perf), notice screen's work | 72 ms | 63 ms |
+
+What is left of the notice's work is CPU: TJS compiling the plugins' `[iscript]` blocks (~30 %),
+image decoding (~20 %), running the scripts. Kirikiri Z's TJS bytecode cannot cache those as
+is: its exporter writes object constants (RegExp literals, constant arrays / dictionaries) as
+null. Shield estimate (CPU ~10x the PC): notice ~1 s instead of 8 s, ~2 s to the first frame
+instead of 7 s; to be measured with `tests/profile_android.sh`.

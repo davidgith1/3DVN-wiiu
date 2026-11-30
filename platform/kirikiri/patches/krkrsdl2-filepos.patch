@@ -1,0 +1,57 @@
+diff --git a/src/core/base/sdl2/StorageImpl.h b/src/core/base/sdl2/StorageImpl.h
+--- a/src/core/base/sdl2/StorageImpl.h
++++ b/src/core/base/sdl2/StorageImpl.h
+@@ -215,6 +215,8 @@
+ private:
+ 	SDL_RWops * io_handle;
+ 	bool written;
++	bool read_only;
++	Sint64 known_pos;   // 3DVN: the position of a stream opened for reading (-1 unknown)
+ 
+ public:
+ 	tTVPLocalFileStream(const ttstr &origname, const ttstr & localname,
+diff --git a/src/core/base/sdl2/StorageImpl.cpp b/src/core/base/sdl2/StorageImpl.cpp
+--- a/src/core/base/sdl2/StorageImpl.cpp
++++ b/src/core/base/sdl2/StorageImpl.cpp
+@@ -1133,6 +1133,8 @@
+ 	tjs_uint32 access = flag & TJS_BS_ACCESS_MASK;
+ 	io_handle = NULL;
+ 	written = false;
++	known_pos = -1;
++	read_only = (flag & TJS_BS_ACCESS_MASK) == TJS_BS_READ;
+ 	const char* mode = "rb";
+ 	switch(access)
+ 	{
+@@ -1219,23 +1221,32 @@
+ 	default:				dwmm = RW_SEEK_SET;	break; // may be enough
+ 	}
+ 
++	// 3DVN: a stream read from (an archive) is set to the position it is at before nearly every
++	// read (~200 seeks for an image, most to where it is): each was a seek system call, and on
++	// Android's stdio one that also dropped the read buffer. Those are answered here.
++	if (known_pos >= 0 && ((dwmm == RW_SEEK_SET && offset == known_pos) || (dwmm == RW_SEEK_CUR && offset == 0)))
++		return (tjs_uint64)known_pos;
+ 	Sint64 low = SDL_RWseek(io_handle, offset, dwmm);
+ 	if (low < 0)
+ 	{
++		known_pos = -1;
+ 		TVPThrowExceptionMessage(TVPSeekError);
+ 	}
++	if (read_only) known_pos = low;
+ 	return (tjs_uint64)low;
+ }
+ //---------------------------------------------------------------------------
+ tjs_uint TJS_INTF_METHOD tTVPLocalFileStream::Read(void *buffer, tjs_uint read_size)
+ {
+ 	size_t ret = SDL_RWread(io_handle, buffer, 1, read_size);
++	if (known_pos >= 0) known_pos = ret == read_size ? known_pos + (Sint64)ret : -1;
+ 	return (tjs_uint)ret;
+ }
+ //---------------------------------------------------------------------------
+ tjs_uint TJS_INTF_METHOD tTVPLocalFileStream::Write(const void *buffer, tjs_uint write_size)
+ {
+ 	written = true;
++	known_pos = -1;
+ 	size_t ret = SDL_RWwrite(io_handle, buffer, 1, write_size);
+ 	return (tjs_uint)ret;
+ }

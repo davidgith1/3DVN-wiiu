@@ -1,0 +1,109 @@
+diff --git a/base/StorageIntf.cpp b/base/StorageIntf.cpp
+--- a/base/StorageIntf.cpp
++++ b/base/StorageIntf.cpp
+@@ -1044,12 +1044,23 @@
+ tTJSHashTable<ttstr, tTVPFileInfo, tTJSHashFunc<ttstr>, TVP_AUTO_PATH_HASH_SIZE>
+ 	TVPAutoPathTable;
+ bool AutoPathTableInit = false;
++// 3DVN: the table is built again only from the paths added since it was last built, when the
++// paths it was built from are all still there in the same order and their folders list the same
++// files (archives do not change): the result is the table a full rebuild makes. G-Senjou adds its
++// ~50 auto paths a few at a time while it starts, and each full rebuild went through the names
++// of all its archives again (23,548): ~110 ms of the ~260 ms the PC takes to start the game,
++// several times that on ARM.
++static size_t TVPAutoPathBuilt = 0;   // TVPAutoPathList entries the table has (0: none)
++static tjs_uint TVPAutoPathBuiltTotal = 0;   // files found in them
++static std::vector<std::set<ttstr> > TVPAutoPathBuiltFolders;   // their folder listings (archives: empty)
+ //---------------------------------------------------------------------------
+ static void TVPClearAutoPathCache()
+ {
+ 	TVPAutoPathCache.Clear();
+ 	TVPAutoPathTable.Clear();
+ 	AutoPathTableInit = false;
++	TVPAutoPathBuilt = 0;
++	TVPAutoPathBuiltFolders.clear();
+ }
+ //---------------------------------------------------------------------------
+ struct tTVPClearAutoPathCacheCallback : public tTVPCompactEventCallbackIntf
+@@ -1081,6 +1092,16 @@
+ 	if(i == TVPAutoPathList.end())
+ 		TVPAutoPathList.push_back(normalized);
+ 
++	if(TVPAutoPathBuilt)
++	{
++		// 3DVN: the paths the table has are still the first ones in the list (paths are only
++		// appended here): the table is kept, and the files of the paths added since are added
++		// to it when it is needed (its folders listed again first, as a rebuild would)
++		TVPAutoPathCache.Clear();
++		AutoPathTableInit = false;
++		return;
++	}
++
+ 	TVPClearAutoPathCache();
+ }
+ //---------------------------------------------------------------------------
+@@ -1111,18 +1132,43 @@
+ 
+ 	tTJSCriticalSectionHolder cs_holder(TVPCreateStreamCS);
+ 
+-	TVPAutoPathTable.Clear();
++	// 3DVN: from the first path the table does not have yet, if the folders it has are the same
++	size_t first = TVPAutoPathBuilt;
++	if(first > TVPAutoPathList.size() || first != TVPAutoPathBuiltFolders.size()) first = 0;
++	for(size_t k = 0; k < first; k++)
++	{
++		const ttstr & path = TVPAutoPathList[k];
++		if(TJS_strchr(path.c_str(), TVPArchiveDelimiter)) continue;
++		class tSetLister : public iTVPStorageLister
++		{
++		public:
++			std::set<ttstr> list;
++			void TJS_INTF_METHOD Add(const ttstr &file) { list.insert(file); }
++		} again;
++		TVPStorageMediaManager.GetListAt(path, &again);
++		if(again.list != TVPAutoPathBuiltFolders[k]) { first = 0; break; }
++	}
++	tjs_uint totalcount = 0;
++	if(first == 0)
++	{
++		TVPAutoPathTable.Clear();
++		TVPAutoPathBuiltFolders.clear();
++	}
++	else
++	{
++		totalcount = TVPAutoPathBuiltTotal;
++	}
++	TVPAutoPathBuilt = 0;   // (until this rebuild is through)
+ 
+ 	tjs_uint64 tick = TVPGetTickCount();
+  	TVPAddLog( (const tjs_char*)TVPInfoRebuildingAutoPath );
+ 
+-	tjs_uint totalcount = 0;
+-
+ 	std::vector<ttstr>::iterator it;
+-	for(it = TVPAutoPathList.begin(); it != TVPAutoPathList.end(); it++)
++	for(it = TVPAutoPathList.begin() + first; it != TVPAutoPathList.end(); it++)
+ 	{
+ 		const ttstr & path = *it;
+ 		tjs_uint count = 0;
++		TVPAutoPathBuiltFolders.push_back(std::set<ttstr>());
+ 
+ 		const tjs_char * sharp_pos = TJS_strchr(path.c_str(), TVPArchiveDelimiter);
+ 		if(sharp_pos)
+@@ -1198,6 +1244,7 @@
+ 				}
+ 			} lister;
+ 			TVPStorageMediaManager.GetListAt(path, &lister);
++			TVPAutoPathBuiltFolders.back() = lister.list;
+ 
+ 			if( !TVPIgnoreFileProperty )
+ 			{
+@@ -1243,6 +1290,8 @@
+ 			TJS_W(" (") + ttstr((tjs_int)(endtick - tick)) + TJS_W("ms)"));
+ 
+ 	AutoPathTableInit = true;
++	TVPAutoPathBuilt = TVPAutoPathList.size();
++	TVPAutoPathBuiltTotal = totalcount;
+ 
+ 	return totalcount;
+ }

@@ -720,5 +720,20 @@ code but 3DVN's own -O0 (the NDK's Debug flags have no -O): `app/jni/CMakeLists.
 Where G-Senjou's engine time goes (PC, C routines forced with `-cpusse2=no`, perf, 3 minutes
 of play at 2560x1440 with hi-res text): crossfade 12 %, alpha blend 10 + 3 %, add-alpha
 10 + 5 %, rule transitions 2-3 %, bilinear stretch 0.7 %; besides drawing:
-`tFreeTypeFace::EnsureGlyphMetricsCache` 11 % and `TJS_strcpy_maxlen` / `TJS_strlen` 9 %
-(font set-up while text is drawn, not yet looked into).
+`tFreeTypeFace::EnsureGlyphMetricsCache` 11 % and `TJS_strcpy_maxlen` / `TJS_strlen` 9 %.
+Both are fixed, and they were most of the delay of a click that shows the rest of a page:
+
+- `patches/kagparser.patch`: G-Senjou's English word wrapping (`MainWindow.tjs`) reads
+  `conductor.curLineStr[i]` for every character of the scenario line for every character it
+  shows, and KAGParser copied the whole line (up to ~650 characters) on every read: showing a
+  page was cubic in its length (the string copies). The getter now returns one string per line.
+- `patches/krkrz-fontcache.patch`: the game switches between two font names for every
+  character, and each switch made a new FreeType face, which filled a 65,535-entry metrics
+  table (~6.5 MB) per height. The rasterizer now keeps the faces of the last 8 fonts, skips
+  applying a font a bitmap already has, and builds the metrics in pages of 256 characters.
+
+A click while text types, PC with the C routines, 4K, the passes that draw the rest of the
+page: 137.7 / 72.7 / 45.4 / 59.1 / 123.3 ms before, 28.2 / 20.3 ms and the rest under 15 ms
+after (screenshots pixel-identical where the text is). Measure: `KRKR_PROF=1
+KRKR_PROF_SLOW=8`, the `prof slow` lines of the click passes (`events=`: script, the wrapping
+included).

@@ -126,7 +126,7 @@ index 73d3aee..52ac172 100644
  #if 0
  #ifdef _DEBUG
 diff --git a/src/core/sdl2/SDLApplication.cpp b/src/core/sdl2/SDLApplication.cpp
-index 5c16a31..059ef53 100644
+index 5c16a31..c41b357 100644
 --- a/src/core/sdl2/SDLApplication.cpp
 +++ b/src/core/sdl2/SDLApplication.cpp
 @@ -43,6 +43,7 @@
@@ -172,7 +172,37 @@ index 5c16a31..059ef53 100644
  #if defined(__linux__)
  // By specification of SDL_RenderPresent, the backbuffer should be
  // considered invalidated after each call. This is required for
-@@ -1719,6 +1748,29 @@ void TVPWindowWindow::TickBeat()
+@@ -508,6 +537,7 @@ protected:
+ 	bool isVisible = true;
+ 	bool visibilityHasInitialized = false;
+ 	bool needsGraphicUpdate = false;
++	Uint32 presentAgainUntil = 0;   // 3DVN: see SetVisible
+ 	bool isBeingDeleted = false;
+ 	bool cursorTemporaryHidden = false;
+ 	char *imeCompositionStr;
+@@ -1249,6 +1279,9 @@ void TVPWindowWindow::SetVisible(bool visible)
+ 		if (visible)
+ 		{
+ 			SDL_ShowWindow(this->window);
++			// 3DVN: a window's first frame can be presented before it is on screen and is lost
++			// (dialogs stayed black until something in them changed): present it again for a moment
++			this->presentAgainUntil = SDL_GetTicks() + 500;
+ 		}
+ 		else
+ 		{
+@@ -1681,6 +1714,11 @@ void TVPWindowWindow::TickBeat()
+ 		this->visibilityHasInitialized = true;
+ 		this->SetVisible(this->isVisible);
+ 	}
++	if (this->presentAgainUntil && this->bitmapCompletion)   // 3DVN: see SetVisible
++	{
++		if (SDL_TICKS_PASSED(SDL_GetTicks(), this->presentAgainUntil)) this->presentAgainUntil = 0;
++		else if (!this->bitmapCompletion->update_rect.is_empty()) this->needsGraphicUpdate = true;
++	}
+ 	if (this->needsGraphicUpdate)
+ 	{
+ 		if (this->bitmapCompletion)
+@@ -1719,6 +1757,29 @@ void TVPWindowWindow::TickBeat()
  						}
  						SDL_UpdateTexture(this->texture, &rect, this->surface->pixels, this->surface->pitch);
  					}
@@ -202,7 +232,7 @@ index 5c16a31..059ef53 100644
  #if defined(KRKRSDL2_ENABLE_ZOOM)
  					SDL_Rect destrect;
  					destrect.x = this->LastSentDrawDeviceDestRect.left;
-@@ -1755,6 +1807,8 @@ void TVPWindowWindow::TickBeat()
+@@ -1755,6 +1816,8 @@ void TVPWindowWindow::TickBeat()
  			}
  			else if (this->window && this->surface)
  			{

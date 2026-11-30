@@ -175,6 +175,7 @@ struct tTVP3dvnHires::Impl
 {
 	static bool Verify(tTJSNI_BaseLayer *l, LayerRuns &lr);
 	static bool AnyTransition(tTJSNI_BaseLayer *l);
+	static void Above(tTJSNI_BaseLayer *l, tjs_uint order, const tTVPRect &area, tTVPRect &r);
 	static void Tint(tTJSNI_BaseLayer *dest, tjs_int dx, tjs_int dy, const tTVPBaseBitmap *src,
 		const tTVPRect &rect, tTVPBBBltMethod met, tjs_int opa, bool hda);
 	static bool Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surface *surf, bool *full);
@@ -474,6 +475,32 @@ void DumpPPM(const char *name, const tjs_uint32 *px, tjs_int w, tjs_int h, tjs_i
 	fclose(f);
 }
 
+// A string of several characters (G-Senjou's history draws whole lines) drawn at the screen's
+// scale one character at a time, each where the game's font put it (times the scale): the
+// screen-size font's advances add up differently (the game-size ones are whole pixels each), so
+// the line drifted away from the game's text, and the mask (which follows the game's text) cut
+// pieces out of its letters
+void DrawSpaced(tTVPBaseBitmap &hb, const Item &it, double s, tjs_int cx0, tjs_int cy0, tjs_int cw, tjs_int ch)
+{
+	static tTVPBaseBitmap *measure = nullptr;   // the game's font, for the advances
+	if (!measure) measure = new tTVPBaseBitmap(8, 8, 32);
+	measure->SetFont(it.font);
+	tTVPFont f = it.font;
+	f.Height = (tjs_int)std::lround(f.Height * s);
+	hb.SetFont(f);
+	tjs_int adv = 0;
+	for (const tjs_char *p = it.text.c_str(); *p; p++)
+	{
+		ttstr one(p, 1);
+		hb.DrawText(tTVPRect(0, 0, cw, ch),
+			(tjs_int)std::lround((it.x + adv) * s) - cx0, (tjs_int)std::lround(it.y * s) - cy0, one,
+			it.color, it.tmet, it.opa, false, it.aa, it.shlevel, it.shcolor,
+			(tjs_int)std::lround(it.shwidth * s), (tjs_int)std::lround(it.shofsx * s),
+			(tjs_int)std::lround(it.shofsy * s), nullptr);
+		adv += measure->GetTextWidth(one);
+	}
+}
+
 void RenderRun(Run &r, double s)
 {
 	if (r.cscale == s && !r.cpix.empty()) return;
@@ -512,6 +539,7 @@ void RenderRun(Run &r, double s)
 			hb.Blt(x0, y0, &sb, tTVPRect(0, 0, x1 - x0, y1 - y0), it.met, it.opa, it.hda);
 			continue;
 		}
+		if (it.text.GetLen() > 1) { DrawSpaced(hb, it, s, r.cx0, r.cy0, r.cw, r.ch); continue; }
 		tTVPFont f = it.font;
 		f.Height = (tjs_int)std::lround(f.Height * s);
 		hb.SetFont(f);
@@ -542,6 +570,36 @@ bool tTVP3dvnHires::Impl::AnyTransition(tTJSNI_BaseLayer *l)
 	for (tjs_uint i = 0; i < n; i++)
 		if (AnyTransition(l->GetChildren(i))) return true;
 	return false;
+}
+
+// The part of "area" (primary coordinates) under visible layers drawn after the one at "order"
+// (menus, dialogs, a fading screen, the layer's own children), united into "r"
+void tTVP3dvnHires::Impl::Above(tTJSNI_BaseLayer *l, tjs_uint order, const tTVPRect &area, tTVPRect &r)
+{
+	if (!l->Visible) return;
+	if (l->GetOverallOrderIndex() > order)
+	{
+		tjs_int x = 0, y = 0;
+		l->ToPrimaryCoordinates(x, y);
+		tTVPRect lr(x, y, x + l->Rect.get_width(), y + l->Rect.get_height()), o;
+		if (TVPIntersectRect(&o, lr, area)) Unite(r, o);
+	}
+	tjs_uint n = l->GetCount();
+	for (tjs_uint i = 0; i < n; i++) Above(l->GetChildren(i), order, area, r);
+}
+
+// the colour a text layer's text box is filled with to see where it shows through (W)
+static tjs_uint32 MarkColour(size_t i)
+{
+	return 0xff000000 | (tjs_uint32)((0x11 + i * 0x35) & 0xff) << 16 | (tjs_uint32)((0xd3 - i * 0x1d) & 0xff) << 8
+		| (tjs_uint32)((0x6b + i * 0x47) & 0xff);
+}
+
+static bool Near(tjs_uint32 a, tjs_uint32 b)
+{
+	for (int sh = 0; sh < 24; sh += 8)
+		if (std::abs((int)((a >> sh) & 0xff) - (int)((b >> sh) & 0xff)) > 3) return false;
+	return true;
 }
 
 bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surface *surf, bool *full)
@@ -677,6 +735,76 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	for (size_t i = 0; i < shown.size(); i++)
 		WritePatch(shown[i].layer->MainImage, Layers[shown[i].layer].ubox, saved[i]);
 
+	// 1b. W: where layers above a text layer overlap its text (R), the screen composed again with
+	// each text layer's text box filled with its own colour: where that colour comes out unchanged
+	// the text is uncovered; elsewhere in R a menu, dialog or fading screen is over it (maybe
+	// translucent: F still differs from G there) and the game's own pixels are shown, no overlay.
+	// wl[i] is the layer of colour i; wid: per pixel of U the uncovered layer's index, 0xff for
+	// "outside R" (nothing above), 0xfe for covered.
+	std::vector<tTJSNI_BaseLayer *> wl;
+	tTVPRect R(0, 0, 0, 0);
+	for (size_t i = 0; i < shown.size(); i++)
+	{
+		wl.push_back(shown[i].layer);
+		tTVPRect ub = Layers[shown[i].layer].ubox;
+		ub.add_offsets(shown[i].ax, shown[i].ay);
+		if (TVPIntersectRect(&ub, ub, shown[i].clip) && TVPIntersectRect(&ub, ub, U))
+			Above(primary, shown[i].order, ub, R);
+	}
+	std::vector<unsigned char> wid((size_t)U.get_width() * U.get_height(), 0xff);
+	if (!R.is_empty() && wl.size() < 0xfe)
+	{
+		static tTVPBaseBitmap *W = nullptr;
+		if (!W || (tjs_int)W->GetWidth() != lw || (tjs_int)W->GetHeight() != lh)
+		{
+			delete W;
+			W = new tTVPBaseBitmap(lw, lh, 32);
+		}
+		for (size_t i = 0; i < shown.size(); i++)
+		{
+			LayerRuns &lr = Layers[shown[i].layer];
+			std::vector<tjs_uint32> fill(lr.textfree.size(), MarkColour(i));
+			WritePatch(shown[i].layer->MainImage, lr.ubox, fill);
+		}
+		try
+		{
+			tGDrawable d(W);
+			tTVPComplexRect region;
+			region.Or(R);
+			primary->InternalComplete2(region, &d);
+		}
+		catch (...)
+		{
+			for (size_t i = 0; i < shown.size(); i++)
+				WritePatch(shown[i].layer->MainImage, Layers[shown[i].layer].ubox, saved[i]);
+			throw;
+		}
+		for (size_t i = 0; i < shown.size(); i++)
+			WritePatch(shown[i].layer->MainImage, Layers[shown[i].layer].ubox, saved[i]);
+		tjs_int uw0 = U.get_width();
+		for (tjs_int y = R.top; y < R.bottom; y++)
+		{
+			const tjs_uint32 *w = (const tjs_uint32 *)W->GetScanLine(y);
+			for (tjs_int x = R.left; x < R.right; x++)
+			{
+				unsigned char k = 0xfe;
+				for (size_t i = 0; i < wl.size(); i++)
+					if (Near(w[x], MarkColour(i))) { k = (unsigned char)i; break; }
+				wid[(size_t)(y - U.top) * uw0 + (x - U.left)] = k;
+			}
+		}
+	}
+	if (getenv("KRKR_HIRES_DEBUG"))
+	{
+		static std::string last;
+		size_t cov = 0;
+		for (unsigned char k : wid) cov += k == 0xfe;
+		char b[160];
+		snprintf(b, sizeof b, "(3DVN) hires text: above the text %d,%d-%d,%d, covered %u px\n",
+			(int)R.left, (int)R.top, (int)R.right, (int)R.bottom, (unsigned)cov);
+		if (last != b) { fputs(b, stderr); last = b; }
+	}
+
 	// debug: G may differ from the frame only where a run changed pixels (dilated by 2)
 	if (getenv("KRKR_HIRES_DUMP"))
 	{
@@ -778,6 +906,13 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		std::vector<tjs_uint32> rows((size_t)uw * uh);
 		for (tjs_int y = 0; y < uh; y++)
 			memcpy(&rows[(size_t)y * uw], (const tjs_uint32 *)G->GetScanLine(U.top + y) + U.left, uw * 4);
+		if (!R.is_empty())   // covered text: the game's pixels
+			for (tjs_int y = R.top - U.top; y < R.bottom - U.top; y++)
+			{
+				const tjs_uint32 *f = (const tjs_uint32 *)((const Uint8 *)surf->pixels + (U.top + y) * surf->pitch) + U.left;
+				for (tjs_int x = R.left - U.left; x < R.right - U.left; x++)
+					if (wid[(size_t)y * uw + x] == 0xfe) rows[(size_t)y * uw + x] = f[x];
+			}
 		SDL_Rect r = { U.left, U.top, uw, uh };
 		SDL_UpdateTexture(tex, &r, rows.data(), uw * 4);
 		PrevU = U;
@@ -807,6 +942,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 	std::sort(shown.begin(), shown.end(), [](const Shown &a, const Shown &b) { return a.order < b.order; });
 	for (const Shown &sh : shown)
 	{
+		unsigned char me = (unsigned char)(std::find(wl.begin(), wl.end(), sh.layer) - wl.begin());
 		for (Run &r : Layers[sh.layer].runs)
 		{
 			tTVPRect ar = r.box;
@@ -832,6 +968,8 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 				{
 					tjs_int lx = (tjs_int)(X / s) - U.left;
 					if (lx < 0 || lx >= uw || !mask[(size_t)ly * uw + lx]) continue;
+					unsigned char wk = wid[(size_t)ly * uw + lx];
+					if (wk != 0xff && wk != me) continue;   // covered (1b)
 					tjs_uint32 c = src[X - bx];
 					tjs_uint32 a = (c >> 24) * sh.opacity / 255;
 					if (!a) continue;

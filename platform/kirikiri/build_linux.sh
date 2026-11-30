@@ -33,6 +33,7 @@ git -C "$SRC" apply "$HERE/patches/krkrsdl2.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-audio.patch"   # sound: lock order (deadlock)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-pilerect.patch"   # Layer.pileRect/blendRect
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontcache.patch"   # fonts: faces kept, metrics in pages
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
 # log switch and frame profiler (src/Profile3dvn.cpp; KRKR_LOG / KRKR_PROF, -krkrlog / -krkrprof)
@@ -51,6 +52,8 @@ if [ ! -d "$OUT/KAGParser/.git" ]; then
 	git clone -q https://github.com/krkrsdl2/KAGParser.git "$OUT/KAGParser"
 	git -C "$OUT/KAGParser" checkout -q "$KAGPARSER_COMMIT"
 fi
+git -C "$OUT/KAGParser" checkout -q -- .
+git -C "$OUT/KAGParser" apply "$HERE/patches/kagparser.patch"   # curLineStr not copied each read
 grep -q "<cstring>" "$OUT/KAGParser/KAGParser.h" || sed -i 's/#include <vector>/#include <vector>\n#include <cstring>/' "$OUT/KAGParser/KAGParser.h"
 
 # --sources: stop here, with the plugin stub made on this machine (needs python3): what the

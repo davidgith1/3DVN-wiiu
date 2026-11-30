@@ -1,0 +1,192 @@
+diff --git a/visual/FreeType.cpp b/visual/FreeType.cpp
+index 33529dc..2d4edbf 100644
+--- a/visual/FreeType.cpp
++++ b/visual/FreeType.cpp
+@@ -869,12 +869,10 @@ tFreeTypeFace::tFreeTypeFace(const std::vector<tjs_string> &fontname, tjs_uint32
+  */
+ tFreeTypeFace::~tFreeTypeFace()
+ {
+-	GlyphMetricsCacheEntry * entry;
+ 	GlyphMetricsCacheForHeightHash::tIterator i;
+ 	for(i = GlyphMetricsCacheForHeight.GetFirst(); !i.IsNull(); i++)
+ 	{
+-		entry = i.GetValue();
+-		delete[] entry;
++		delete i.GetValue();   // 3DVN: (pages)
+ 	}
+ }
+ //---------------------------------------------------------------------------
+@@ -1263,15 +1261,11 @@ tjs_int tFreeTypeFace::LoadGlyphSlotFromCharcode(tjs_char code)
+ 
+ void tFreeTypeFace::EnsureGlyphMetricsCache(tjs_char code)
+ {
+-	GlyphMetricsCacheEntry **CurrentGlyphMetricsCache = GlyphMetricsCacheForHeight.Find(Height);
++	GlyphMetricsCachePages **CurrentGlyphMetricsCache = GlyphMetricsCacheForHeight.Find(Height);
+ 	if (CurrentGlyphMetricsCache == NULL)
+ 	{
+-		GlyphMetricsCache = new GlyphMetricsCacheEntry[0xffff];
+-		GlyphMetricsCacheForHeight.Add(Height, GlyphMetricsCache);
+-		for (tjs_int i = 0; i < 0xffff; i += 1)
+-		{
+-			GlyphMetricsCache[i].index = -1024;
+-		}
++		GlyphMetricsCache = new GlyphMetricsCachePages;   // 3DVN: pages, made as used
++		GlyphMetricsCacheForHeight.Add(Height, GlyphMetricsCache.P);
+ 	}
+ 	else
+ 	{
+diff --git a/visual/FreeTypeFontRasterizer.cpp b/visual/FreeTypeFontRasterizer.cpp
+index e811238..6b24fa7 100644
+--- a/visual/FreeTypeFontRasterizer.cpp
++++ b/visual/FreeTypeFontRasterizer.cpp
+@@ -20,8 +20,7 @@ FreeTypeFontRasterizer::FreeTypeFontRasterizer() : RefCount(0), Face(NULL), Last
+ 	AddRef();
+ }
+ FreeTypeFontRasterizer::~FreeTypeFontRasterizer() {
+-	if( Face ) delete Face;
+-	Face = NULL;
++	ForgetFaces3dvn();
+ 	TVPUninitializeFreeFont();
+ }
+ void FreeTypeFontRasterizer::AddRef() {
+@@ -32,21 +31,64 @@ void FreeTypeFontRasterizer::Release() {
+ 	RefCount--;
+ 	LastBitmap = NULL;
+ 	if( RefCount == 0 ) {
+-		if( Face ) delete Face;
+-		Face = NULL;
++		ForgetFaces3dvn();
+ 
+ 		delete this;
+ 	}
+ }
+ //---------------------------------------------------------------------------
+ void FreeTypeFontRasterizer::ApplyFont( class tTVPNativeBaseBitmap *bmp, bool force ) {
++	if( Face && bmp->GetFont() == CurrentFont ) { LastBitmap = bmp; return; }   // 3DVN: the face is set
+ 	if( bmp != LastBitmap || force ) {
+ 		ApplyFont( bmp->GetFont() );
+ 		LastBitmap = bmp;
+ 	}
+ }
+ //---------------------------------------------------------------------------
++// 3DVN: a kept face for the font's name and style, else a new one (kept)
+ void FreeTypeFontRasterizer::ApplyFont( const tTVPFont& font ) {
++	const tjs_uint32 style = TVP_TF_ITALIC | TVP_TF_BOLD | TVP_TF_FONTFILE;
++	for( size_t i = 0; i < Kept.size(); i++ ) {
++		if( Kept[i].Name == font.Face && Kept[i].Flags == ( font.Flags & style ) ) {
++			CurrentFont = font;
++			Face = Kept[i].Face;
++			Face->SetHeight( font.Height < 0 ? -font.Height : font.Height );
++			const tjs_uint32 opts[] = { TVP_TF_ITALIC, TVP_TF_BOLD, TVP_TF_UNDERLINE, TVP_TF_STRIKEOUT };
++			for( tjs_uint32 o : opts ) {
++				if( font.Flags & o ) Face->SetOption( o ); else Face->ClearOption( o );
++			}
++			LastBitmap = NULL;
++			return;
++		}
++	}
++	tFreeTypeFace *was = Face;
++	ApplyNewFont3dvn( font );
++	if( Kept.size() >= 8 ) {   // the oldest goes (unless another name has its face)
++		tFreeTypeFace *f = Kept[0].Face;
++		Kept.erase( Kept.begin() );
++		bool used = f == Face;
++		for( auto &k : Kept ) used = used || k.Face == f;
++		if( !used ) delete f;
++	}
++	Kept.push_back( Kept3dvn{ font.Face, font.Flags & style, Face } );
++	if( was && was != Face ) {   // a face no longer kept (gone from the list while in use)
++		bool kept = false;
++		for( auto &k : Kept ) kept = kept || k.Face == was;
++		if( !kept ) delete was;
++	}
++}
++void FreeTypeFontRasterizer::ForgetFaces3dvn() {
++	for( size_t i = 0; i < Kept.size(); i++ ) {
++		bool later = false;
++		for( size_t j = i + 1; j < Kept.size(); j++ ) later = later || Kept[j].Face == Kept[i].Face;
++		if( !later && Kept[i].Face != Face ) delete Kept[i].Face;
++	}
++	Kept.clear();
++	if( Face ) delete Face;
++	Face = NULL;
++	LastBitmap = NULL;
++}
++void FreeTypeFontRasterizer::ApplyNewFont3dvn( const tTVPFont& font ) {
+ 	CurrentFont = font;
+ 	std::vector<tjs_string> faces;
+ 	tjs_string face = font.Face.AsStdString();
+@@ -82,8 +124,7 @@ void FreeTypeFontRasterizer::ApplyFont( const tTVPFont& font ) {
+ 	bool recreate = false;
+ 	if( Face ) {
+ 		if( Face->GetFontName() != faces[0] || Face->GetOption(TVP_TF_ITALIC) != !!(font.Flags & TVP_TF_ITALIC) || Face->GetOption(TVP_TF_BOLD) != !!(font.Flags & TVP_TF_BOLD)) {
+-			delete Face;
+-			Face = NULL;
++			// 3DVN: the old face stays (kept, see ApplyFont)
+ 			Face = new tFreeTypeFace( faces, opt );
+ 			recreate = true;
+ 		}
+@@ -222,6 +263,7 @@ void FreeTypeFontRasterizer::GetGlyphDrawRect( const ttstr & text, tTVPRect& are
+ //---------------------------------------------------------------------------
+ extern bool TVPAddFontToFreeType( const ttstr& storage, std::vector<tjs_string>* faces );
+ bool FreeTypeFontRasterizer::AddFont( const ttstr& storage, std::vector<tjs_string>* faces ) {
++	ForgetFaces3dvn();   // 3DVN: names may find other fonts now
+ 	return TVPAddFontToFreeType( storage, faces );
+ }
+ //---------------------------------------------------------------------------
+diff --git a/visual/FreeTypeFontRasterizer.h b/visual/FreeTypeFontRasterizer.h
+index 9182f86..2f19558 100644
+--- a/visual/FreeTypeFontRasterizer.h
++++ b/visual/FreeTypeFontRasterizer.h
+@@ -11,6 +11,12 @@ class FreeTypeFontRasterizer : public FontRasterizer {
+ 	class tFreeTypeFace* Face; //!< Faceオブジェクト
+ 	class tTVPNativeBaseBitmap * LastBitmap;
+ 	tTVPFont CurrentFont;
++	// 3DVN: the faces of the last fonts used (name and style), kept with their metrics: games
++	// switch between a few fonts all the time and each switch made a new face
++	struct Kept3dvn { ttstr Name; tjs_uint32 Flags; class tFreeTypeFace* Face; };
++	std::vector<Kept3dvn> Kept;
++	void ApplyNewFont3dvn( const struct tTVPFont& font );
++	void ForgetFaces3dvn();
+ 
+ public:
+ 	FreeTypeFontRasterizer();
+diff --git a/visual/FreeType.h b/visual/FreeType.h
+index 2231a6a..80bdff8 100644
+--- a/visual/FreeType.h
++++ b/visual/FreeType.h
+@@ -81,7 +81,24 @@ typedef struct _GlyphMetricsCacheEntry {
+ 	int baseline;
+ } GlyphMetricsCacheEntry;
+ 
+-typedef tTJSHashTable<tjs_int, GlyphMetricsCacheEntry *> GlyphMetricsCacheForHeightHash;
++// 3DVN: a height's metrics in pages of 256 characters, made when first used (a whole table,
++// 65535 entries of ~100 bytes, was allocated and filled for every face and height)
++struct GlyphMetricsCachePages {
++	GlyphMetricsCacheEntry *Page[256] = {};
++	~GlyphMetricsCachePages() { for (auto p : Page) delete[] p; }
++	GlyphMetricsCacheEntry & operator[](tjs_char code) {
++		GlyphMetricsCacheEntry *&p = Page[(code >> 8) & 0xff];
++		if (!p) { p = new GlyphMetricsCacheEntry[256]; for (int i = 0; i < 256; i++) p[i].index = -1024; }
++		return p[code & 0xff];
++	}
++};
++struct GlyphMetricsCacheRef {   // used like the pointer to a table it replaces
++	GlyphMetricsCachePages *P = nullptr;
++	GlyphMetricsCacheRef(GlyphMetricsCachePages *p = nullptr) : P(p) {}
++	operator const void *() const { return P; }
++	GlyphMetricsCacheEntry & operator[](tjs_char code) const { return (*P)[code]; }
++};
++typedef tTJSHashTable<tjs_int, GlyphMetricsCachePages *> GlyphMetricsCacheForHeightHash;
+ 
+ //---------------------------------------------------------------------------
+ /**
+@@ -108,7 +125,7 @@ class tFreeTypeFace
+ 
+ 	GlyphMetricsCacheForHeightHash GlyphMetricsCacheForHeight;
+ 
+-	GlyphMetricsCacheEntry *GlyphMetricsCache = NULL;
++	GlyphMetricsCacheRef GlyphMetricsCache;   // 3DVN: (pages)
+ 	tjs_char FirstChar = 0;
+ 	tjs_char DefaultChar = 0;
+ 

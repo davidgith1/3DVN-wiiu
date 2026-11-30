@@ -906,5 +906,13 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 void TVP3dvnHiresDrawOverlay(SDL_Renderer *ren)
 {
 	const char *noov = getenv("KRKR_HIRES_NOOV");   // debug: the text-free picture alone
-	if (Overlay && !(noov && *noov)) SDL_RenderCopy(ren, Overlay, nullptr, nullptr);
+	if (!Overlay || (noov && *noov) || PrevOv.is_empty()) return;
+	// only the part with text (the rest is transparent), at the place the whole overlay maps it to
+	tjs_int lw = 0, lh = 0;
+	SDL_RenderGetLogicalSize(ren, &lw, &lh);
+	if (lw <= 0 || lh <= 0) { SDL_RenderCopy(ren, Overlay, nullptr, nullptr); return; }
+	float kx = (float)lw / OvW, ky = (float)lh / OvH;
+	SDL_Rect sr = { PrevOv.left, PrevOv.top, PrevOv.get_width(), PrevOv.get_height() };
+	SDL_FRect dr = { sr.x * kx, sr.y * ky, sr.w * kx, sr.h * ky };
+	SDL_RenderCopyF(ren, Overlay, &sr, &dr);
 }

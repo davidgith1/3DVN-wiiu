@@ -86,6 +86,36 @@ before `prepare_game.py`, or next to the engine. To test without playing that fa
 `-3dvn-test-eval=kag.process('title.ks','*extra_movie')` (the game's unused movie-test label;
 `-3dvn-test-evaldelay=MS` after start, default 10000, when the title screen is up).
 
+## Transitions on the GPU (`src/GpuTrans3dvn.cpp`)
+
+KiriKiri computes every step of a transition on the CPU (both pages composed, blended by the
+transition handler, the whole frame uploaded). When a transition covers the whole window, its
+steps are drawn on the GPU instead; on by default, `-gputrans=no` turns it off.
+
+- **Which**: `crossfade`, `universal` (rule image, `vague`) and extrans's `mosaic`, of a layer
+  that is the window's whole picture: the primary layer, or an opaque layer filling it under
+  opaque parents that fill theirs, with nothing visible above it (layers above that add nothing,
+  e.g. G-Senjou's empty message layer, don't count), `children=true` (KAG's default), and the
+  layer types without alpha. That is KAG's `[trans layer=base]` / `@bg` / `@black`; G-Senjou's
+  `fore.base` sits under a primary layer of its own.
+- **How**: the two pictures the handler blends (the layer with its children, and its source,
+  the back page) are taken once from the layers' caches (plus the rule image) and uploaded as
+  textures; every step still runs the handler's `StartProcess` / `EndProcess` on the engine's
+  ticks (timing, the end, `onTransitionCompleted` as before) and a shader does the handler's
+  arithmetic on bytes (`s1 + floor((s2 - s1) * opa / 256)`, `TVPInitUnivTransBlendTable`, the
+  mosaic's blocks), at the game's size into a render target that is scaled like the normal
+  picture. OpenGL / OpenGL ES 2 SDL renderers only.
+- **Back on the CPU** (for the rest of that transition, from the whole frame): anything drawn
+  in the window meanwhile (an animation, text, a click, a layer moving, the hidden back page
+  changing), the layer or window changing, the window not presenting, a GL error. Other
+  transitions (other methods, partial layers, `children=false`) never leave the CPU. Hi-res text
+  stays off during transitions as before.
+- **Checked** (Linux, Mesa llvmpipe, G-Senjou at 2x): with `KRKR_GPUTRANS_CHECK=1` every GPU
+  step is read back and compared with the handler's own CPU `Process` on the same pictures, and
+  the window's picture before / after with the captured ones: crossfade, universal (rule_c_l)
+  and mosaic, also skipped by a click, all identical (max difference 0). `KRKR_LOG=1` logs
+  per transition GPU / CPU (and why), frames and the main thread's CPU time.
+
 ## In 3DVN's game list (PC)
 
 3DVN's PC build lists KiriKiri games next to its own, marked "(KiriKiri)": a folder in

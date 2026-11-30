@@ -584,9 +584,22 @@ GTuint Compile(GTenum type, const char *src, bool es)
 	return s;
 }
 
+// the renderer's GL objects are gone (Android, after the background): made again when needed
+int SDLCALL DeviceReset(void *, SDL_Event *e)
+{
+	if (e->type == SDL_RENDER_DEVICE_RESET)
+	{
+		R = Renderer();   // (the old names are invalid: not deleted)
+		S.upload = true;
+	}
+	return 0;
+}
+
 bool Init(SDL_Renderer *ren)
 {
 	if (R.ren == ren && R.prog) return true;
+	static bool watching = false;
+	if (!watching) { SDL_AddEventWatch(DeviceReset, nullptr); watching = true; }
 	R = Renderer();
 	SDL_RendererInfo info;
 	if (SDL_GetRendererInfo(ren, &info) != 0 || !info.name) return Fail("renderer");
@@ -801,6 +814,8 @@ bool TVP3dvnGpuTransPresent(SDL_Renderer *ren, SDL_Texture *wintex, SDL_Surface 
 		ComparePicture(what.c_str(), surf, E.pix, E.w, E.h);
 		E = EndCheck();
 	}
+	if (!R.prog && !GLFailed && ren && Enabled() && win && win->IsMainWindow())
+		Init(ren);   // the shaders ready before the first transition (no pause then)
 	if (!S.active || !S.layer || !ren || !wintex || !win || S.owner != static_cast<iTVPLayerTreeOwner *>(win)) return false;
 	if (!S.dirty) return true;
 	int ww = 0, wh = 0;

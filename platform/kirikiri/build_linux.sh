@@ -37,6 +37,7 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontcache.patch"   # fon
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-lookups.patch"   # missing names answered from the listings
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-filepos.patch"   # no seek system call to where a file is
 # log switch and frame profiler (src/Profile3dvn.cpp; KRKR_LOG / KRKR_PROF, -krkrlog / -krkrprof)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-profile.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-profile.patch"

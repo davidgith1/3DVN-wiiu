@@ -245,7 +245,7 @@ static void test_import(const char *source, const char *work)
 	free(data);
 	free(text);
 	tjs_free(tree);
-	CHECK(kirikiri_import(source, to, "gsst", message, sizeof(message)) == slots);
+	CHECK(kirikiri_import(source, to, "gsst", message, sizeof(message)) == 0);   /* the slots are there already */
 	data = kirikiri_read_file(path, &size);
 	text = kirikiri_decode_save(data, size);
 	tree = tjs_parse(text);

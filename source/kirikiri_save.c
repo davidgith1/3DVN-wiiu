@@ -948,12 +948,15 @@ int kirikiri_pick_prefix(const char *dir, const char *game_dir, char *prefix, si
 	return 0;
 }
 
+/* 0 copied, 1 the same file is there already, -1 failed */
 static int copy_file(const char *from, const char *to)
 {
-	size_t size = 0;
-	unsigned char *data = kirikiri_read_file(from, &size);
-	int result = data != NULL ? kirikiri_write_file(to, data, size) : -1;
+	size_t size = 0, old_size = 0;
+	unsigned char *data = kirikiri_read_file(from, &size), *old = kirikiri_read_file(to, &old_size);
+	int result = data == NULL ? -1 : old != NULL && old_size == size && !memcmp(old, data, size) ? 1
+		: kirikiri_write_file(to, data, size);
 	free(data);
+	free(old);
 	return result;
 }
 
@@ -976,10 +979,9 @@ int kirikiri_import(const char *from, const char *to, const char *prefix, char *
 		if (file->kind != KIRIKIRI_FILE_SLOT) continue;
 		snprintf(a, sizeof(a), "%s/%s", from, file->name);
 		snprintf(b, sizeof(b), "%s/%s", to, file->name);
-		if (copy_file(a, b) != 0) {
-			++failed;
-			continue;
-		}
+		int copied_file = copy_file(a, b);
+		if (copied_file < 0) ++failed;
+		if (copied_file != 0) continue;   /* failed, or already here */
 		/* the same slot under another name (.kdt where the import has .bmp): out of the way */
 		for (int j = 0; j < target.count; ++j) {
 			const KirikiriFile *old = &target.files[j];

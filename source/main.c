@@ -163,7 +163,8 @@ static char game_titles[MAX_GAMES][64];   /* "title" from each game's game.3vc, 
 /* KiriKiri games (PC): a folder with a KiriKiri game, played in the KiriKiri engine (a
    separate program, see kirikiri.h). 3DVN shows its menu for it: play, endings, guide.
    games/<name>.kirikiri.txt (optional) has lines "title ...", "args ..." (engine options,
-   e.g. -realfontscale=1.17) and "guide <name>" (games/<name>.txt is the guide). */
+   e.g. -realfontscale=1.17) and "guide <name>" (games/<name>.txt is the guide); for saves
+   (KiriKiri save sync, below): "converted <name>", "savename <prefix>", "saves <folder>". */
 static unsigned char game_is_kirikiri[MAX_GAMES];
 static int kirikiri_game;      /* the chosen game is a KiriKiri game */
 static int kirikiri_playing;   /* the engine runs (3DVN's window is hidden meanwhile) */
@@ -6837,6 +6838,11 @@ static int sync_review_labels(const char **labels, char text[4][48])
 	int pull = 0, push = 0;
 	for (int i = 0; i < sync_item_count; ++i) {
 		int s = sync_items[i].status;
+		if (sync_items[i].slot == KSYNC_BRIDGE) {   /* goes one way only */
+			pull += s == SYNC_REMOTE_NEWER;
+			push += s == SYNC_LOCAL_NEWER;
+			continue;
+		}
 		pull += s != SYNC_SAME && sync_items[i].remote != NULL;
 		push += s != SYNC_SAME && s != SYNC_REMOTE_ONLY;
 	}

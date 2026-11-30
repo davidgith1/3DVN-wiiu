@@ -66,13 +66,26 @@ same game shows as a separate entry. Picking one opens 3DVN's menu for it:
 - **Play (KiriKiri)**: starts `krkrsdl2` as a separate program and hides 3DVN's window until
   it exits. The engine is `$VN_KIRIKIRI`, else `krkrsdl2` next to the 3DVN program, else in
   its `kirikiri/` folder (with `libkagparser.so` and `font.ttf` beside it). It is handed the
-  game folder (prepared folder), `data.xp3` or the `.exe`, and `-datapath=`: the game's own
-  `savedata/` folder when it has one (a Windows install: the same saves as there), else
-  `saves/kirikiri/<name>/` in 3DVN's folder. Without `-datapath` Kirikiri SDL2 keeps every
-  game's saves together in `~/.local/share/krkrsdl2/`: to keep saves made that way, copy
-  them (for G-Senjou `gsst*`) to `saves/kirikiri/<name>/`.
+  game folder (prepared folder), `data.xp3` or the `.exe`, and `-datapath=`
+  `saves/kirikiri/<name>/` in 3DVN's folder: every KiriKiri game keeps its saves there, in
+  one place that Sync Saves syncs. (A Windows install's own `savedata/` is no longer used in
+  place: Import saves copies from it.) With auto sync on, Play syncs the saves first and
+  again when the engine exits (below).
 - **Endings**: the checklist, ticked from the game's system save (below).
 - **Guide**: `games/<name>.txt`, or the one named in `<name>.kirikiri.txt`.
+- **Sync Saves**: the game's save folder with the sync server (below).
+- **Import saves** (shown when there is something to import): copies the game's saves into
+  `saves/kirikiri/<name>/` from the game's own `savedata/` (a Windows install, saves made on
+  Windows or under Wine), a folder named by `saves` in `<name>.kirikiri.txt`, or Kirikiri
+  SDL2's own folder (`~/.local/share/krkrsdl2/`, `$XDG_DATA_HOME/krkrsdl2/`; macOS
+  `~/Library/Application Support/krkrsdl2/`; `$VN_KIRIKIRI_IMPORT` instead, for tests),
+  which all games share: only this game's files are taken, by its save name (KAG's
+  `dataName`, read from the game's scripts, e.g. `dataName = "gsst"` in G-Senjou's
+  `main_setting.tjs`; else the folder's only one; else `savename` in `<name>.kirikiri.txt`).
+  The review lists each slot with its date here and in the import ("new", "replaces an
+  older one", "replaces a newer one"); Import copies them (a replaced slot is kept as
+  `.bak`), merges the system flags as sync does and adds the slots' bookmark entries. The
+  source folder is only read. Never automatic.
 
 Optional files next to the game folder (examples for G-Senjou in `games/` here):
 
@@ -80,6 +93,9 @@ Optional files next to the game folder (examples for G-Senjou in `games/` here):
 games/<name>.kirikiri.txt     title G-Senjou no Maou
                               args -realfontscale=1.17       (engine options)
                               guide g-senjou-no-maou         (games/g-senjou-no-maou.txt)
+                              converted g-senjou-no-maou     (its 3DVN conversion: saves carry over)
+                              savename gsst                  (only if it can't be found)
+                              saves /path/to/savedata        (another folder to import from)
 games/<name>.endings.txt      Kanon - good end = kanon_clear gked.trail_p154
 ```
 
@@ -87,8 +103,8 @@ An ending's names are numbers in the system save's `sflags` (KAG's `sf`): `kanon
 `sf.kanon_clear`; `gked.trail_p154` is how often label `*p154` of `gked.ks` was passed (KAG's
 read marks; G-Senjou keeps them per scenario file). Any non-zero one ticks the ending.
 
-Not yet: Android (the plan below), Windows (starting a process differs), save sync (design
-below), Continue / Load from 3DVN's menu (the game's own title screen does that).
+Not yet: Android (the plan below), Windows (starting a process differs), Continue / Load
+from 3DVN's menu (the game's own title screen does that).
 
 ## Text at screen resolution (design, not started)
 
@@ -124,7 +140,8 @@ Start with KAG's message layers (the reading view), then the history layer.
    an activity of its own; games from the same folders (USB drives included); remote and
    controller mapped to KiriKiri's keys and mouse.
 5. **Save sync**: KiriKiri keeps its saves as files (`savedata/`): sync that folder per game
-   through the existing sync server.
+   through the existing sync server.  *Done on PC (below), with saves carried to and from
+   the 3DVN conversion of G-Senjou.*
 6. **Endings / progress per game**: read the "seen" flags from KiriKiri's system save, with a
    small per-game table (like `endings.txt`).  *Done (above).*
 
@@ -171,94 +188,96 @@ instead: `sflags[<storage without .ks>]["trail_<label>"]`, counting each pass.
 
 A save slot holds `"core"` (layers, sounds, message layers, `mainConductor` with
 `storageName` "g01.ks", `curLabel` "*p20", `curLine`, `callStack`, `lineBuffer`), `"user"`
-(the game flags, `f`: `flag_tubaki`, `flag_kanon`, `badflag_kanon`, ... and
-`storeTime`), `"history"` (the backlog) and `"id"` (the game's `saveDataID`, a GUID).
+(the game flags, `f`: `flag_tubaki`, `flag_kanon`, `badflag_kanon`, ...; G-Senjou keeps
+the time saved in `core.storeTime`, ms since 1970), `"history"` (the backlog) and `"id"` (the game's `saveDataID`, a GUID).
 KAG saves only at "saveable" labels (`*p20|`): loading restarts the scenario at that label
 with the saved layers, sounds and flags.
 
-`source/kirikiri.c` reads all of these (`kirikiri_read_save`, `kirikiri_save_number`).
+`source/kirikiri.c` reads all of these (`kirikiri_read_save`, `kirikiri_save_number`);
+`source/kirikiri_save.c` reads them into a tree, writes them back (as plain UTF-16 text with
+a byte order mark, which KiriKiri reads like its own encodings), merges and imports them.
 
-## Save sync (design, not started)
+## Save sync (PC)
 
 ### (a) KiriKiri saves through the sync server
 
-3DVN's sync (`Sync Saves`, and the automatic sync after saving) talks to the FTP server in
-`sync-server/`: `/3dvn/saves/<game>_<n>.3vsav` (whole files, newest by the time stored
-inside each save wins, after the player reviews the differences) and merged files in
-`/3dvn/settings` (globals, read marks: union / maximum).
+**Sync Saves** in a KiriKiri game's menu, and around **Play** when auto sync is on (before
+the engine starts, and when it exits; nothing while it runs: it rewrites `sc` / `su` when
+it quits), syncs `saves/kirikiri/<name>/` with `/3dvn/kirikiri/<name>/` on the server in
+`sync-server/`, with 3DVN's review screen (Pull / Push / Newest of each):
 
-For a KiriKiri game, sync its save folder file by file to `/3dvn/kirikiri/<name>/`:
+- **Slots** (`<dataName><n>.bmp|.kdt|.ksd`): whole files. The newer one by the time in the
+  save (`core.storeTime`, or `user.storeTime`), else the bookmark's date in `sc.ksd`. The
+  review lists them by the game's slot number (G-Senjou's quick save is 174).
+- **`su.ksd`** (system flags): merged both ways. Dictionaries by key from both sides; a
+  number in a nested dictionary (G-Senjou's read marks per scenario: pass counts) is the
+  larger; a top-level number that is 0 / void on one side takes the other's (an ending or
+  unlock seen on either side stays seen); otherwise this computer's value (volumes,
+  colours, key settings stay per computer). `newest_save` (G-Senjou's Continue) is pointed
+  at each side's newest slot.
+- **`sc.ksd`** (settings, bookmark list): each side keeps its own settings and takes the
+  bookmark entries (`bookMark*[n]`) of every slot it received from the other side.
+- Both are written as plain UTF-16 text; replaced files keep a `.bak` (here and on the
+  server). When nothing differs, the review is skipped (the flags are still merged).
 
-- **Slots** (`<dataName><n>.bmp|.kdt|.ksd`): whole files, as 3DVN's slots. Which is newer:
-  `user.storeTime` inside the save (ms since 1970, written by G-Senjou; other games:
-  `bookMarkDates[n]` in `sc.ksd`), else the file time. The review screen lists them with
-  the bookmark's date and title from `sc.ksd`.
-- **`sc.ksd`**: settings plus the bookmark list. The bookmark arrays must match the slots
-  that exist, so after slots are copied, take each slot's `bookMark*[n]` entries from the
-  side its slot came from; other settings: the newer file.
-- **`su.ksd`** (flags, read marks): merge like 3DVN's globals: every number the larger of
-  the two (trail counts, `*_clear`), dictionaries by key; write it as plain UTF-16 text with
-  a BOM (KiriKiri reads that; no zlib writer needed, or stb's deflate if size matters).
-- When: before **Play (KiriKiri)** (pull) and after the engine exits (push), from 3DVN's
-  KiriKiri menu, with the same review screen; nothing while the engine runs (it rewrites
-  `sc`/`su` when it quits).
-- The same folder serves KiriKiri on Android later (`-datapath` there too) and Windows
-  (where the game's own `savedata/` or AppData folder is the local side).
-
-Feasible with what exists: FTP client (`ftp.c`), save reader (`kirikiri.c`); needs a TJS
-structure writer for the merged `su`/`sc` (small) and a per-file review list.
+Tests: `tests/test_kirikiri_save.c` (reader / writer, encodings, merge, bookmarks; give it
+copies of real saves to round-trip, `--import SOURCE WORK` for the importer).
 
 ### (b) Continue a save on the other side (KiriKiri G-Senjou <-> converted G-Senjou)
 
-The converted game (`tools/import_gsenjou.py`, `gsenjou-tools/`) turns each scenario
-`gNN.ks` into `ch/gNN.3vs`: one 3VS say line per sentence (texts split and normalized), KAG
-macros into `bg`/`show`/`music`/`sfx`, the game flags `f.flag_*` into variables of the same
-name (`flag_tubaki`); `sf` evals are dropped (3DVN sets `g_end_<chapter>` itself at an
-ending); the `*pNN|` labels are dropped. A 3DVN save (`savefile.h`) is the GsState (`_script` = chapter, `pc` = instruction
-index in its compiled 3VS, variables), the scene (bg, sprites, music), the event on screen
-and a backlog. A KAG save is a position at a saveable label plus the full engine state.
+With `converted <name>` in `<name>.kirikiri.txt` (the 3DVN conversion, listed in 3DVN's game
+list on the same PC: a folder or `.3vp`), the review has a **3DVN** row: the newest
+KiriKiri save (here or on the server) against the converted game's resume
+(`saves/<converted>_resume.3vsav`, here or on the server). All conversion runs on the PC,
+in the sync step; the consoles just sync and Continue as usual.
 
-**KiriKiri -> 3DVN** (feasible):
-1. Read the slot: `core.mainConductor.storageName` (`g23.ks`), `curLabel` (`*p281`), and
-   `user` (game flags). Note: labels can repeat within a file (g23's bad route reuses
-   `*p223`..`*p281`), so also use `curLine` to pick the right one.
-2. Find the label in the scenario (`scenario/gNN.ks`, mode-1 text) and take the first
-   dialogue text after it.
-3. In `ch/gNN.3vs`, find that text (3DVN already relocates saves by text:
-   `gs_find_say`, used by `relocate_save` for saves from other script versions). Better: let
-   the importer emit a marker per saveable label (`label ks_p281`, or a side table
-   `ch/gNN.labels` label -> 3VS line), so the position is exact and duplicate labels resolve
-   by line.
-4. Build a 3DVN save: `_script` = `ch/gNN`, `pc` = the marker, variables from `user`
-   (`flag_*` names match), the scene from the KAG layers (`core.foreCharacterLayers` /
-   base layer `loadParams.storage` -> 3DVN names; the importer's asset naming keeps the
-   stems, `bg_01a1111`), music from the BGM state, an empty backlog (or `history.data`).
-   Simpler and robust alternative for the scene: 3DVN replays the chapter from its start to
-   the marker without showing it (applying only bg/show/hide/music), then continues.
+**KiriKiri -> 3DVN** (KiriKiri newer; Push or Newest): the newest slot's
+`core.mainConductor` (`storageName` "g01.ks", `curLabel` "*p20", `curLine`) and its flags
+become the converted game's resume, written here and uploaded:
 
-**3DVN -> KiriKiri** (feasible with help from the engine side):
-1. From the 3DVN save: chapter (`_script`), `pc`, variables, scene.
-2. Map `pc` back to the last saveable label before it (the importer's markers / side table;
-   without them: the last say line's text, searched in `gNN.ks`, then the label above it).
-3. Writing a complete KAG save from nothing is impractical (layers, message layers,
-   sound buffers, plugin state: ~34 KB of game-specific structure). Two ways:
-   - **Template**: take an existing slot of the same game (any) and replace
-     `mainConductor` (`storageName`, `storage`, `curLabel`, `curLine`, empty `callStack`
-     and `lineBuffer`), `user` flags, the base layer's image (`loadParams.storage`) and BGM;
-     write it as a new slot plus its `sc.ksd` bookmark entry. Risk: leftovers of the
-     template's state (sprites, effects) until the scene's next commands.
-   - **Start request** (preferred): 3DVN writes `3dvn-start.txt` (storage, label, flags,
-     bg, sprites, bgm) into the save folder and starts the engine; 3DVN's TJS prelude
-     (`src/Builtin3dvn.cpp`) checks for it after the game's title is up, sets `f` from it,
-     loads the bg / sprites / music through the game's own macros and calls
-     `kag.process(storage, label)`. Nothing game-wide is forged; the player then saves in
-     KiriKiri normally.
-4. `sf` flags (endings, unlocks): from 3DVN's `g_end_*` globals to the game's flags
-   (`g_end_gked` -> `kanon_clear`, a per-game table like `endings.txt`), into `su.ksd` with
-   the (a) merge.
+1. The label is found in `scenario/<storage>` of the KiriKiri game folder (a prepared
+   folder: the scenario files must be loose; nearest `curLine` when a label repeats).
+2. The scenario is read the way `tools/import_gsenjou.py` reads it (text split at
+   `[l]` / `[wvl]` / `[np]` / `[nm]`, untranslated lines dropped) and the first line after
+   the label is looked up in `ch/<storage>.3vs` by its text (`gs_find_say`'s comparison; a
+   long line split into sentences matches by its first one), confirmed by the next five
+   lines following in the same order; ties go to the nearer relative position.
+3. The 3DVN save: the chapter replayed from its start to that line (choices: the first
+   option, or the next if that never gets there) for the background, sprites, music and
+   the backlog; variables from the existing resume (`nonero`: adult scenes or not), then
+   the KAG flags `user.flag_*` / `user.badflag_*` (the same names in the conversion); the
+   time saved is the slot's. Its script fingerprint is 0, so 3DVN finds the line by its text
+   when loading (as for a save from another version of the game).
 
-**Open**: the mapping of 3DVN's renamed assets back to KAG storages (most keep their stems;
-a table from the importer would make it exact); choices (KAG saves at labels, a 3DVN save
-can sit on a menu: map it to the label before the choice); positions inside a label (KAG
-replays the whole label: a few lines repeat); voice / effect state is not carried; Wii U
-reads the 3DVN save, so all conversion runs on the PC side (or in the sync step).
+Checked on all 83 chapters (`tests/test_kirikiri_bridge.c`): of 34708 saveable labels,
+34559 (99.6%) are found, and 34456 of those (99.7%) map back to the same label (below). Not found:
+labels whose page has no translated text, the end of a chapter.
+
+**3DVN -> KiriKiri** (3DVN resume newer; Pull or Newest): a start request.
+
+1. The resume's chapter (`_script` "ch/g23" -> `g23.ks`) and its line on screen (at a
+   choice: the backlog's last), with the backlog's lines before it, are looked up in the
+   scenario; the saveable label (`*pNN|`) before that line is where KAG continues (KAG can
+   only restart at a label: the player may see a few lines again).
+2. `3dvn-start.ks` is written into the save folder: G-Senjou's own new-game set-up
+   (`@full_clear`, `@call storage="gameinit.ks"`, as its chapter select does), the flags
+   (`f.flag_* = ...`), `@black`, the display mode, BGM and the last `@bg` / `@ev` the
+   scenario had before the label, `@show`, then `@jump storage=... target=...`.
+3. On the next Play, 3DVN's TJS prelude (`src/Builtin3dvn.cpp`) waits until the game sits
+   on `title.ks` waiting for the player, then `kag.process()`es that file. 3DVN moves it
+   to `.bak` when the engine exits; `3dvn-bridge.txt` remembers which resume was used, so
+   it is not offered again.
+
+**Limits**: G-Senjou only (the importer's text rules, the start request's set-up macros and
+`title.ks`); the scenario files must be loose (not inside an `.xp3`); only the newest save
+and the 3DVN resume are carried, not every slot; sprites, effects, voices and the BGM's
+position are not carried to KiriKiri (the scene's next commands set them), nor `sf` flags
+(endings) between the two games; a 3DVN save in the middle of a label goes back to the
+label; a 3DVN save on a choice menu restarts at the label before the choice.
+
+Verified end to end on Linux (Xvfb in podman, local sync server): G-Senjou's slot 0 at
+`*p20` -> 3DVN Continue shows "Breakfast is always milk with toast." over the same
+background; 3DVN played on to "Now, it's time for school." -> KiriKiri opened there (`*p23`,
+same background); a quick save there at "Well, I'm ready to go." -> 3DVN Continue at that
+line.
+

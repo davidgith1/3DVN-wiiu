@@ -9,7 +9,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
-#include "stb_image.h"   /* stbi_zlib_decode_buffer (the implementation is in main.c) */
+#include "kirikiri_save.h"
 
 #ifdef VN_KIRIKIRI
 #include <errno.h>
@@ -179,59 +179,6 @@ int kirikiri_running(int *status)
 
 /* ---------- reading saves ---------- */
 
-/* UTF-16LE code units to UTF-8 (surrogate pairs joined). */
-static char *utf16_to_utf8(const unsigned short *units, size_t count)
-{
-	char *out = malloc(count * 3 + 1), *o = out;
-	if (out == NULL) return NULL;
-	for (size_t i = 0; i < count; ++i) {
-		unsigned c = units[i];
-		if (c >= 0xD800 && c < 0xDC00 && i + 1 < count && units[i + 1] >= 0xDC00 && units[i + 1] < 0xE000) {
-			c = 0x10000 + ((c - 0xD800) << 10) + (units[++i] - 0xDC00);
-		}
-		if (c < 0x80) {
-			*o++ = (char)c;
-		} else if (c < 0x800) {
-			*o++ = (char)(0xC0 | c >> 6);
-			*o++ = (char)(0x80 | (c & 0x3F));
-		} else if (c < 0x10000) {
-			*o++ = (char)(0xE0 | c >> 12);
-			*o++ = (char)(0x80 | ((c >> 6) & 0x3F));
-			*o++ = (char)(0x80 | (c & 0x3F));
-		} else {
-			*o++ = (char)(0xF0 | c >> 18);
-			*o++ = (char)(0x80 | ((c >> 12) & 0x3F));
-			*o++ = (char)(0x80 | ((c >> 6) & 0x3F));
-			*o++ = (char)(0x80 | (c & 0x3F));
-		}
-	}
-	*o = '\0';
-	return out;
-}
-
-static char *utf16_bytes_to_utf8(const unsigned char *bytes, size_t size, int mode)
-{
-	size_t count = size / 2;
-	unsigned short *units = malloc((count ? count : 1) * sizeof(unsigned short));
-	if (units == NULL) return NULL;
-	for (size_t i = 0; i < count; ++i) {
-		unsigned c = (unsigned)bytes[2 * i] | (unsigned)bytes[2 * i + 1] << 8;
-		if (mode == 0 && c >= 0x20) c ^= ((c & 0xFE) << 8) ^ 1;                 /* "simple crypt" */
-		else if (mode == 1) c = ((c & 0xAAAA) >> 1) | ((c & 0x5555) << 1);      /* bit swap */
-		units[i] = (unsigned short)c;
-	}
-	char *text = utf16_to_utf8(units, count);
-	free(units);
-	return text;
-}
-
-static unsigned long long little64(const unsigned char *p)
-{
-	unsigned long long value = 0;
-	for (int i = 7; i >= 0; --i) value = value << 8 | p[i];
-	return value;
-}
-
 char *kirikiri_read_save(const char *path)
 {
 	FILE *file = fopen(path, "rb");
@@ -246,42 +193,7 @@ char *kirikiri_read_save(const char *path)
 	unsigned char *data = malloc((size_t)length);
 	size_t size = data != NULL ? fread(data, 1, (size_t)length, file) : 0;
 	fclose(file);
-	if (data == NULL) return NULL;
-	const unsigned char *at = data;
-	/* a save slot with a thumbnail: a .bmp, the data after it */
-	if (size > 6 && at[0] == 'B' && at[1] == 'M') {
-		size_t image = (size_t)at[2] | (size_t)at[3] << 8 | (size_t)at[4] << 16 | (size_t)at[5] << 24;
-		if (image < size) {
-			at += image;
-			size -= image;
-		}
-	}
-	char *text = NULL;
-	if (size >= 5 && at[0] == 0xFE && at[1] == 0xFE && at[3] == 0xFF && at[4] == 0xFE) {
-		int mode = at[2];
-		if (mode == 2 && size >= 21) {   /* zlib: compressed and original sizes, then the data */
-			unsigned long long packed = little64(at + 5), original = little64(at + 13);
-			if (packed <= size - 21 && original > 0 && original < 256ULL * 1024 * 1024) {
-				unsigned char *plain = malloc((size_t)original);
-				if (plain != NULL) {
-					int got = stbi_zlib_decode_buffer((char *)plain, (int)original, (const char *)at + 21, (int)packed);
-					if (got > 0) text = utf16_bytes_to_utf8(plain, (size_t)got, -1);
-					free(plain);
-				}
-			}
-		} else if (mode == 0 || mode == 1) {
-			text = utf16_bytes_to_utf8(at + 5, size - 5, mode);
-		}
-	} else if (size >= 2 && at[0] == 0xFF && at[1] == 0xFE) {
-		text = utf16_bytes_to_utf8(at + 2, size - 2, -1);
-	} else {
-		size_t skip = size >= 3 && at[0] == 0xEF && at[1] == 0xBB && at[2] == 0xBF ? 3 : 0;
-		text = malloc(size - skip + 1);
-		if (text != NULL) {
-			memcpy(text, at + skip, size - skip);
-			text[size - skip] = '\0';
-		}
-	}
+	char *text = kirikiri_decode_save(data, size);   /* kirikiri_save.c */
 	free(data);
 	return text;
 }

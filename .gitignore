@@ -27,6 +27,8 @@
 !/tests/test_build_mahoyo_story_preview.py
 !/tests/test_recover_mahoyo_missing_images.py
 !/tests/test_savefile.c
+!/tests/test_kirikiri_save.c
+!/tests/test_kirikiri_bridge.c
 !/tests/test_audio_feed.c
 !/tests/test_audio_feed.sh
 !/tests/psp/

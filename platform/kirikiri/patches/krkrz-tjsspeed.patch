@@ -1,0 +1,32 @@
+diff --git a/tjs2/tjsScriptBlock.cpp b/tjs2/tjsScriptBlock.cpp
+index ab5d7f4..f50dbf6 100644
+--- a/tjs2/tjsScriptBlock.cpp
++++ b/tjs2/tjsScriptBlock.cpp
+@@ -19,6 +19,7 @@ namespace TJS
+ {
+ //---------------------------------------------------------------------------
+ int yyparse(void*);
++tjs_char * TJS3dvnRewriteScript(tTJS *owner, const tjs_char *text);   // 3DVN
+ //---------------------------------------------------------------------------
+ // tTJSScriptBlock
+ //---------------------------------------------------------------------------
+@@ -277,7 +278,18 @@ void tTJSScriptBlock::SetText(tTJSVariant *result, const tjs_char *text,
+ 		tTJSTimeProfiler p(parsetime);
+ #endif
+ 
+-		Parse(text, isexpression, result != NULL);
++		// 3DVN: a few known loops compiled as native calls (src/3dvn/TjsSpeed3dvn.cpp)
++		tjs_char *rewritten = Owner ? TJS3dvnRewriteScript(Owner, text) : NULL;
++		try
++		{
++			Parse(rewritten ? rewritten : text, isexpression, result != NULL);
++		}
++		catch(...)
++		{
++			delete [] rewritten;
++			throw;
++		}
++		delete [] rewritten;
+ 
+ #ifdef TJS_DEBUG_PROFILE_TIME
+ 		}

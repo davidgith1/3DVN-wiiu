@@ -6328,6 +6328,124 @@ static void kirikiri_start_request_done(void)
 	rename(path, kept);
 }
 
+static void sync_merge_file(FtpConn *ftp, const char *local_path, const char *folder, const char *name,
+	int is_text, int *changed);
+
+/* A text file: `path` itself (dir NULL), or `path` in a game folder or its .3vp archive.
+   '\0'-terminated, or NULL. */
+static char *bridge_text(const char *dir, const char *path)
+{
+	char full[600];
+	struct stat info;
+	size_t size = 0;
+	int packed = 0;
+	if (dir != NULL) {
+		snprintf(full, sizeof(full), "%s" PACK_SUFFIX, dir);
+		packed = stat(full, &info) == 0 && pack_open(full, dir, stat(dir, &info) == 0 && S_ISDIR(info.st_mode));
+		snprintf(full, sizeof(full), "%s/%s", dir, path);
+	} else {
+		snprintf(full, sizeof(full), "%s", path);
+	}
+	unsigned char *data = read_file(full, &size);
+	if (packed) pack_close();
+	char *text = data != NULL ? calloc(1, size + 1) : NULL;
+	if (text != NULL) memcpy(text, data, size);
+	free(data);
+	return text;
+}
+
+static char *bridge_share_scenario(const char *storage, void *context)
+{
+	(void)context;
+	return bridge_scenario(storage);
+}
+
+static GsProgram *bridge_share_chapter(const char *chapter, void *context)
+{
+	return bridge_chapter((const char *)context, chapter);
+}
+
+/* Endings, read marks and image unlocks between the KiriKiri game and its conversion
+   (README "Save sync", (c)), after the system flags were merged: the converted game's
+   .3vglobal / .3vread are merged with the server's, then each side gets what only the
+   other has seen (kirikiri_share_progress), here and on the server. How many were shared. */
+static int bridge_share_progress(FtpConn *ftp, int *failed)
+{
+	char name[64], dir[300], path[600], remote[600], file[400], globals_file[300], reads_file[300], su[96];
+	if (ftp == NULL || ksync_prefix[0] == '\0' || !bridge_converted(name, sizeof(name), dir, sizeof(dir))) return 0;
+	int changed = 0, count = 0;
+	snprintf(file, sizeof(file), "%s/saves", sync_folder);
+	ftp_mkdir(ftp, file);
+	snprintf(file, sizeof(file), "%s/settings", sync_folder);
+	ftp_mkdir(ftp, file);
+	snprintf(globals_file, sizeof(globals_file), SAVES_DIR "/%s.3vglobal", name);
+	snprintf(file, sizeof(file), "%s.3vglobal", name);
+	sync_merge_file(ftp, globals_file, "saves", file, 1, &changed);
+	snprintf(reads_file, sizeof(reads_file), SETTINGS_DIR "/%s.3vread", name);
+	snprintf(file, sizeof(file), "%s.3vread", name);
+	sync_merge_file(ftp, reads_file, "settings", file, 0, &changed);
+	snprintf(su, sizeof(su), "%ssu.ksd", ksync_prefix);
+	ksync_local_path(su, path, sizeof(path));
+	ksync_remote_path(su, remote, sizeof(remote));
+	size_t su_size = 0, globals_size = 0, reads_size = 0;
+	unsigned char *su_data = read_local(path, &su_size);
+	TjsValue *system = ksync_parse(su_data, su_size);   /* none yet (never played): next time */
+	char *globals = system != NULL ? (char *)read_local(globals_file, &globals_size) : NULL;
+	unsigned char *reads = system != NULL ? read_local(reads_file, &reads_size) : NULL;
+	char *ours = NULL, *theirs = NULL;
+	if (system != NULL) {
+		snprintf(file, sizeof(file), "%s/%s.endings.txt", games_dir, game_name);
+		if ((ours = bridge_text(NULL, file)) == NULL) ours = bridge_text(game_dir, "endings.txt");
+		snprintf(file, sizeof(file), "%s/%s.endings.txt", games_dir, name);
+		if ((theirs = bridge_text(NULL, file)) == NULL) theirs = bridge_text(dir, "endings.txt");
+	}
+	KirikiriShared shared;
+	if (system != NULL && kirikiri_share_progress(system, globals, reads, reads_size, ours, theirs,
+		bridge_share_scenario, bridge_share_chapter, dir, &shared)) {
+		count = shared.endings_to_kirikiri + shared.labels_to_kirikiri + shared.images_to_kirikiri
+			+ shared.endings_to_3dvn + shared.lines_to_3dvn;
+		/* KiriKiri: its system flags with the additions, here and on the server */
+		for (int side = 0; side < 2 && shared.system != NULL; ++side) {
+			unsigned char *data = NULL;
+			size_t size = 0;
+			if (side == 1 && ftp_get(ftp, remote, &data, &size) != 0) continue;
+			TjsValue *tree = side == 0 ? system : ksync_parse(data, size);
+			TjsValue *merged = tree != NULL ? kirikiri_merge_system(tree, shared.system) : NULL;
+			char *text = merged != NULL ? tjs_write(merged) : NULL;
+			size_t out_size = 0;
+			unsigned char *out = text != NULL ? kirikiri_encode_text(text, &out_size) : NULL;
+			if (out == NULL || (side == 0 ? kirikiri_write_file(path, out, out_size) : ftp_put(ftp, remote, out, out_size)) != 0) {
+				++*failed;
+			}
+			free(out);
+			free(text);
+			tjs_free(merged);
+			if (side == 1) tjs_free(tree);
+			free(data);
+		}
+		/* the converted game: its globals and read lines, here and on the server */
+		for (int kind = 0; kind < 2; ++kind) {
+			const unsigned char *data = kind == 0 ? (const unsigned char *)shared.globals : shared.reads;
+			size_t size = kind == 0 ? (shared.globals != NULL ? strlen(shared.globals) : 0) : shared.reads_size;
+			if (data == NULL) continue;
+			snprintf(file, sizeof(file), "%s/%s/%s%s", sync_folder, kind == 0 ? "saves" : "settings", name,
+				kind == 0 ? ".3vglobal" : ".3vread");
+			if (write_local(kind == 0 ? globals_file : reads_file, data, size) != 0 || ftp_put(ftp, file, data, size) != 0) ++*failed;
+		}
+		vn_log("bridge: shared %d endings, %d labels, %d images -> KiriKiri; %d endings, %d lines -> %s",
+			shared.endings_to_kirikiri, shared.labels_to_kirikiri, shared.images_to_kirikiri, shared.endings_to_3dvn,
+			shared.lines_to_3dvn, name);
+		kirikiri_shared_free(&shared);
+	}
+	free(ours);
+	free(theirs);
+	free(reads);
+	free(globals);
+	tjs_free(system);
+	free(su_data);
+	return count;
+}
+
 /* The review's rows: the bridge, then what differs, then by slot */
 static int ksync_order(const void *a, const void *b)
 {
@@ -6527,6 +6645,7 @@ static void kirikiri_sync_apply(int work, FtpConn *ftp)
 		free(new_here);
 		free(new_there);
 	}
+	int progress = bridge_share_progress(ftp, &failed);   /* endings, read marks, unlocks with the conversion */
 	for (int i = 0; i < sync_item_count; ++i) {
 		SyncItem *item = &sync_items[i];
 		if (item->slot != KSYNC_BRIDGE || item->status == SYNC_SAME) continue;
@@ -6547,6 +6666,10 @@ static void kirikiri_sync_apply(int work, FtpConn *ftp)
 	} else {
 		snprintf(sync_message, sizeof(sync_message), "%s%d save(s) downloaded, %d uploaded%s.%s",
 			pulled + pushed ? "Done: " : "", pulled, pushed, merged ? "; flags and settings merged" : "", bridge);
+	}
+	if (progress > 0) {
+		size_t length = strlen(sync_message);
+		snprintf(sync_message + length, sizeof(sync_message) - length, " Endings and read text shared with 3DVN.");
 	}
 	if (bridged < 0) {
 		size_t length = strlen(sync_message);

@@ -41,7 +41,7 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-profile.patch"
 echo src/3dvn/Profile3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 mkdir -p "$SRC/src/3dvn"
 cp "$HERE/src/Builtin3dvn.cpp" "$HERE/src/HiresText3dvn.cpp" "$SRC/src/3dvn/"
-cp "$HERE/src/Effects3dvn.cpp" "$HERE/src/Neon3dvn.cpp" "$SRC/src/3dvn/"
+cp "$HERE/src/Effects3dvn.cpp" "$HERE/src/Neon3dvn.cpp" "$HERE/src/GpuTrans3dvn.cpp" "$SRC/src/3dvn/"
 cp "$HERE/src/Profile3dvn.cpp" "$HERE/src/Profile3dvn.h" "$SRC/src/3dvn/"
 cp "$ROOT/source/stb_vorbis.h" "$SRC/src/3dvn/"
 # movies (VideoOverlay, in place of Kirikiri SDL2's VideoOvlImpl.cpp): MPEG-1 through pl_mpeg

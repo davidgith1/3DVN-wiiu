@@ -186,9 +186,9 @@
 +	}
 +	if (this->SharedTick3dvn()) return;
 +#endif
- 	if (this->needsGraphicUpdate)
- 	{
- 		if (this->bitmapCompletion)
+ #if !defined(KRKRSDL2_ENABLE_ZOOM)
+ 	// 3DVN: a full-screen transition drawn on the GPU: its latest step instead of the picture
+ #if defined(KRKRSDL2_RENDERER_FULL_UPDATES)
 @@ -1837,6 +1910,62 @@
  	}
  #endif

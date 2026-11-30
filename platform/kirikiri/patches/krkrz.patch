@@ -161,7 +161,7 @@ index c7545fa..e811238 100644
  	if( data == NULL ) {
  		data = Face->GetGlyphFromCharcode( Face->GetFirstChar() );
 diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
-index f871955..db0b539 100644
+index f871955..a02eb79 100644
 --- a/visual/LayerIntf.cpp
 +++ b/visual/LayerIntf.cpp
 @@ -424,6 +424,7 @@ tTJSNI_BaseLayer::tTJSNI_BaseLayer()
@@ -233,8 +233,41 @@ index f871955..db0b539 100644
  	ApplyFont();
  
  	MainImage->MapPrerenderedFont(storage);
+@@ -6086,6 +6108,7 @@ void tTJSNI_BaseLayer::InternalComplete(tTVPComplexRect & updateregion,
+ //---------------------------------------------------------------------------
+ void tTJSNI_BaseLayer::CompleteForWindow(tTVPDrawable *drawable)
+ {
++	tTVP3dvnGpuTrans::Composing(this);   // 3DVN
+ 	BeforeCompletion();
+ 
+ 	if(Manager) Manager->NotifyUpdateRegionFixed();
+@@ -6341,6 +6364,7 @@ void tTJSNI_BaseLayer::StartTransition(const ttstr &name, bool withchildren,
+ 		// set flag
+ 		InTransition = true;
+ 		TransCompEventPrevented = false;
++		tTVP3dvnGpuTrans::Started(this, name);   // 3DVN
+ 
+ 		// update
+ 		Update(true);
+@@ -6361,6 +6385,7 @@ void tTJSNI_BaseLayer::InternalStopTransition()
+ 	// stop transition
+ 	if(InTransition)
+ 	{
++		tTVP3dvnGpuTrans::Stopping(this);   // 3DVN
+ 		InTransition = false;
+ 		TransCompEventPrevented = false;
+ 
+@@ -6481,7 +6506,7 @@ void tTJSNI_BaseLayer::InvokeTransition(tjs_uint64 tick)
+ 				UpdateAllChildren(true);
+ 				if(TransSrc) TransSrc->UpdateAllChildren(true);
+ 			}
+-			else
++			else if(!tTVP3dvnGpuTrans::Tick(this)) // 3DVN: or drawn on the GPU
+ 			{
+ 				Update(true); // update without re-computing piled images
+ 			}
 diff --git a/visual/LayerIntf.h b/visual/LayerIntf.h
-index cc5c357..17865da 100644
+index cc5c357..3acac21 100644
 --- a/visual/LayerIntf.h
 +++ b/visual/LayerIntf.h
 @@ -178,11 +178,29 @@ TJS_EXP_FUNC_DEF(iTJSDispatch2 *, TVPGetObjectFrom_NI_BaseLayer,   (tTJSNI_BaseL
@@ -267,3 +300,73 @@ index cc5c357..17865da 100644
  	friend iTJSDispatch2 * TVPGetObjectFrom_NI_BaseLayer(tTJSNI_BaseLayer * layer);
  
  	iTJSDispatch2 *Owner;
+@@ -988,10 +1006,20 @@ private:
+ 		// from tTVPIdleEventCallbackIntf
+ 	} TransIdleCallback;
+ 	friend struct tTransIdleCallback;
++	friend struct tTVP3dvnGpuTrans;   // 3DVN
+ 
+ 	tjs_uint64 GetTransTick();
+ 
+ };
++// 3DVN: full-screen transitions drawn on the GPU (src/3dvn/GpuTrans3dvn.cpp)
++struct tTVP3dvnGpuTrans
++{
++	static void Started(tTJSNI_BaseLayer *l, const ttstr &method);
++	static bool Tick(tTJSNI_BaseLayer *l);   // true: this step is drawn on the GPU
++	static void Stopping(tTJSNI_BaseLayer *l);
++	static void Composing(tTJSNI_BaseLayer *primary);
++	struct Impl;
++};
+ //---------------------------------------------------------------------------
+ 
+ 
+diff --git a/visual/TransIntf.cpp b/visual/TransIntf.cpp
+index 0ad92b9..ff59de2 100644
+--- a/visual/TransIntf.cpp
++++ b/visual/TransIntf.cpp
+@@ -389,6 +389,7 @@ protected:
+ 
+ 	tjs_int PhaseMax;
+ 	tjs_int Phase; // current phase (0 thru PhaseMax)
++	friend struct tTVP3dvnTransPeek; // 3DVN
+ 
+ #ifdef TVP_TRANS_SHOW_FPS
+ 	tjs_int Count;
+@@ -710,6 +711,7 @@ class tTVPUniversalTransHandler : public tTVPCrossFadeTransHandler
+ 	tjs_int Vague;
+ 	iTVPScanLineProvider * Rule;
+ 	tjs_uint32 BlendTable[256];
++	friend struct tTVP3dvnTransPeek; // 3DVN
+ 
+ 
+ public:
+@@ -926,6 +928,28 @@ void tTVPUniversalTransHandler::Blend(tTVPDivisibleData *data)
+ 
+ }
+ //---------------------------------------------------------------------------
++// 3DVN: a crossfade / universal transition's state, to draw it on the GPU (src/3dvn/GpuTrans3dvn.cpp)
++struct tTVP3dvnTransPeek
++{
++	static void Get(iTVPDivisibleTransHandler *h, bool universal, tjs_int &phase, tjs_int &phasemax,
++		tTVPLayerType &type, tjs_int &vague, iTVPScanLineProvider *&rule)
++	{
++		tTVPCrossFadeTransHandler *c = static_cast<tTVPCrossFadeTransHandler *>(h);
++		phase = c->Phase; phasemax = c->PhaseMax; type = c->DestLayerType;
++		vague = 0; rule = NULL;
++		if(universal)
++		{
++			tTVPUniversalTransHandler *u = static_cast<tTVPUniversalTransHandler *>(h);
++			vague = u->Vague; rule = u->Rule;
++		}
++	}
++};
++void TVP3dvnPeekTrans(iTVPDivisibleTransHandler *h, bool universal, tjs_int &phase, tjs_int &phasemax,
++	tTVPLayerType &type, tjs_int &vague, iTVPScanLineProvider *&rule)
++{
++	tTVP3dvnTransPeek::Get(h, universal, phase, phasemax, type, vague, rule);
++}
++//---------------------------------------------------------------------------
+ 
+ 
+ 

@@ -13,7 +13,7 @@
  // 3DVN: the game's picture (e.g. 1280x720) on a screen an exact multiple of it (2x at 1440p,
  // 3x at 4K): every game pixel becomes a sharp block (text stays crisp) instead of a bilinear
  // blur; any other size keeps smooth scaling (uneven pixel blocks would make text wobble).
-@@ -548,6 +554,12 @@
+@@ -548,6 +554,13 @@
  #endif
  	int lastMouseX;
  	int lastMouseY;
@@ -21,12 +21,13 @@
 +	bool shared3dvn = false;
 +	TVPWindowWindow *root3dvn = nullptr;
 +	int paintW3dvn = 0, paintH3dvn = 0;
++	Uint32 repaintAt3dvn = 0;   // back from the background: draw everything again then
 +	bool SharedTick3dvn();
 +	void SharedOffset3dvn(int &x, int &y);
  
  #ifdef KRKRSDL2_ENABLE_ZOOM
  	tTVPRect FullScreenDestRect;
-@@ -811,6 +823,14 @@
+@@ -811,6 +824,14 @@
  	window_flags |= SDL_WINDOW_HIDDEN;
  #endif
  
@@ -41,7 +42,7 @@
  	this->window = SDL_CreateWindow("krkrsdl2", new_window_x, new_window_y, new_window_w, new_window_h, window_flags);
  	if (!this->window)
  	{
-@@ -846,7 +866,8 @@
+@@ -846,7 +867,8 @@
  #endif
  	{
  #if !defined(__EMSCRIPTEN__) || (defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
@@ -51,7 +52,7 @@
  		if (!this->renderer)
  		{
  			TVPAddLog(ttstr("Cannot create SDL renderer: ") + ttstr(SDL_GetError()));
-@@ -922,6 +943,16 @@
+@@ -922,6 +944,16 @@
  		SDL_FreeSurface(this->surface);
  		this->surface = nullptr;
  	}
@@ -68,7 +69,7 @@
  	if (this->renderer)
  	{
  		SDL_DestroyRenderer(this->renderer);
-@@ -952,6 +983,8 @@
+@@ -952,6 +984,8 @@
  
  void TVPWindowWindow::SetPaintBoxSize(tjs_int w, tjs_int h)
  {
@@ -77,7 +78,7 @@
  #ifdef KRKRSDL2_ENABLE_ZOOM
  	this->LayerWidth = w;
  	this->LayerHeight = h;
-@@ -993,7 +1026,7 @@
+@@ -993,7 +1027,7 @@
  #ifdef KRKRSDL2_ENABLE_ZOOM
  		this->UpdateActualZoom();
  #else
@@ -86,7 +87,7 @@
  #endif
  	}
  	if (this->TJSNativeInstance)
-@@ -1018,6 +1051,14 @@
+@@ -1018,6 +1052,14 @@
  
  void TVPWindowWindow::TranslateWindowToDrawArea(int &x, int &y)
  {
@@ -101,7 +102,7 @@
  #ifdef KRKRSDL2_ENABLE_ZOOM
  #ifdef KRKRZ_ENABLE_CANVAS
  	if (this->context)
-@@ -1034,6 +1075,14 @@
+@@ -1034,6 +1076,14 @@
  
  void TVPWindowWindow::TranslateDrawAreaToWindow(int &x, int &y)
  {
@@ -116,7 +117,7 @@
  #ifdef KRKRSDL2_ENABLE_ZOOM
  #ifdef KRKRZ_ENABLE_CANVAS
  	if (this->context)
-@@ -1236,7 +1285,7 @@
+@@ -1236,7 +1286,7 @@
  }
  void TVPWindowWindow::ShowWindowAsModal()
  {
@@ -125,7 +126,7 @@
  	TVPThrowExceptionMessage(TJS_W("Showing window as modal is not supported"));
  #else
  	this->in_mode_ = true;
-@@ -1259,11 +1308,17 @@
+@@ -1259,11 +1309,17 @@
  }
  bool TVPWindowWindow::GetVisible()
  {
@@ -143,7 +144,7 @@
  	if (!this->visibilityHasInitialized)
  	{
  		return;
-@@ -1446,6 +1501,12 @@
+@@ -1446,6 +1502,12 @@
  {
  	w = 0;
  	h = 0;
@@ -156,7 +157,7 @@
  #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
  	if (this->window)
  	{
-@@ -1466,6 +1527,7 @@
+@@ -1466,6 +1528,7 @@
  tjs_int TVPWindowWindow::GetWidth() const
  {
  	int w = 0;
@@ -164,7 +165,7 @@
  #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
  	if (this->window)
  	{
-@@ -1487,6 +1549,7 @@
+@@ -1487,6 +1550,7 @@
  tjs_int TVPWindowWindow::GetHeight() const
  {
  	int h = 0;
@@ -172,17 +173,23 @@
  #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
  	if (this->window)
  	{
-@@ -1706,6 +1769,9 @@
+@@ -1706,6 +1770,15 @@
  		this->visibilityHasInitialized = true;
  		this->SetVisible(this->isVisible);
  	}
 +#ifdef TVP3DVN_SHARED_WINDOW
++	if (this->repaintAt3dvn && SDL_TICKS_PASSED(SDL_GetTicks(), this->repaintAt3dvn))
++	{
++		this->repaintAt3dvn = 0;
++		this->UpdateWindow(utNormal);
++		this->needsGraphicUpdate = true;
++	}
 +	if (this->SharedTick3dvn()) return;
 +#endif
  	if (this->needsGraphicUpdate)
  	{
  		if (this->bitmapCompletion)
-@@ -1797,6 +1863,62 @@
+@@ -1797,6 +1870,62 @@
  	}
  #endif
  }
@@ -245,7 +252,7 @@
  void TVPWindowWindow::InvalidateClose()
  {
  	this->TJSNativeInstance = nullptr;
-@@ -2010,7 +2132,12 @@
+@@ -2010,7 +2139,12 @@
  	r.bottom = this->LayerHeight;
  #else
  	r.clear();
@@ -259,3 +266,22 @@
  	{
  		SDL_RenderGetLogicalSize(this->renderer, &(r.right), &(r.bottom));
  		SDL_RenderSetLogicalSize(this->renderer, r.right, r.bottom);
+@@ -2580,6 +2714,18 @@
+ 					refresh_controllers();
+ 					return;
+ 				}
++#ifdef TVP3DVN_SHARED_WINDOW
++				case SDL_APP_DIDENTERFOREGROUND:
++				case SDL_RENDER_TARGETS_RESET:
++				case SDL_RENDER_DEVICE_RESET:
++				{
++					// Android: the picture is lost while in the background (and drawn too early
++					// on return): draw it all again a moment later
++					for (TVPWindowWindow *w3 = _lastWindowWindow; w3; w3 = w3->_prevWindow)
++						w3->repaintAt3dvn = SDL_GetTicks() + 300;
++					return;
++				}
++#endif
+ 				case SDL_WINDOWEVENT:
+ 				{
+ 					switch (event.window.event)

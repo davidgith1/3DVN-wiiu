@@ -1,5 +1,5 @@
 diff --git a/src/core/base/sdl2/StorageImpl.cpp b/src/core/base/sdl2/StorageImpl.cpp
-index 615f029..e092fe4 100644
+index 615f029..50cfd75 100644
 --- a/src/core/base/sdl2/StorageImpl.cpp
 +++ b/src/core/base/sdl2/StorageImpl.cpp
 @@ -49,6 +49,122 @@
@@ -105,7 +105,7 @@ index 615f029..e092fe4 100644
 +{
 +	auto folder = TVP3dvnListFolder(path, false);
 +	if (folder && TVP3dvnFolderChanged(path, *folder)) folder = TVP3dvnListFolder(path, true);
-+	if (!folder) return false;
++	if (!folder) return errno == ENOENT || errno == ENOTDIR;   // none: nothing to list (no second try)
 +	for (const auto &name : folder->Files)
 +	{
 +		tjs_char fname[256];
@@ -135,7 +135,7 @@ index 615f029..e092fe4 100644
  #if defined(__vita__)
  		SceUID dr;
  		if( ( dr = sceIoDopen(nname.c_str()) ) >= 0 )
-@@ -385,6 +504,19 @@ void TJS_INTF_METHOD tTVPFileMedia::GetLocallyAccessibleName(ttstr &name)
+@@ -385,6 +504,24 @@ void TJS_INTF_METHOD tTVPFileMedia::GetLocallyAccessibleName(ttstr &name)
  		struct dirent *direntp;
  		nnewname += ((path_entries != 2) || (path_entries == 2 && domain_name != "?")) ? "/" : "./";
  
@@ -149,6 +149,11 @@ index 615f029..e092fe4 100644
 +				break;
 +			}
 +			nnewname += kept_name;
++		}
++		else if (errno == ENOENT || errno == ENOTDIR)
++		{
++			nnewname += ptr_cur;
++			break;
 +		}
 +		else
 +#endif

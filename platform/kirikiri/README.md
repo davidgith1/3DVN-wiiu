@@ -49,6 +49,8 @@ What 3DVN adds to Kirikiri SDL2 (`patches/`, `src/Builtin3dvn.cpp`):
   (`font.ttf` next to the engine)
 - KiriKiri 2 members Kirikiri Z calls obsolete (`USE_OBSOLETE_FUNCTIONS`)
 - fixes: a game folder given on the command line was ignored; `KRKR_LOG=1` prints the log
+- `System.exePath` is the game's folder (where the `.exe` is on Windows), not the engine's:
+  games open their archives there (`arc/voice.xp3`); folder listings are kept (see Android)
 
 Since then: the game's text is drawn in a real font (Liberation Serif, `-realfontscale=1.17`
 for G-Senjou's sizes) instead of its pre-rendered bitmap fonts; fullscreen at an exact multiple
@@ -168,6 +170,33 @@ app itself write there), with the optional files as on the PC beside it:
     Android/data/io.github.davidgith1.threedvn/files/kirikiri/g-senjou-no-maou.txt (the guide it names)
 
 Use the PC's `<name>` (`g-senjou-kirikiri`): it names the save folder on the sync server.
+
+**Pack the game for Android** (a USB drive especially): a loose folder of 23,549 files is slow
+there (the Shield's NTFS drive takes 12.5 s to list `voice/` alone, 22 s for the whole game),
+so lay the asset folders out as archives, as the original game ships them:
+
+```
+python3 platform/kirikiri/prepare_game.py gsenjou-kirikiri/ gsenjou-kirikiri-packed/ --pack
+```
+
+The input is the prepared folder (or the unpacked archives, as without `--pack`); the output
+is a new folder of 533 files (1.7 GB), copied to the drive as `kirikiri/<name>/`:
+
+```
+startup.tjs  system/  scenario/  alter/  bland_call/  font/  image/*.tjs   loose (523 files)
+video/op_movie.mpg                                                          loose (the movie)
+arc/bgimage.xp3 bgm.xp3 evimage.xp3 face.xp3 fgimage.xp3 image.xp3
+    others.xp3 rule.xp3 sound.xp3 voice.xp3                                 10 archives
+```
+
+Each folder becomes an archive where the game's own scripts open it (`useArchiveIfExists`
+in G-Senjou's `#path_setting.tjs`: `System.exePath + "arc/voice.xp3"`; a folder no script
+names stays loose). The archives are plain XP3 (files stored, not compressed: they are
+compressed images and Ogg already; index zlib-compressed; not encrypted). `scenario/` stays
+loose because 3DVN reads `scenario/*.ks` (save sync's read marks), `video/` because the
+movie is a loose file in the original too, scripts (`.tjs`, `.ks`) everywhere. The same
+folder plays on the PC.
+
 Folders shared through the folder picker (USB drives) hold only `.3vp` / `.txt` games, not
 KiriKiri folders (the picker gives files, not paths the engine can read).
 
@@ -195,7 +224,9 @@ with).
 How it is wired (platform/android/app/src/main/java/.../KiriKiriActivity.java,
 KiriKiriInput.java, app/jni/, patches/krkrsdl2-android.patch):
 
-- the engine lower-cases storage paths and finds each part again by listing folders, which
+- the engine lower-cases storage paths and finds each part again by listing folders (each
+  folder listed once and kept, `patches/krkrsdl2-storage.patch`: listed again only when a name
+  is missing and the folder changed since, e.g. a new save), which
   an app may not do in `/data/app/~~Xy...` or `/storage/1A2B-3C4D`: the game folder, the
   save folder and the font are reached through lower-case links in `files/krkr/` (`game`,
   `data`, `font.ttf`); KAGParser is found through

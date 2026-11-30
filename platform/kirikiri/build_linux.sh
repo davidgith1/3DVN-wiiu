@@ -34,6 +34,7 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-audio.patch"   # sound: lock order (deadlock)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-pilerect.patch"   # Layer.pileRect/blendRect
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontcache.patch"   # fonts: faces kept, metrics in pages
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-autopath.patch"   # auto path table extended, not rebuilt
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-lookups.patch"   # missing names answered from the listings

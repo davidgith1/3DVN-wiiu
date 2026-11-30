@@ -1,0 +1,72 @@
+diff --git a/src/core/sdl2/SDLApplication.cpp b/src/core/sdl2/SDLApplication.cpp
+--- a/src/core/sdl2/SDLApplication.cpp
++++ b/src/core/sdl2/SDLApplication.cpp
+@@ -1023,6 +1023,7 @@
+ 			TVPThrowExceptionMessage(TJS_W("Cannot create surface: %1"), ttstr(SDL_GetError()));
+ 		}
+ 		this->bitmapCompletion->surface = this->surface;
++		this->bitmapCompletion->DirtyAll3dvn();   // 3DVN: a new texture: all of it up
+ 	}
+ #ifndef KRKRSDL2_ENABLE_ZOOM
+ 	SDL_Rect cliprect;
+@@ -1792,6 +1793,7 @@
+ 	{
+ 		this->repaintAt3dvn = 0;
+ 		this->UpdateWindow(utNormal);
++		if (this->bitmapCompletion) this->bitmapCompletion->DirtyAll3dvn();   // the texture was lost too
+ 		this->needsGraphicUpdate = true;
+ 	}
+ 	if (this->SharedTick3dvn()) return;
+@@ -1846,7 +1848,20 @@
+ 							rect.h = this->surface->h;
+ 						}
+ 						TVP3dvnProfScope prof(TVP3DVN_PROF_UPLOAD);   // 3DVN: src/3dvn/Profile3dvn.h
+-						SDL_UpdateTexture(this->texture, &rect, this->surface->pixels, this->surface->pitch);
++						// 3DVN: only what changed since the last upload (update_rect is never
++						// cleared: the whole picture went up on every present, 2 ms a frame on the
++						// Shield for a blinking click-wait glyph), from its own first pixel
++						tTVPRect &d = this->bitmapCompletion->dirty_rect;
++						if (d.left < 0) d.left = 0;
++						if (d.top < 0) d.top = 0;
++						if (d.right > this->surface->w) d.right = this->surface->w;
++						if (d.bottom > this->surface->h) d.bottom = this->surface->h;
++						if (!d.is_empty())
++						{
++							SDL_Rect dr = { d.left, d.top, d.get_width(), d.get_height() };
++							SDL_UpdateTexture(this->texture, &dr, (const Uint8 *)this->surface->pixels + d.top * this->surface->pitch + d.left * 4, this->surface->pitch);
++						}
++						d.clear();
+ 					}
+ 					if (TVP3dvnProfOn) TVP3dvnProfPresented();
+ 					TVP3dvnSharpScaling(this->renderer, this->texture);   // 3DVN: sharp at exact multiples
+diff --git a/src/core/sdl2/SDLBitmapCompletion.cpp b/src/core/sdl2/SDLBitmapCompletion.cpp
+--- a/src/core/sdl2/SDLBitmapCompletion.cpp
++++ b/src/core/sdl2/SDLBitmapCompletion.cpp
+@@ -8,6 +8,7 @@
+ {
+ 	surface = nullptr;
+ 	update_rect.clear();
++	dirty_rect.clear();
+ }
+ 
+ void TVPSDLBitmapCompletion::NotifyBitmapCompleted(iTVPLayerManager * manager,
+@@ -78,6 +79,7 @@
+ 		r.set_offsets(x, y);
+ 		r.set_size(cliprect.get_width(), cliprect.get_height());
+ 		update_rect.do_union(r);
++		if (dirty_rect.is_empty()) dirty_rect = r; else dirty_rect.do_union(r);   // 3DVN
+ 	}
+ 
+ }
+diff --git a/src/core/sdl2/SDLBitmapCompletion.h b/src/core/sdl2/SDLBitmapCompletion.h
+--- a/src/core/sdl2/SDLBitmapCompletion.h
++++ b/src/core/sdl2/SDLBitmapCompletion.h
+@@ -11,6 +11,8 @@
+ public:
+ 	SDL_Surface* surface;
+ 	tTVPRect update_rect;
++	tTVPRect dirty_rect;   // 3DVN: changed since the window's texture was last updated
++	void DirtyAll3dvn() { if (surface) dirty_rect = tTVPRect(0, 0, surface->w, surface->h); }
+ 	TVPSDLBitmapCompletion();
+ 	~TVPSDLBitmapCompletion();
+ 	void NotifyBitmapCompleted(iTVPLayerManager * manager,

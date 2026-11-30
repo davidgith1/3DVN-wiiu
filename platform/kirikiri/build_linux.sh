@@ -34,7 +34,7 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz.patch"
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 mkdir -p "$SRC/src/3dvn"
 cp "$HERE/src/Builtin3dvn.cpp" "$HERE/src/HiresText3dvn.cpp" "$SRC/src/3dvn/"
-cp "$HERE/src/Effects3dvn.cpp" "$SRC/src/3dvn/"
+cp "$HERE/src/Effects3dvn.cpp" "$HERE/src/GpuTrans3dvn.cpp" "$SRC/src/3dvn/"
 cp "$ROOT/source/stb_vorbis.h" "$SRC/src/3dvn/"
 # movies (VideoOverlay, in place of Kirikiri SDL2's VideoOvlImpl.cpp): MPEG-1 through pl_mpeg
 cp "$HERE/src/Movie3dvn.cpp" "$ROOT/third_party/pl_mpeg/pl_mpeg.h" "$SRC/src/3dvn/"

@@ -367,7 +367,18 @@ public:
 				fill(x, y);
 		return TJS_S_OK;
 	}
+
+	// the state of this step, to draw it on the GPU (GpuTrans3dvn.cpp)
+	void Peek(tjs_int &bs, tjs_int &ofsx, tjs_int &ofsy, tjs_int &ratio) const
+	{
+		bs = CurBlockSize; ofsx = CurOfsX; ofsy = CurOfsY; ratio = BlendRatio;
+	}
 };
+
+void TVP3dvnPeekMosaic(iTVPDivisibleTransHandler *h, tjs_int &bs, tjs_int &ofsx, tjs_int &ofsy, tjs_int &ratio)
+{
+	static_cast<tTVPMosaicTransHandler *>(h)->Peek(bs, ofsx, ofsy, ratio);
+}
 
 static iTVPBaseTransHandler *TVPCreateMosaicTrans(tTVP3dvnTransOptions &opt, tjs_uint64 time,
 	tTVPLayerType layertype, tjs_int width, tjs_int height)

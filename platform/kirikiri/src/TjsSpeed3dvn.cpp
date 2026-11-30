@@ -1143,8 +1143,21 @@ public:
 static tTJS3dvnCacheFile TJS3dvnCache;
 
 // in place of tTJSScriptBlock::Parse in SetText
+static double TJS3dvnCompileMs = 0, TJS3dvnLoadMs = 0;
+static void TJS3dvnLogTime(tTJSScriptBlock *block, const tjs_char *what, Uint64 t0, double &sum)
+{
+	double ms = (SDL_GetPerformanceCounter() - t0) * 1000.0 / SDL_GetPerformanceFrequency();
+	sum += ms;
+	char buf[96];
+	snprintf(buf, sizeof(buf), " in %.2f ms (in all: compiled %.1f ms, loaded %.1f ms)", ms,
+		TJS3dvnCompileMs, TJS3dvnLoadMs);
+	TVPAddLog(ttstr(TJS_W("(3DVN) script ")) + (block->GetName() ? block->GetName() : TJS_W("anonymous")) +
+		TJS_W(" ") + what + ttstr(buf));
+}
+
 void TJS3dvnParse(tTJSScriptBlock *block, const tjs_char *text, bool isexpr, bool resultneeded)
 {
+	Uint64 t0 = SDL_GetPerformanceCounter();
 	size_t len = TJS_strlen(text);
 	bool cacheable = !isexpr && len >= TJS3dvnCacheMinText && !TJS3dvnRecorder;
 	if(cacheable && !TJS3dvnCache.Tried) TJS3dvnCache.Open();
@@ -1154,7 +1167,11 @@ void TJS3dvnParse(tTJSScriptBlock *block, const tjs_char *text, bool isexpr, boo
 	if(cacheable)
 	{
 		key = tTJS3dvnCacheFile::Key(text, len, isexpr, resultneeded);
-		if(TJS3dvnCache.Find(block, key, text, len, flags)) return;
+		if(TJS3dvnCache.Find(block, key, text, len, flags))
+		{
+			TJS3dvnLogTime(block, TJS_W("loaded"), t0, TJS3dvnLoadMs);
+			return;
+		}
 	}
 	tjs_char *rewritten = TJS3dvnRewriteScript(block->GetTJS(), text);
 	tTJS3dvnCompileCache rec;
@@ -1179,6 +1196,7 @@ void TJS3dvnParse(tTJSScriptBlock *block, const tjs_char *text, bool isexpr, boo
 		else TVPAddLog(ttstr(TJS_W("(3DVN) compiled script not kept: ")) + rec.Why + TJS_W(" (") +
 			(block->GetName() ? block->GetName() : TJS_W("anonymous")) + TJS_W(")"));
 	}
+	if(len >= TJS3dvnCacheMinText && !isexpr) TJS3dvnLogTime(block, TJS_W("compiled"), t0, TJS3dvnCompileMs);
 }
 
 } // namespace TJS

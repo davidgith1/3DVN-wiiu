@@ -356,6 +356,16 @@ F4 quick save, F5 quick load, Backspace backlog, S skip, Ctrl held skip, Delete 
 V replay the voice; changeable in its Config). Other KAG games may bind other keys: leave
 those buttons out (below).
 
+**Clicks in auto mode** (all platforms; `TVP3dvnAutoClickScript` in `src/Builtin3dvn.cpp`).
+With G-Senjou's Config → Message → "Cancel automode by left click" off (the default), a click,
+tap, Enter / space, A or the remote's centre in auto mode completes the line being typed (as
+the game does) and, during auto mode's pause after a line or page (or its voice wait), goes on
+to the next line or page at once; auto mode stays on. The game itself ignored a click in that
+pause, and a click while typing showed the rest of the page at once (KAG ends that "skip to
+the click" at a line only outside auto mode; here at every line). With the option on, a click
+leaves auto mode, as before. The game's `onPrimaryClick` and `showLineBreak` are wrapped on its
+KAG window once it exists; the game's files are not changed. Auto mode off and skipping: unchanged.
+
 The bar keeps clear of the display cutout (a camera hole in a side bar) and, where the bar is
 wide enough, of the edge back-gesture strip; a side too narrow takes no buttons and hands them
 to the other side. It is dimmed after 4 s unused and lights up when touched; a touch anywhere
@@ -539,6 +549,28 @@ Measuring:
   `-datapath`). Game files pushed by `adb` into `Android/data/<app>/files/` need
   `chmod -R a+rX` there (else the app can't read them: "Cannot find storage startup.tjs").
 - PC: `KRKR_PROF=5` with the game; `tests/profile_report.sh console.log` makes the same report.
+
+## Main loop: waiting instead of spinning (`patches/krkrsdl2-idle.patch`)
+
+Kirikiri calls the *continuous handlers* (KAG's animations and `[wait]`-like loops, layer
+moves, transitions, G-Senjou's music-title box: everything registered with
+`System.addContinuousHandler`) on every main loop pass, and the loop did not wait at all while
+one was registered: up to 100,000 passes a second on PC (a whole core), 35,000 on the Shield,
+for a screen that shows 60 pictures. Now they are called at most once per display frame (the
+display's refresh rate; vsync paces the presents anyway) and the loop waits for events in
+between (`SDL_WaitEventTimeout` until they are due; input and timers still wake it at once).
+The handlers go by the tick they are given, so durations do not change (a transition ends on
+the first frame after its time, as with vsync before). `-krkrfps=N` / `KRKR_FPS=N` sets the rate,
+`-krkrfps=no` (or 0) brings back the old spin (to compare).
+
+On Android SDL has no real event wait (`SDL_WaitEvent` polls every 1 ms: a thousand wake-ups
+a second while the game only waits for a tap); there the loop waits on a semaphore that an
+SDL event watch posts for every event pushed (touches and keys from the Java side, the
+engine's timers, pause / resume), pumping at least every 100 ms all the same.
+
+Only the changed part of the picture goes to the GPU (`patches/krkrsdl2-upload.patch`): the
+window's update rectangle was never cleared, so every present uploaded the whole picture
+(2 ms a frame on the Shield, for a blinking click-wait glyph or one more typed character).
 
 ## Plan
 

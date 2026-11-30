@@ -30,6 +30,7 @@ public class KiriKiriActivity extends SDLActivity {
 
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
+        debugSwitches(getIntent().getStringExtra(EXTRA_ARGS));   // before the engine is loaded
         super.onCreate(savedInstanceState);
         input = new KiriKiriInput(this);
         // Android 13+ hands Back to the app as a callback (no key event): Esc for KAG
@@ -112,6 +113,26 @@ public class KiriKiriActivity extends SDLActivity {
             if (!word.isEmpty()) args.add(word);
         }
         return args.toArray(new String[0]);
+    }
+
+    /** The options -krkrlog[=yes] (the engine's log to logcat) and -krkrprof[=SECONDS] (the
+     * frame profiler, logcat tag "krkrprof") as KRKR_LOG / KRKR_PROF for the engine
+     * (src/Profile3dvn.cpp): both are off by default, the log costs CPU. They come in the args
+     * (the game's .kirikiri.txt args line, or am start --es args). */
+    private static void debugSwitches(String more) {
+        for (String word : more != null ? more.trim().split("\\s+") : new String[0]) {
+            String name = word.startsWith("-krkrlog") ? "KRKR_LOG" : word.startsWith("-krkrprof") ? "KRKR_PROF" : null;
+            if (name == null) continue;
+            int eq = word.indexOf('=');
+            String value = eq < 0 ? "1" : word.substring(eq + 1);
+            if (value.equals("yes")) value = "1";
+            try {
+                if (value.equals("no") || value.equals("0")) android.system.Os.unsetenv(name);
+                else android.system.Os.setenv(name, value, true);
+            } catch (Exception e) {
+                android.util.Log.w("krkrprof", "setenv " + name + ": " + e);
+            }
+        }
     }
 
     /** links/name -> target (replacing an older link); its path, or null if it failed. */

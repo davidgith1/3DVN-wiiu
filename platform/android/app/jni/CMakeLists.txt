@@ -39,6 +39,7 @@ if(EXISTS ${KIRIKIRI}/krkrsdl2/src/3dvn/Builtin3dvn.cpp AND EXISTS ${KIRIKIRI}/s
 	set(KRKRSDL2_ANDROID_LIBRARY_NAME krkr)
 	add_subdirectory(${KIRIKIRI}/krkrsdl2 ${CMAKE_BINARY_DIR}/krkrsdl2)
 	target_sources(krkrsdl2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/krkr_android.c)
+	target_link_libraries(krkrsdl2 log)   # Profile3dvn.cpp: logcat tag krkrprof
 	add_library(kagparser SHARED ${KIRIKIRI}/KAGParser/Main.cpp ${KIRIKIRI}/KAGParser/KAGParser.cpp
 		${KIRIKIRI}/stub/tp_stub.cpp)
 	target_include_directories(kagparser PRIVATE ${KIRIKIRI}/KAGParser ${KIRIKIRI}/stub)

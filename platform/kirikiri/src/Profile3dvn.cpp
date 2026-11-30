@@ -151,6 +151,7 @@ void Init()
 {
 	Inited = true;
 	int p = OptionLevel(TJS_W("-krkrprof"));
+	if (!p) p = EnvLevel("KRKR_PROF");   // again: Android's activity sets it after the library may have loaded
 	if (p) { TVP3dvnProfOn = true; if (p > 1) Interval = p; }
 	if (OptionLevel(TJS_W("-krkrlog"))) LogLevel = 1;
 	int s = EnvLevel("KRKR_PROF_SLOW");

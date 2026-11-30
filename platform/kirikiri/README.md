@@ -545,6 +545,10 @@ a second while the game only waits for a tap); there the loop waits on a semapho
 SDL event watch posts for every event pushed (touches and keys from the Java side, the
 engine's timers, pause / resume), pumping at least every 100 ms all the same.
 
+Only the changed part of the picture goes to the GPU (`patches/krkrsdl2-upload.patch`): the
+window's update rectangle was never cleared, so every present uploaded the whole picture
+(2 ms a frame on the Shield, for a blinking click-wait glyph or one more typed character).
+
 ## Plan
 
 1. **PC prototype**: build krkrsdl2 on Linux, run the test games unmodified, list what fails.

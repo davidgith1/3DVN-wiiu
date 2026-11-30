@@ -45,6 +45,7 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-profile.patch"
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-keys.patch"   # Android Back: Esc in a yes / no dialog
 # continuous handlers once a display frame, the main loop waits in between (-krkrfps / KRKR_FPS)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-idle.patch"
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-upload.patch"   # only the changed part of the picture to the GPU
 echo src/3dvn/Profile3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 mkdir -p "$SRC/src/3dvn"
 cp "$HERE/src/Builtin3dvn.cpp" "$HERE/src/HiresText3dvn.cpp" "$SRC/src/3dvn/"

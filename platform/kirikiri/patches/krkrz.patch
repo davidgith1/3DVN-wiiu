@@ -12,7 +12,7 @@ index 76ffe10..9347447 100644
  	if(TVPTerminateOnNoWindowStartup && TVPGetWindowCount() == 0 ) {
  		// no window is created and main window is invisible
 diff --git a/visual/FreeType.cpp b/visual/FreeType.cpp
-index ed71dd3..eb26b26 100644
+index ed71dd3..33529dc 100644
 --- a/visual/FreeType.cpp
 +++ b/visual/FreeType.cpp
 @@ -23,6 +23,19 @@
@@ -35,7 +35,44 @@ index ed71dd3..eb26b26 100644
  
  #include <algorithm>
  #include <vector>
-@@ -742,6 +755,10 @@ tFreeTypeFace::tFreeTypeFace(const std::vector<tjs_string> &fontname, tjs_uint32
+@@ -39,10 +52,36 @@
+ #include FT_BITMAP_H
+ #include FT_SFNT_NAMES_H
+ #include FT_TRUETYPE_IDS_H
++#include FT_OUTLINE_H
+ #ifdef _MSC_VER
+ #pragma warning(pop)
+ #endif
+ 
++// 3DVN: fullwidth forms of ASCII (U+FF01..FF5E) and the ideographic space that a font lacks
++// (Japanese games' English text keeps "：", "！", "（" from the Japanese fonts it was written for;
++// they were drawn as a space but measured one em wide, so text drawn after them did not land
++// where the game measured it) are drawn with the font's ASCII character in the middle of a
++// fullwidth cell, as a Japanese font (or a game's pre-rendered one) draws them: the game's height
++// wide (not enlarged by -realfontscale: a pre-rendered font's fullwidth cell is its height)
++static tjs_char TVP3dvnHalfwidthOf(tjs_char code)
++{
++	if( code >= 0xFF01 && code <= 0xFF5E ) return (tjs_char)( code - 0xFEE0 );
++	return code == 0x3000 ? TJS_W(' ') : 0;
++}
++// the glyph slot (holding the ASCII character for "code") widened to the fullwidth cell
++static void TVP3dvnWiden(FT_Face face, tjs_char code, tjs_int height)
++{
++	if( !TVP3dvnHalfwidthOf(code) || FT_Get_Char_Index(face, code) != 0 ) return;
++	FT_GlyphSlot g = face->glyph;
++	FT_Pos em = (FT_Pos)( height < 0 ? -height : height ) << 6;
++	if( g->advance.x >= em ) return;
++	FT_Pos pad = ( ( em - g->advance.x ) / 2 ) & ~(FT_Pos)63;   // whole pixels, as hinted
++	if( g->format == FT_GLYPH_FORMAT_OUTLINE ) FT_Outline_Translate( &g->outline, pad, 0 );
++	else g->bitmap_left += (FT_Int)( pad >> 6 );
++	g->metrics.horiBearingX += pad;
++	g->advance.x = g->metrics.horiAdvance = em;
++}
++
+ extern bool TVPEncodeUTF8ToUTF16( tjs_string &output, const std::string &source );
+ 
+ //---------------------------------------------------------------------------
+@@ -742,6 +781,10 @@ tFreeTypeFace::tFreeTypeFace(const std::vector<tjs_string> &fontname, tjs_uint32
  		if( ( options & TVP_FACE_OPTIONS_FILE ) == 0 )
  		{
  			Faces[i]->Face.reset( FreeTypeFaceList->GetFace( fontname[i], options ) );
@@ -46,7 +83,7 @@ index ed71dd3..eb26b26 100644
  		}
  #ifdef _WIN32
  #endif
-@@ -918,7 +935,9 @@ void tFreeTypeFace::SetHeight(int height)
+@@ -918,7 +961,9 @@ void tFreeTypeFace::SetHeight(int height)
  {
  	Height = height;
  	for( auto face = Faces.begin(); face != Faces.end(); face++ ) {
@@ -57,7 +94,42 @@ index ed71dd3..eb26b26 100644
  		if(err)
  		{
  			// TODO: Error ハンドリング
-@@ -1246,6 +1265,15 @@ void tFreeTypeFace::EnsureGlyphMetricsCache(tjs_char code)
+@@ -1150,6 +1195,7 @@ tjs_int tFreeTypeFace::LoadGlyphSlotFromCharcode(tjs_char code)
+ 			// フォントの変形を行う
+ 			if( (Options & TVP_TF_BOLD) && !(faceset->FTFace->style_flags & FT_STYLE_FLAG_BOLD) ) FT_GlyphSlot_Embolden( faceset->FTFace->glyph );
+ 			if( (Options & TVP_TF_ITALIC) && !(faceset->FTFace->style_flags & FT_STYLE_FLAG_ITALIC) ) FT_GlyphSlot_Oblique( faceset->FTFace->glyph );
++			TVP3dvnWiden( faceset->FTFace, code, Height );   // 3DVN
+ 
+ 			return GlyphMetricsCache[code].index;
+ 		}
+@@ -1162,6 +1208,10 @@ tjs_int tFreeTypeFace::LoadGlyphSlotFromCharcode(tjs_char code)
+ 	// TODO: スレッド保護
+ 
+ 	tjs_size count = Faces.size();
++	// 3DVN: a fullwidth form no face has is drawn with its ASCII character (TVP3dvnWiden)
++	tjs_char half = TVP3dvnHalfwidthOf(code);
++	for( tjs_size i = 0; i < count && half; i++ )
++		if( FT_Get_Char_Index(Faces[i]->FTFace, code) != 0 ) half = 0;
+ 	for( tjs_size i = 0; i < count; i++ )
+ 	{
+ 		std::unique_ptr<FaceSet>& faceset = Faces[i];
+@@ -1174,6 +1224,7 @@ tjs_int tFreeTypeFace::LoadGlyphSlotFromCharcode(tjs_char code)
+ 
+ 		// 文字コードから index を得る
+ 		FT_UInt glyph_index = FT_Get_Char_Index(faceset->FTFace, localcode);
++		if(glyph_index == 0 && half) glyph_index = FT_Get_Char_Index(faceset->FTFace, half);   // 3DVN
+ 		if(glyph_index == 0)
+ 			continue;
+ 
+@@ -1198,6 +1249,7 @@ tjs_int tFreeTypeFace::LoadGlyphSlotFromCharcode(tjs_char code)
+ 		// フォントの変形を行う
+ 		if( (Options & TVP_TF_BOLD) && !(faceset->FTFace->style_flags & FT_STYLE_FLAG_BOLD) ) FT_GlyphSlot_Embolden( faceset->FTFace->glyph );
+ 		if( (Options & TVP_TF_ITALIC) && !(faceset->FTFace->style_flags & FT_STYLE_FLAG_ITALIC) ) FT_GlyphSlot_Oblique( faceset->FTFace->glyph );
++		TVP3dvnWiden( faceset->FTFace, code, Height );   // 3DVN
+ 
+ 		GlyphMetricsCache[code].glyph_index = glyph_index;
+ 		GlyphMetricsCache[code].index = (tjs_int)i;
+@@ -1246,6 +1298,15 @@ void tFreeTypeFace::EnsureGlyphMetricsCache(tjs_char code)
  		// tGlyphBitmap を作成して返す
  		//int baseline = (int)(face->height + face->descender) * face->size->metrics.y_ppem / face->units_per_EM;
  		int baseline = (int)( face->ascender ) * face->size->metrics.y_ppem / face->units_per_EM;
@@ -73,6 +145,21 @@ index ed71dd3..eb26b26 100644
  		GlyphMetricsCache[code].baseline = baseline;
  		/*
  		FT_Render_Glyph でレンダリングしないと以下の各値は取得できない
+diff --git a/visual/FreeTypeFontRasterizer.cpp b/visual/FreeTypeFontRasterizer.cpp
+index c7545fa..e811238 100644
+--- a/visual/FreeTypeFontRasterizer.cpp
++++ b/visual/FreeTypeFontRasterizer.cpp
+@@ -153,6 +153,10 @@ tTVPCharacterData* FreeTypeFontRasterizer::GetBitmap( const tTVPFontAndCharacter
+ 	tTVPCharacterData* data = Face->GetGlyphFromCharcode(font.Character);
+ 	if( data == NULL ) {
+ 		data = Face->GetGlyphFromCharcode( Face->GetDefaultChar() );
++		// 3DVN: a character no face has advances as far as GetTextExtent measures it (the
++		// height), not as far as the default character: text placed by measured widths (hi-res
++		// text, right-aligned text) landed where it was not drawn
++		if( data ) data->Metrics.CellIncX = Face->GetHeight();
+ 	}
+ 	if( data == NULL ) {
+ 		data = Face->GetGlyphFromCharcode( Face->GetFirstChar() );
 diff --git a/visual/LayerIntf.cpp b/visual/LayerIntf.cpp
 index f871955..db0b539 100644
 --- a/visual/LayerIntf.cpp

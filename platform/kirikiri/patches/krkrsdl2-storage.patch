@@ -1,0 +1,178 @@
+diff --git a/src/core/base/sdl2/StorageImpl.cpp b/src/core/base/sdl2/StorageImpl.cpp
+index 615f029..e092fe4 100644
+--- a/src/core/base/sdl2/StorageImpl.cpp
++++ b/src/core/base/sdl2/StorageImpl.cpp
+@@ -49,6 +49,122 @@
+ #include "AndroidAssetManager.h"
+ #endif
+ 
++#if defined(__linux__)   /* Linux and Android */
++//---------------------------------------------------------------------------
++// 3DVN: folder listings, kept. Every file name is found again part by part, case-insensitively,
++// by listing each folder of its path (GetLocallyAccessibleName), and the auto path table is
++// rebuilt from listings of the game's folders several times at start and when the app comes
++// back: on a slow drive (a USB drive on Android: 12 s to list a folder of 15,000 voices) that
++// is minutes. A folder is listed once; a name not in its listing lists it again only when the
++// folder changed since (its time: a save written in the data folder) or was listed in the
++// second it last changed.
++//---------------------------------------------------------------------------
++#include <ctime>
++#include <memory>
++#include <mutex>
++#include <string>
++#include <unordered_map>
++#include <vector>
++struct tTVP3dvnFolder
++{
++	struct timespec MTime;
++	time_t Listed;
++	std::unordered_map<std::string, std::string> Names;   // lower case -> as on disk
++	std::vector<std::string> Files;   // regular files, in listing order
++};
++static std::mutex TVP3dvnFoldersLock;
++static std::unordered_map<std::string, std::shared_ptr<const tTVP3dvnFolder> > TVP3dvnFolders;
++
++static std::string TVP3dvnLower(const char *s)
++{
++	std::string r(s);
++	for (auto &c : r) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
++	return r;
++}
++
++// the folder's listing (kept, or listed again if again is true); nullptr with errno set when
++// the folder cannot be listed
++static std::shared_ptr<const tTVP3dvnFolder> TVP3dvnListFolder(const std::string &path, bool again)
++{
++	{
++		std::lock_guard<std::mutex> lock(TVP3dvnFoldersLock);
++		auto i = TVP3dvnFolders.find(path);
++		if (i != TVP3dvnFolders.end())
++		{
++			if (!again) return i->second;
++			TVP3dvnFolders.erase(i);
++		}
++	}
++	struct stat st;
++	DIR *dirp = opendir(path.c_str());
++	if (!dirp) return nullptr;
++	auto folder = std::make_shared<tTVP3dvnFolder>();
++	if (fstat(dirfd(dirp), &st) == 0) folder->MTime = st.st_mtim;
++	else folder->MTime.tv_sec = 0, folder->MTime.tv_nsec = 0;
++	folder->Listed = time(nullptr);
++	struct dirent *entry;
++	while ((entry = readdir(dirp)))
++	{
++		folder->Names.emplace(TVP3dvnLower(entry->d_name), entry->d_name);   // the first wins
++		if (entry->d_type == DT_REG) folder->Files.push_back(entry->d_name);
++	}
++	closedir(dirp);
++	std::lock_guard<std::mutex> lock(TVP3dvnFoldersLock);
++	TVP3dvnFolders[path] = folder;
++	return folder;
++}
++
++// a listing that may no longer be what is in the folder
++static bool TVP3dvnFolderChanged(const std::string &path, const tTVP3dvnFolder &folder)
++{
++	struct stat st;
++	if (stat(path.c_str(), &st) != 0) return true;
++	return st.st_mtim.tv_sec != folder.MTime.tv_sec || st.st_mtim.tv_nsec != folder.MTime.tv_nsec ||
++		folder.Listed <= folder.MTime.tv_sec + 1;
++}
++
++// the name as it is on disk in that folder ("" if none): kept listings, listed again when the
++// name is not in one that may be out of date
++static bool TVP3dvnFindInFolder(const std::string &path, const std::string &name, std::string &found)
++{
++	auto folder = TVP3dvnListFolder(path, false);
++	if (!folder) return false;
++	std::string key = TVP3dvnLower(name.c_str());
++	auto i = folder->Names.find(key);
++	if (i == folder->Names.end() && TVP3dvnFolderChanged(path, *folder))
++	{
++		int saved = errno;
++		auto fresh = TVP3dvnListFolder(path, true);
++		errno = saved;
++		if (fresh) folder = fresh;
++		i = folder->Names.find(key);
++	}
++	found = i != folder->Names.end() ? i->second : std::string();
++	return true;
++}
++
++// GetListAt from a kept listing (listed again if the folder changed); false if it cannot be listed
++static bool TVP3dvnListAt(const std::string &path, iTVPStorageLister *lister)
++{
++	auto folder = TVP3dvnListFolder(path, false);
++	if (folder && TVP3dvnFolderChanged(path, *folder)) folder = TVP3dvnListFolder(path, true);
++	if (!folder) return false;
++	for (const auto &name : folder->Files)
++	{
++		tjs_char fname[256];
++		tjs_int count = TVPUtf8ToWideCharString(name.c_str(), fname);
++		fname[count] = TJS_W('\0');
++		ttstr file(fname);
++#ifdef KRKRZ_CASE_INSENSITIVE
++		file.ToLowerCase();
++#endif
++		lister->Add(file);
++	}
++	return true;
++}
++#define TVP3DVN_FOLDER_CACHE
++#endif
++
+ //---------------------------------------------------------------------------
+ // tTVPFileMedia
+ //---------------------------------------------------------------------------
+@@ -186,6 +302,9 @@ void TJS_INTF_METHOD tTVPFileMedia::GetListAt(const ttstr &_name, iTVPStorageLis
+ 		AAssetManager *asset_manager = AndroidAssetManager_Get_AssetManager();
+ 		AAssetDir* android_dr;
+ #endif
++#if defined(TVP3DVN_FOLDER_CACHE)
++		if (TVP3dvnListAt(nname, lister)) return;
++#endif
+ #if defined(__vita__)
+ 		SceUID dr;
+ 		if( ( dr = sceIoDopen(nname.c_str()) ) >= 0 )
+@@ -385,6 +504,19 @@ void TJS_INTF_METHOD tTVPFileMedia::GetLocallyAccessibleName(ttstr &name)
+ 		struct dirent *direntp;
+ 		nnewname += ((path_entries != 2) || (path_entries == 2 && domain_name != "?")) ? "/" : "./";
+ 
++#if defined(TVP3DVN_FOLDER_CACHE)
++		std::string kept_name;
++		if (TVP3dvnFindInFolder(nnewname, nwalker, kept_name))
++		{
++			if (kept_name.empty())
++			{
++				nnewname += ptr_cur;
++				break;
++			}
++			nnewname += kept_name;
++		}
++		else
++#endif
+ 		if ((dirp = opendir(nnewname.c_str())))
+ 		{
+ 			bool found = false;
+diff --git a/src/core/base/sdl2/SystemImpl.cpp b/src/core/base/sdl2/SystemImpl.cpp
+index 98ab714..093cf88 100644
+--- a/src/core/base/sdl2/SystemImpl.cpp
++++ b/src/core/base/sdl2/SystemImpl.cpp
+@@ -1066,6 +1066,16 @@ TJS_BEGIN_NATIVE_PROP_DECL(exePath)
+ {
+ 	TJS_BEGIN_NATIVE_PROP_GETTER
+ 	{
++		// 3DVN: the game's folder (the folder of its data.xp3), where its .exe is on Windows:
++		// games open their archives there (G-Senjou: System.exePath + "arc/voice.xp3")
++		ttstr game = TVPProjectDir;
++		if (!game.IsEmpty() && game.GetLastChar() == TVPArchiveDelimiter)
++			game = TVPExtractStoragePath(ttstr(game.c_str(), game.GetLen() - 1));
++		if (!game.IsEmpty() && game.GetLastChar() == TJS_W('/'))
++		{
++			*result = game;
++			return TJS_S_OK;
++		}
+ 		*result = TVPGetAppPath();
+ 		return TJS_S_OK;
+ 	}

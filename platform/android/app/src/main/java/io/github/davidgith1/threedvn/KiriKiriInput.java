@@ -18,13 +18,14 @@ import org.libsdl.app.SDLActivity;
  * with two fingers is a right click (KAG: the menu, or hide the text, or back out); a finger
  * that moves drags with the left button (sliders, scrollbars).
  *
- * Keys (KAG 3's own: Enter next / choose, Esc as a right click, R backlog, A auto mode, F skip
- * to the next choice, held Ctrl skips; the arrows move between buttons):
+ * Keys (KAG 3's own: Enter next / choose, Esc as a right click, A auto mode, F skip to the
+ * next choice, held Ctrl skips; the arrows move between buttons; the wheel opens the backlog):
  *
  *   remote centre, Enter, controller A          Enter
  *   Back, Menu, controller B / START            Esc
  *   Back held (remote), controller SELECT held  quit the game (it asks first)
- *   controller X, left shoulder, rewind         R (backlog)
+ *   controller X, left shoulder, rewind         mouse wheel up (backlog, in KAG and in games
+ *                                               that move it to another key, like G-Senjou)
  *   controller Y, play / pause                  A (auto mode)
  *   right shoulder / trigger, fast-forward      Ctrl, held (skip)
  *   left trigger, controller SELECT             F (skip to the next choice)
@@ -129,6 +130,9 @@ final class KiriKiriInput {
 
     // -------------------------------------------------------------------------------- keys --
 
+    /** mapKey: not a key but the mouse wheel turned up once. */
+    private static final int WHEEL_UP = -1;
+
     /** The key KiriKiri gets for an Android key, 0 to leave it to SDL / Android. */
     private static int mapKey(int keyCode) {
         switch (keyCode) {
@@ -145,7 +149,7 @@ final class KiriKiriInput {
             case KeyEvent.KEYCODE_BUTTON_X:
             case KeyEvent.KEYCODE_BUTTON_L1:
             case KeyEvent.KEYCODE_MEDIA_REWIND:
-                return KeyEvent.KEYCODE_R;
+                return WHEEL_UP;
             case KeyEvent.KEYCODE_BUTTON_Y:
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
             case KeyEvent.KEYCODE_MEDIA_PLAY:
@@ -173,6 +177,12 @@ final class KiriKiriInput {
         int code = event.getKeyCode();
         int mapped = mapKey(code);
         if (mapped == 0) return false;
+        if (mapped == WHEEL_UP) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                SDLActivity.onNativeMouse(0, MotionEvent.ACTION_SCROLL, 0f, 1f, false);
+            }
+            return true;
+        }
         boolean quits = code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_BUTTON_SELECT;
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (event.getRepeatCount() == 0) {

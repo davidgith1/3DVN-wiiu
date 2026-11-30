@@ -73,11 +73,69 @@ public class ThreeDvnActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         publishGameFolders();   // a drive plugged in since, or the permission just granted
+        // back in 3DVN while a KiriKiri game still runs (Home, then 3DVN's icon): 3DVN waits
+        // for it (source/kirikiri.c), so the game comes to the front again
+        getWindow().getDecorView().postDelayed(() -> {
+            if (kirikiriSeen && kirikiriStarted != 0 && hasWindowFocus() && kirikiriProcessAlive()) {
+                startActivity(new Intent(this, KiriKiriActivity.class));
+            }
+        }, 1500);
+    }
+
+    // ---- KiriKiri games (branch kirikiri-engine), started from 3DVN's game list ----
+
+    private volatile long kirikiriStarted;   // when Play started one (0: none playing)
+    private volatile boolean kirikiriSeen;   // its process has been seen running
+
+    /** Called by the engine (source/kirikiri.c, on its thread): KiriKiriActivity on the game
+     * (its folder, data.xp3 or .exe), saves in `datapath`, options `args`. Returns null, or
+     * why it could not start. */
+    public String startKiriKiri(String game, String datapath, String args) {
+        Intent intent = new Intent(this, KiriKiriActivity.class)
+                .putExtra(KiriKiriActivity.EXTRA_GAME, game)
+                .putExtra(KiriKiriActivity.EXTRA_DATAPATH, datapath)
+                .putExtra(KiriKiriActivity.EXTRA_ARGS, args);
+        kirikiriSeen = false;
+        kirikiriStarted = android.os.SystemClock.uptimeMillis();
+        try {
+            startActivity(intent);
+        } catch (Exception failed) {
+            kirikiriStarted = 0;
+            return "cannot start the KiriKiri engine: " + failed.getMessage();
+        }
+        return null;
+    }
+
+    /** Called by the engine while a KiriKiri game plays: true until the game's process
+     * (":kirikiri", which ends with the game) is gone. */
+    public boolean kiriKiriRunning() {
+        if (kirikiriStarted == 0) return false;
+        if (kirikiriProcessAlive()) {
+            kirikiriSeen = true;
+            return true;
+        }
+        if (!kirikiriSeen && android.os.SystemClock.uptimeMillis() - kirikiriStarted < 15000) {
+            return true;   // still starting
+        }
+        kirikiriStarted = 0;
+        return false;
+    }
+
+    private boolean kirikiriProcessAlive() {
+        android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> processes =
+                manager != null ? manager.getRunningAppProcesses() : null;
+        for (int i = 0; processes != null && i < processes.size(); ++i) {
+            if (processes.get(i).processName.endsWith(":kirikiri")) return true;
+        }
+        return false;
     }
 
     /** VN_GAMES_DIRS: the game folders on removable drives, ";"-separated: the links to the
      * folders chosen in the folder picker (see linkPickedGames), then each drive's own app
-     * folder (Android/data/<app>/files/3dvn/games, readable without any permission). */
+     * folder (Android/data/<app>/files/3dvn/games, readable without any permission); then the
+     * kirikiri/ folders (KiriKiri games, internal storage and drives: Android/data/<app>/files/
+     * kirikiri), where KiriKiriActivity also takes games from. */
     private void publishGameFolders() {
         StringBuilder dirs = new StringBuilder();
         File links = linkPickedGames();
@@ -88,6 +146,10 @@ public class ThreeDvnActivity extends SDLActivity {
             File inApp = new File(appDirs[i], "3dvn/games");
             inApp.mkdirs();   // so it can be found when the drive is plugged into a computer
             if (inApp.isDirectory()) append(dirs, inApp);
+        }
+        for (File appDir : appDirs) {
+            File kirikiri = appDir != null ? new File(appDir, "kirikiri") : null;
+            if (kirikiri != null && kirikiri.isDirectory()) append(dirs, kirikiri);
         }
         SDLActivity.nativeSetenv("VN_GAMES_DIRS", dirs.toString());
     }

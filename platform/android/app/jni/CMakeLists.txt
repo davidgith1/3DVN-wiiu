@@ -7,6 +7,9 @@ project(threedvn C CXX)
 set(DEPS ${CMAKE_CURRENT_SOURCE_DIR}/../../deps)
 set(ENGINE ${CMAKE_CURRENT_SOURCE_DIR}/../../../..)
 
+# shared SDL2 / SDL2_ttf (krkrsdl2 below forces BUILD_SHARED_LIBS off in the cache for its own
+# libraries, which would rename SDL2_ttf's target on the next configure)
+set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
 add_subdirectory(${DEPS}/SDL ${CMAKE_BINARY_DIR}/SDL)
 set(SDL2TTF_VENDORED ON CACHE BOOL "" FORCE)
 set(SDL2TTF_HARFBUZZ OFF CACHE BOOL "" FORCE)
@@ -35,6 +38,7 @@ set(KIRIKIRI ${ENGINE}/build-kirikiri)
 if(EXISTS ${KIRIKIRI}/krkrsdl2/src/3dvn/Builtin3dvn.cpp AND EXISTS ${KIRIKIRI}/stub/tp_stub.cpp)
 	set(KRKRSDL2_ANDROID_LIBRARY_NAME krkr)
 	add_subdirectory(${KIRIKIRI}/krkrsdl2 ${CMAKE_BINARY_DIR}/krkrsdl2)
+	target_sources(krkrsdl2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/krkr_android.c)
 	add_library(kagparser SHARED ${KIRIKIRI}/KAGParser/Main.cpp ${KIRIKIRI}/KAGParser/KAGParser.cpp
 		${KIRIKIRI}/stub/tp_stub.cpp)
 	target_include_directories(kagparser PRIVATE ${KIRIKIRI}/KAGParser ${KIRIKIRI}/stub)

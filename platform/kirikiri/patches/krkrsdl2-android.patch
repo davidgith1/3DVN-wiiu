@@ -1,0 +1,287 @@
+--- a/src/core/sdl2/SDLApplication.cpp
++++ b/src/core/sdl2/SDLApplication.cpp
+@@ -54,6 +54,12 @@
+ #define KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
+ #endif
+ 
++// 3DVN: Android has one SDL window: KiriKiri's other windows (yes / no dialogs ...) share it,
++// drawn centred over the main window (see TVPWindowWindow::SharedTick3dvn)
++#if defined(__ANDROID__)
++#define TVP3DVN_SHARED_WINDOW
++#endif
++
+ // 3DVN: the game's picture (e.g. 1280x720) on a screen an exact multiple of it (2x at 1440p,
+ // 3x at 4K): every game pixel becomes a sharp block (text stays crisp) instead of a bilinear
+ // blur; any other size keeps smooth scaling (uneven pixel blocks would make text wobble).
+@@ -553,6 +559,13 @@
+ #endif
+ 	int lastMouseX;
+ 	int lastMouseY;
++	// 3DVN: a window drawn in the main window's SDL window (TVP3DVN_SHARED_WINDOW)
++	bool shared3dvn = false;
++	TVPWindowWindow *root3dvn = nullptr;
++	int paintW3dvn = 0, paintH3dvn = 0;
++	Uint32 repaintAt3dvn = 0;   // back from the background: draw everything again then
++	bool SharedTick3dvn();
++	void SharedOffset3dvn(int &x, int &y);
+ 
+ #ifdef KRKRSDL2_ENABLE_ZOOM
+ 	tTVPRect FullScreenDestRect;
+@@ -816,6 +829,14 @@
+ 	window_flags |= SDL_WINDOW_HIDDEN;
+ #endif
+ 
++#ifdef TVP3DVN_SHARED_WINDOW
++	for (TVPWindowWindow *w3 = this->_prevWindow; w3; w3 = w3->_prevWindow)
++	{
++		if (!w3->shared3dvn && w3->window && w3->renderer) this->root3dvn = w3;
++	}
++	this->shared3dvn = !!this->root3dvn;
++	if (this->shared3dvn) this->window = this->root3dvn->window; else
++#endif
+ 	this->window = SDL_CreateWindow("krkrsdl2", new_window_x, new_window_y, new_window_w, new_window_h, window_flags);
+ 	if (!this->window)
+ 	{
+@@ -851,7 +872,8 @@
+ #endif
+ 	{
+ #if !defined(__EMSCRIPTEN__) || (defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
+-		this->renderer = SDL_CreateRenderer(this->window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
++		this->renderer = this->shared3dvn ? this->root3dvn->renderer :
++			SDL_CreateRenderer(this->window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+ 		if (!this->renderer)
+ 		{
+ 			TVPAddLog(ttstr("Cannot create SDL renderer: ") + ttstr(SDL_GetError()));
+@@ -927,6 +949,16 @@
+ 		SDL_FreeSurface(this->surface);
+ 		this->surface = nullptr;
+ 	}
++	if (this->shared3dvn)
++	{
++		// the main window's: not this window's to destroy; the main window shows again
++		this->renderer = nullptr;
++		this->window = nullptr;
++		for (TVPWindowWindow *w3 = _lastWindowWindow; w3; w3 = w3->_prevWindow)
++		{
++			if (w3 == this->root3dvn) w3->needsGraphicUpdate = true;
++		}
++	}
+ 	if (this->renderer)
+ 	{
+ 		SDL_DestroyRenderer(this->renderer);
+@@ -957,6 +989,8 @@
+ 
+ void TVPWindowWindow::SetPaintBoxSize(tjs_int w, tjs_int h)
+ {
++	this->paintW3dvn = w;
++	this->paintH3dvn = h;
+ #ifdef KRKRSDL2_ENABLE_ZOOM
+ 	this->LayerWidth = w;
+ 	this->LayerHeight = h;
+@@ -998,7 +1032,7 @@
+ #ifdef KRKRSDL2_ENABLE_ZOOM
+ 		this->UpdateActualZoom();
+ #else
+-		SDL_RenderSetLogicalSize(this->renderer, w, h);
++		if (!this->shared3dvn) SDL_RenderSetLogicalSize(this->renderer, w, h);
+ #endif
+ 	}
+ 	if (this->TJSNativeInstance)
+@@ -1023,6 +1057,14 @@
+ 
+ void TVPWindowWindow::TranslateWindowToDrawArea(int &x, int &y)
+ {
++	if (this->shared3dvn)
++	{
++		int ox, oy;
++		this->SharedOffset3dvn(ox, oy);
++		x -= ox;
++		y -= oy;
++		return;
++	}
+ #ifdef KRKRSDL2_ENABLE_ZOOM
+ #ifdef KRKRZ_ENABLE_CANVAS
+ 	if (this->context)
+@@ -1039,6 +1081,14 @@
+ 
+ void TVPWindowWindow::TranslateDrawAreaToWindow(int &x, int &y)
+ {
++	if (this->shared3dvn)
++	{
++		int ox, oy;
++		this->SharedOffset3dvn(ox, oy);
++		x += ox;
++		y += oy;
++		return;
++	}
+ #ifdef KRKRSDL2_ENABLE_ZOOM
+ #ifdef KRKRZ_ENABLE_CANVAS
+ 	if (this->context)
+@@ -1241,7 +1291,7 @@
+ }
+ void TVPWindowWindow::ShowWindowAsModal()
+ {
+-#if defined(KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE)
++#if defined(KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE) && !defined(TVP3DVN_SHARED_WINDOW)
+ 	TVPThrowExceptionMessage(TJS_W("Showing window as modal is not supported"));
+ #else
+ 	this->in_mode_ = true;
+@@ -1264,11 +1314,17 @@
+ }
+ bool TVPWindowWindow::GetVisible()
+ {
++	if (this->shared3dvn) return this->isVisible;
+ 	return (!this->visibilityHasInitialized) ? this->isVisible : (!!this->window && !!(SDL_GetWindowFlags(this->window) & SDL_WINDOW_SHOWN));
+ }
+ void TVPWindowWindow::SetVisible(bool visible)
+ {
+ 	this->isVisible = visible;
++	if (this->shared3dvn)
++	{
++		this->root3dvn->needsGraphicUpdate = true;   // shown over it, or gone from it
++		this->needsGraphicUpdate = true;
++	}
+ 	if (!this->visibilityHasInitialized)
+ 	{
+ 		return;
+@@ -1454,6 +1510,12 @@
+ {
+ 	w = 0;
+ 	h = 0;
++	if (this->shared3dvn)
++	{
++		w = this->paintW3dvn;
++		h = this->paintH3dvn;
++		return;
++	}
+ #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
+ 	if (this->window)
+ 	{
+@@ -1474,6 +1536,7 @@
+ tjs_int TVPWindowWindow::GetWidth() const
+ {
+ 	int w = 0;
++	if (this->shared3dvn) return this->paintW3dvn;
+ #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
+ 	if (this->window)
+ 	{
+@@ -1495,6 +1558,7 @@
+ tjs_int TVPWindowWindow::GetHeight() const
+ {
+ 	int h = 0;
++	if (this->shared3dvn) return this->paintH3dvn;
+ #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
+ 	if (this->window)
+ 	{
+@@ -1719,6 +1783,15 @@
+ 		if (SDL_TICKS_PASSED(SDL_GetTicks(), this->presentAgainUntil)) this->presentAgainUntil = 0;
+ 		else if (!this->bitmapCompletion->update_rect.is_empty()) this->needsGraphicUpdate = true;
+ 	}
++#ifdef TVP3DVN_SHARED_WINDOW
++	if (this->repaintAt3dvn && SDL_TICKS_PASSED(SDL_GetTicks(), this->repaintAt3dvn))
++	{
++		this->repaintAt3dvn = 0;
++		this->UpdateWindow(utNormal);
++		this->needsGraphicUpdate = true;
++	}
++	if (this->SharedTick3dvn()) return;
++#endif
+ 	if (this->needsGraphicUpdate)
+ 	{
+ 		if (this->bitmapCompletion)
+@@ -1837,6 +1910,62 @@
+ 	}
+ #endif
+ }
++// 3DVN (TVP3DVN_SHARED_WINDOW): where a shared window sits in the main window's picture
++void TVPWindowWindow::SharedOffset3dvn(int &x, int &y)
++{
++	int rw = 0, rh = 0;
++	if (this->renderer) SDL_RenderGetLogicalSize(this->renderer, &rw, &rh);
++	x = (rw - this->paintW3dvn) / 2;
++	y = (rh - this->paintH3dvn) / 2;
++	if (x < 0) x = 0;
++	if (y < 0) y = 0;
++}
++
++// 3DVN (TVP3DVN_SHARED_WINDOW): while a shared window is shown, every frame is the main
++// window's picture, darkened, with the shown shared windows centred over it. Returns false
++// when there is none (the usual drawing).
++bool TVPWindowWindow::SharedTick3dvn()
++{
++	TVPWindowWindow *root = this->shared3dvn ? this->root3dvn : this;
++	bool any = false;
++	for (TVPWindowWindow *w3 = _lastWindowWindow; w3; w3 = w3->_prevWindow)
++	{
++		if (w3->shared3dvn && w3->root3dvn == root && w3->isVisible && w3->texture) any = true;
++	}
++	if (!any || !root->renderer || !root->texture) return false;
++	if (!this->needsGraphicUpdate) return true;
++	// this window's latest picture into its texture
++	if (this->texture && this->surface)
++	{
++		SDL_UpdateTexture(this->texture, nullptr, this->surface->pixels, this->surface->pitch);
++	}
++	this->needsGraphicUpdate = false;
++	this->hasDrawn = true;
++	SDL_Renderer *r = root->renderer;
++	SDL_SetRenderDrawColor(r, 0, 0, 0, 0xFF);
++	SDL_RenderClear(r);
++	SDL_RenderCopy(r, root->texture, nullptr, nullptr);
++	SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
++	SDL_SetRenderDrawColor(r, 0, 0, 0, 0x80);
++	SDL_RenderFillRect(r, nullptr);
++	SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
++	SDL_SetRenderDrawColor(r, 0, 0, 0, 0xFF);
++	// oldest first, so the newest dialog is on top
++	TVPWindowWindow *first = _lastWindowWindow;
++	while (first && first->_prevWindow) first = first->_prevWindow;
++	for (TVPWindowWindow *w3 = first; w3; w3 = w3->_nextWindow)
++	{
++		if (!w3->shared3dvn || w3->root3dvn != root || !w3->isVisible || !w3->texture) continue;
++		SDL_Rect dest;
++		w3->SharedOffset3dvn(dest.x, dest.y);
++		dest.w = w3->paintW3dvn;
++		dest.h = w3->paintH3dvn;
++		SDL_RenderCopy(r, w3->texture, nullptr, &dest);
++	}
++	SDL_RenderPresent(r);
++	return true;
++}
++
+ void TVPWindowWindow::InvalidateClose()
+ {
+ 	this->TJSNativeInstance = nullptr;
+@@ -2050,7 +2179,12 @@
+ 	r.bottom = this->LayerHeight;
+ #else
+ 	r.clear();
+-	if (this->renderer)
++	if (this->shared3dvn)
++	{
++		r.right = this->paintW3dvn;
++		r.bottom = this->paintH3dvn;
++	}
++	else if (this->renderer)
+ 	{
+ 		SDL_RenderGetLogicalSize(this->renderer, &(r.right), &(r.bottom));
+ 		SDL_RenderSetLogicalSize(this->renderer, r.right, r.bottom);
+@@ -2620,6 +2754,18 @@
+ 					refresh_controllers();
+ 					return;
+ 				}
++#ifdef TVP3DVN_SHARED_WINDOW
++				case SDL_APP_DIDENTERFOREGROUND:
++				case SDL_RENDER_TARGETS_RESET:
++				case SDL_RENDER_DEVICE_RESET:
++				{
++					// Android: the picture is lost while in the background (and drawn too early
++					// on return): draw it all again a moment later
++					for (TVPWindowWindow *w3 = _lastWindowWindow; w3; w3 = w3->_prevWindow)
++						w3->repaintAt3dvn = SDL_GetTicks() + 300;
++					return;
++				}
++#endif
+ 				case SDL_WINDOWEVENT:
+ 				{
+ 					switch (event.window.event)

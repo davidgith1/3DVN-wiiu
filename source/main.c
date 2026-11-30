@@ -2614,9 +2614,11 @@ static void launch_kirikiri(void)
 	audio_stop_music(0.0f);
 	audio_stop_sfx();
 	kirikiri_playing = 1;
+#ifndef __ANDROID__   /* Android: the game's activity covers 3DVN's */
 	vn_hide_windows(1);
+#endif
 #else
-	snprintf(notice, sizeof(notice), "KiriKiri games play on PC");
+	snprintf(notice, sizeof(notice), "KiriKiri games play on PC and Android");
 #endif
 }
 
@@ -2630,7 +2632,7 @@ static int kirikiri_wait(void)
 		return 1;
 	}
 	kirikiri_playing = 0;
-#ifdef VN_KIRIKIRI
+#if defined(VN_KIRIKIRI) && !defined(__ANDROID__)
 	vn_hide_windows(0);
 #endif
 	kirikiri_load_system_save();   /* endings seen meanwhile */
@@ -6591,7 +6593,9 @@ static int kirikiri_import_sources(char folders[][400], int max)
 #ifdef VN_KIRIKIRI
 	const char *chosen = getenv("VN_KIRIKIRI_IMPORT"), *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
 	if (chosen != NULL && chosen[0]) snprintf(places[count++], 400, "%s", chosen);
-#ifdef __APPLE__
+#if defined(__ANDROID__)
+	else if (kirikiri_default_datapath(places[count], 400)) ++count;
+#elif defined(__APPLE__)
 	else if (home != NULL) snprintf(places[count++], 400, "%s/Library/Application Support/krkrsdl2", home);
 #else
 	else if (data != NULL && data[0] == '/') snprintf(places[count++], 400, "%s/krkrsdl2", data);

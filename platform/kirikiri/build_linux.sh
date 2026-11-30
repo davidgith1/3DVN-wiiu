@@ -3,6 +3,7 @@
 # built-in plugin stand-ins, plus the KAGParser plugin KAG games need.
 #
 #   platform/kirikiri/build_linux.sh          (from the repository root; needs podman and git)
+#   platform/kirikiri/build_linux.sh --sources    (only fetch and patch, for the Android app)
 #
 # Output, build-kirikiri/dist/:
 #   krkrsdl2           the engine: krkrsdl2 GAME_FOLDER/
@@ -30,6 +31,7 @@ git -C "$SRC" checkout -q -- .
 git -C "$SRC/external/krkrz" checkout -q -- .
 git -C "$SRC" apply "$HERE/patches/krkrsdl2.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz.patch"
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 mkdir -p "$SRC/src/3dvn"
 cp "$HERE/src/Builtin3dvn.cpp" "$HERE/src/HiresText3dvn.cpp" "$SRC/src/3dvn/"
 cp "$HERE/src/Effects3dvn.cpp" "$SRC/src/3dvn/"
@@ -42,6 +44,15 @@ if [ ! -d "$OUT/KAGParser/.git" ]; then
 	git -C "$OUT/KAGParser" checkout -q "$KAGPARSER_COMMIT"
 fi
 grep -q "<cstring>" "$OUT/KAGParser/KAGParser.h" || sed -i 's/#include <vector>/#include <vector>\n#include <cstring>/' "$OUT/KAGParser/KAGParser.h"
+
+# --sources: stop here, with the plugin stub made on this machine (needs python3): what the
+# Android app's Gradle build uses (platform/android, see README.md "Android")
+if [ "$1" = "--sources" ]; then
+	rm -rf "$OUT/stub" && mkdir "$OUT/stub"
+	(cd "$SRC" && python3 ./src/core/base/sdl2/makestub.py "$OUT/stub" >/dev/null)
+	echo "sources ready in $OUT"
+	exit 0
+fi
 
 podman build -q -t localhost/3dvn-krkr-build -f "$HERE/Containerfile" "$HERE" >/dev/null
 podman run --rm -v "$OUT:/b:Z" -w /b localhost/3dvn-krkr-build sh -ec '

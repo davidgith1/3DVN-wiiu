@@ -152,6 +152,16 @@ typedef enum {
 
 static float lower_h(void);
 #define SELECT_EXIT_Y (lower_h() - 40.0f)   /* the game list's Exit button */
+/* Android: a TV remote has only the D-pad, A and Back, and START never quits there, so the
+   D-pad also stops on every list's bottom button (VN_DPAD_EXTRA_BUTTON, as on the PSP): the
+   game list's Exit was out of reach otherwise. Exit asks for a second press, and Back on the
+   game list selects Exit. VN_LIST_EXIT_TEST builds the same on PC, to test it. */
+#if defined(__ANDROID__) || defined(VN_LIST_EXIT_TEST)
+#define VN_ANDROID_LISTS 1
+#ifndef VN_DPAD_EXTRA_BUTTON
+#define VN_DPAD_EXTRA_BUTTON 1
+#endif
+#endif
 /* The game list on the bottom screen: 6 rows from the top; on a phone upright, taller rows
    (larger type) stacked from the Exit button up, where a thumb reaches. */
 static int select_rows(void);
@@ -4471,7 +4481,7 @@ static void draw_title_menu(void)
 #define START_HINT "START exit app"
 #endif
 static int hit_button(const Button *buttons, int count, const touchPosition *touch);
-#ifdef __ANDROID__
+#ifdef VN_ANDROID_LISTS
 static u32 exit_armed_at;   /* the game list's Exit was chosen once (ms); a second time quits */
 #endif
 static int touch_list_buttons(Button *out, const char *const *labels, int count, const char *extra);
@@ -5153,7 +5163,8 @@ static void draw_quit_confirm(void)
 
 /* With VN_DPAD_EXTRA_BUTTON (PSP: no touch screen) the D-pad also stops on a list's bottom
    button (Back, Close, Game list, Exit) and A presses it. A flag rather than a cursor value,
-   so the cursor stays a valid slot / option / item index. */
+   so the cursor stays a valid slot / option / item index.
+   Android does the same (VN_ANDROID_LISTS, at the top). */
 static int list_extra_focus;
 static int lower_screen_shown = 1;   /* PC / PSP: whether the lower screen's overlay is up */
 
@@ -5365,7 +5376,7 @@ static void draw_slot_panel(void)
 	int slot_count;
 	int total = slot_panel_buttons(buttons, labels, &slot_count);
 	draw_touch_buttons(slot_panel_header(), buttons, total,
-		slot_deleting >= 0 ? -1 : panel_cursor - slot_first());
+		slot_deleting >= 0 ? -1 : list_extra_focus ? slot_count + 1 : panel_cursor - slot_first());
 	if (slot_deleting < 0) draw_touch_scrollbar(slot_first(), SLOT_VISIBLE, SAVE_SLOTS);
 }
 
@@ -7726,7 +7737,9 @@ static void draw_bottom(C3D_RenderTarget *target)
 	if (mode == MODE_SELECT) {
 		const float pitch = select_pitch(), top = select_top();
 		const float row_scale = pitch > 28.0f ? 0.6f : 0.45f;
-		draw_line("Choose a game", 14, 6, pitch > 28.0f ? 0.65f : 0.55f, COLOR_ACCENT, Z_TEXT, 0.0f);
+		/* a notice ("Press Exit again to quit 3DVN") takes the heading's place */
+		draw_line(notice[0] != '\0' ? notice : "Choose a game", 14, 6, pitch > 28.0f ? 0.65f : 0.55f,
+			COLOR_ACCENT, Z_TEXT, BOTTOM_W - 28);
 		if (game_count == 0) {
 			draw_wrapped("No games found. Put each game in sd:/3ds/3dvn/games/NAME/ with a main.3vs script.",
 				14, 40, BOTTOM_W - 28, 0.45f, dim, Z_TEXT);
@@ -8770,7 +8783,7 @@ int main(int argc, char **argv)
 #endif
 		if (start_requested) {   /* e.g. the game list's Exit button */
 			start_requested = 0;
-#ifdef __ANDROID__
+#ifdef VN_ANDROID_LISTS
 			/* a TV remote's A lands on Exit easily: quit only when it is chosen twice */
 			if (now_ms() - exit_armed_at > 4000) {
 				exit_armed_at = now_ms();
@@ -8839,6 +8852,9 @@ int main(int argc, char **argv)
 			if (list_extra_chosen(down)) {
 				start_requested = 1;   /* the Exit button */
 				down &= ~(u32)KEY_A;
+#ifdef VN_ANDROID_LISTS
+				list_extra_focus = 1;   /* it stays selected for the second press */
+#endif
 			}
 			if (down & KEY_TOUCH) {
 				touchPosition touch;
@@ -8848,6 +8864,12 @@ int main(int argc, char **argv)
 					down &= ~(u32)KEY_TOUCH;
 				}
 			}
+#ifdef VN_ANDROID_LISTS
+			/* Back (a remote's, or a controller's B) has nothing to go back to here: it moves
+			   the selection to Exit, which then asks for a second press as always */
+			if (down & KEY_B) list_extra_focus = 1;
+			if (game_count == 0 && (down & (KEY_DUP | KEY_DDOWN))) list_extra_focus = 1;   /* Exit alone */
+#endif
 			if (game_count > 0) {
 				list_nav(&select_cursor, game_count, down);
 				if (down & KEY_TOUCH) {

@@ -265,6 +265,9 @@ static void TVP3dvnStorageArgument(const tjs_char *in, const tjs_char *out, bool
 
 void TVP3dvnRunPrelude()
 {
+	// next to the engine unless given (System.exePath is the game's folder: see SystemImpl.cpp)
+	TVPSetCommandLine(TJS_W("-3dvn-plugindir"), TVPGetAppPath());
+	TVPSetCommandLine(TJS_W("-3dvn-fontfile"), TVPGetAppPath() + TJS_W("font.ttf"));
 	TVP3dvnStorageArgument(TJS_W("-plugindir"), TJS_W("-3dvn-plugindir"), true);
 	TVP3dvnStorageArgument(TJS_W("-fontfile"), TJS_W("-3dvn-fontfile"), false);
 	TVPExecuteScript(ttstr(TVP3dvnPrelude), ttstr(TJS_W("3dvn-prelude.tjs")), 0);

@@ -6605,8 +6605,20 @@ static int kirikiri_import_sources(char folders[][400], int max)
 	(void)data;
 #endif
 	for (int i = 0; i < count; ++i) {
+		if (folders == NULL) {
+			/* only whether to offer Import saves (each time the menu is built): a folder with
+			   save-like files; which are this game's is found when it is picked */
+			char own[400], found_prefix[1][64];
+			struct stat info;
+			kirikiri_datapath(own, sizeof(own));
+			size_t length = strlen(own);
+			if (length > 1 && own[length - 1] == '/') own[length - 1] = '\0';
+			if (stat(places[i], &info) == 0 && S_ISDIR(info.st_mode) && strcmp(places[i], own) != 0
+				&& kirikiri_folder_prefixes(places[i], found_prefix, 1) > 0) ++found;
+			continue;
+		}
 		if (!kirikiri_import_source(places[i], prefix, sizeof(prefix))) continue;
-		if (folders != NULL && found < max) snprintf(folders[found], 400, "%s", places[i]);
+		if (found < max) snprintf(folders[found], 400, "%s", places[i]);
 		++found;
 	}
 	return found;

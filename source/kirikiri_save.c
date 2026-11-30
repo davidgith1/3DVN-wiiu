@@ -894,7 +894,24 @@ static void find_data_names(const char *text, char names[][64], int *count, int 
 	}
 }
 
-static void scan_scripts(const char *dir, int depth, int config_pass, char names[][64], int *count, int max)
+/* KAG games' folders of pictures, sounds and archives: no scripts there, and listing them is
+   slow (G-Senjou's voice/ has 14,617 files: 12 s on a USB drive on Android) */
+static int asset_folder(const char *name)
+{
+	static const char *const assets[] = {
+		"savedata", "arc", "voice", "bgm", "sound", "se", "bgimage", "fgimage", "evimage", "face",
+		"image", "video", "movie", "rule", "font", "cg", "thum", "plugin",
+	};
+	for (size_t i = 0; i < sizeof(assets) / sizeof(assets[0]); ++i) {
+		if (!strcasecmp(name, assets[i])) return 1;
+	}
+	return 0;
+}
+
+/* dataName in the .tjs files of dir (and its folders, depth deep): own[] from the game's
+   settings, config[] from KAG's Config.tjs */
+static void scan_scripts(const char *dir, int depth, char own[][64], int *own_count, char config[][64],
+	int *config_count, int max)
 {
 	DIR *folder = opendir(dir);
 	if (folder == NULL) return;
@@ -905,16 +922,21 @@ static void scan_scripts(const char *dir, int depth, int config_pass, char names
 		snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
 		size_t length = strlen(entry->d_name);
 		if (length > 4 && !strcasecmp(entry->d_name + length - 4, ".tjs")) {
-			if ((strcasecmp(entry->d_name, "Config.tjs") == 0) != config_pass) continue;
 			size_t size = 0;
 			unsigned char *data = kirikiri_read_file(path, &size);
 			char *text = data != NULL ? kirikiri_decode_save(data, size) : NULL;
-			if (text != NULL) find_data_names(text, names, count, max);
+			if (text == NULL) {
+			} else if (strcasecmp(entry->d_name, "Config.tjs") == 0) {
+				find_data_names(text, config, config_count, max);
+			} else {
+				find_data_names(text, own, own_count, max);
+			}
 			free(text);
 			free(data);
-		} else if (depth > 0 && strcasecmp(entry->d_name, "savedata") != 0) {
+		} else if (depth > 0 && !asset_folder(entry->d_name) && !strchr(entry->d_name, '.')) {
 			struct stat info;
-			if (stat(path, &info) == 0 && S_ISDIR(info.st_mode)) scan_scripts(path, depth - 1, config_pass, names, count, max);
+			if (stat(path, &info) == 0 && S_ISDIR(info.st_mode))
+				scan_scripts(path, depth - 1, own, own_count, config, config_count, max);
 		}
 	}
 	closedir(folder);
@@ -922,9 +944,23 @@ static void scan_scripts(const char *dir, int depth, int config_pass, char names
 
 int kirikiri_game_data_names(const char *game_dir, char names[][64], int max)
 {
-	int count = 0;
-	scan_scripts(game_dir, 1, 0, names, &count, max);   /* the game's own settings */
-	scan_scripts(game_dir, 1, 1, names, &count, max);   /* then KAG's Config.tjs */
+	/* the last game's, kept: its scripts do not change while 3DVN runs */
+	static char kept_dir[700], kept[8][64];
+	static int kept_count = -1;
+	if (kept_count < 0 || strcmp(kept_dir, game_dir) != 0) {
+		char config[8][64];
+		int config_count = 0;
+		kept_count = 0;
+		scan_scripts(game_dir, 1, kept, &kept_count, config, &config_count, 8);
+		for (int i = 0; i < config_count; ++i) {   /* the game's own settings, then KAG's Config.tjs */
+			int known = 0;
+			for (int j = 0; j < kept_count; ++j) known |= !strcmp(kept[j], config[i]);
+			if (!known && kept_count < 8) snprintf(kept[kept_count++], 64, "%s", config[i]);
+		}
+		snprintf(kept_dir, sizeof(kept_dir), "%s", game_dir);
+	}
+	int count = kept_count < max ? kept_count : max;
+	for (int i = 0; i < count; ++i) snprintf(names[i], 64, "%s", kept[i]);
 	return count;
 }
 

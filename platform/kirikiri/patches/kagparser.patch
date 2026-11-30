@@ -1,0 +1,60 @@
+diff --git a/KAGParser.cpp b/KAGParser.cpp
+index b0951c2..bfef886 100644
+--- a/KAGParser.cpp
++++ b/KAGParser.cpp
+@@ -396,9 +396,27 @@ tjs_error TJS_INTF_METHOD
+ 	return TJS_S_OK;
+ }
+ //---------------------------------------------------------------------------
++// 3DVN: see KAGParser.h
++ttstr tTJSNI_KAGParser::GetCurLineString3dvn()
++{
++	if(!CurLineStr) return ttstr(CurLineStr);
++	if(LineBufferUsing && CurLineStr == LineBuffer.c_str()) return LineBuffer;
++	if(CurLineStr != CurLineCachePtr3dvn || Scenario != CurLineCacheScenario3dvn)
++	{
++		if(Scenario) Scenario->AddRef();   // (its text stays, and at this address)
++		if(CurLineCacheScenario3dvn) CurLineCacheScenario3dvn->Release();
++		CurLineCacheScenario3dvn = Scenario;
++		CurLineCachePtr3dvn = CurLineStr;
++		CurLineCache3dvn = ttstr(CurLineStr);
++		if(!Scenario) CurLineCachePtr3dvn = NULL;   // (a line not of a scenario: not kept)
++	}
++	return CurLineCache3dvn;
++}
++//---------------------------------------------------------------------------
+ void TJS_INTF_METHOD tTJSNI_KAGParser::Invalidate()
+ {
+ 	// invalidate this object
++	if(CurLineCacheScenario3dvn) CurLineCacheScenario3dvn->Release(), CurLineCacheScenario3dvn = NULL;   // 3DVN
+ 
+ 	// release objects
+ 	if(DicAssign) DicAssign->Release();
+@@ -2478,7 +2496,7 @@ TJS_BEGIN_NATIVE_PROP_DECL(curLineStr)
+ 	TJS_BEGIN_NATIVE_PROP_GETTER
+ 	{
+ 		TJS_GET_NATIVE_INSTANCE(/*var. name*/_this, /*var. type*/tTJSNI_KAGParser);
+-		*result = ttstr(_this->GetCurLineStr());
++		*result = _this->GetCurLineString3dvn();   // 3DVN: (not copied each time)
+ 		return TJS_S_OK;
+ 	}
+ 	TJS_END_NATIVE_PROP_GETTER
+diff --git a/KAGParser.h b/KAGParser.h
+index f24afa1..5e40e3c 100644
+--- a/KAGParser.h
++++ b/KAGParser.h
+@@ -299,6 +299,14 @@ public:
+ 	tjs_int GetCurLine() const { return CurLine; }
+ 	tjs_int GetCurPos() const { return CurPos; }
+ 	const tjs_char* GetCurLineStr() const { return CurLineStr; }
++	// 3DVN: curLineStr as a string without copying the line each time it is read (G-Senjou's
++	// English word wrapping reads conductor.curLineStr[i] for every character of the line for
++	// every character drawn: a copy of the whole line each time made showing a page cubic in
++	// its length). The line of a scenario held here (it stays as it is) or the line buffer.
++	ttstr GetCurLineString3dvn();
++	ttstr CurLineCache3dvn;
++	const tjs_char *CurLineCachePtr3dvn = NULL;
++	tTVPScenarioCacheItem *CurLineCacheScenario3dvn = NULL;
+ 
+ 	void SetProcessSpecialTags(bool b) { ProcessSpecialTags = b; }
+ 	bool GetProcessSpecialTags() const { return ProcessSpecialTags; }

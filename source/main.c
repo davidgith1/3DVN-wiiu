@@ -2,6 +2,7 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include <dirent.h>
+#include <unistd.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stddef.h>
@@ -28,6 +29,7 @@
 #include "pack.h"
 #include "ftp.h"
 #include "savefile.h"
+#include "kirikiri.h"
 #ifndef VN_SDL   /* 3DS: no boot.log (the SDL platform layer's) */
 #define vn_log(...) ((void)0)
 #define vn_debug(...) ((void)0)
@@ -142,7 +144,7 @@ typedef enum {
 
 typedef enum { MODE_SELECT, MODE_TITLE, MODE_PLAY, MODE_ERROR } Mode;
 typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDINGS, TITLE_GUIDE, TITLE_SYNC,
-	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER } TitleItem;
+	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI } TitleItem;
 typedef enum {
 	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY
 } Wait;
@@ -157,6 +159,14 @@ static float select_top(void), select_pitch(void);
 static int start_requested;    /* acts like START on the next frame */
 static char game_names[MAX_GAMES][64];
 static char game_titles[MAX_GAMES][64];   /* "title" from each game's game.3vc, or empty */
+/* KiriKiri games (PC): a folder with a KiriKiri game, played in the KiriKiri engine (a
+   separate program, see kirikiri.h). 3DVN shows its menu for it: play, endings, guide.
+   games/<name>.kirikiri.txt (optional) has lines "title ...", "args ..." (engine options,
+   e.g. -realfontscale=1.17) and "guide <name>" (games/<name>.txt is the guide). */
+static unsigned char game_is_kirikiri[MAX_GAMES];
+static int kirikiri_game;      /* the chosen game is a KiriKiri game */
+static int kirikiri_playing;   /* the engine runs (3DVN's window is hidden meanwhile) */
+static char *kirikiri_system_save;   /* its system save (the "sf" flags) as text, or NULL */
 /* The folder each listed game is in: GAMES_DIR, or one of the extra folders in VN_GAMES_DIRS
    ("dir1;dir2": Android's USB drives and SD cards). Saves and settings stay under ROOT_DIR. */
 static char game_bases[MAX_GAMES][200];
@@ -594,7 +604,9 @@ static void clock_battery_text(char *out, size_t size)
        Sora - good ending = g_0a g_10
    An ending counts as seen when any of the globals after "=" is non-zero. When a story
    ends ("stop", or a "return" with nothing to return to) the engine itself sets
-   g_end_<chapter file>, e.g. g_end_gm04, so games without their own flags can use that. */
+   g_end_<chapter file>, e.g. g_end_gm04, so games without their own flags can use that.
+   A KiriKiri game's names are flags in its system save (see kirikiri_flag_seen):
+       Kanon - good end = kanon_clear gked.trail_p154 */
 #define MAX_ENDINGS 40
 #define ENDING_VARS 6
 typedef struct {
@@ -629,7 +641,7 @@ static void endings_parse(const char *text)
 		ending->var_count = 0;
 		for (char *word = strtok(equals + 1, " \t\r,|"); word != NULL && ending->var_count < ENDING_VARS;
 			word = strtok(NULL, " \t\r,|")) {
-			if (is_global_name(word)) {
+			if (is_global_name(word) || kirikiri_game) {
 				snprintf(ending->vars[ending->var_count++], GS_NAME_LEN, "%s", word);
 			}
 		}
@@ -664,8 +676,22 @@ static void endings_load(void)
 	free(text);
 }
 
+/* KiriKiri: a flag is a number in the system save's sflags (KAG's "sf"): "kanon_clear" is
+   sf.kanon_clear; "gked.trail_p154" counts the times label *p154 of gked.ks was passed. */
+static int kirikiri_flag_seen(const char *name)
+{
+	double value = 0.0;
+	return kirikiri_save_number(kirikiri_system_save, name, &value) && value != 0.0;
+}
+
 static int ending_seen(const Ending *ending)
 {
+	if (kirikiri_game) {
+		for (int v = 0; v < ending->var_count; ++v) {
+			if (kirikiri_flag_seen(ending->vars[v])) return 1;
+		}
+		return 0;
+	}
 	for (int v = 0; v < ending->var_count; ++v) {
 		for (int g = 0; g < global_count; ++g) {
 			if (globals[g].number != 0 && strcmp(globals[g].name, ending->vars[v]) == 0) return 1;
@@ -1544,6 +1570,28 @@ static void play_audio_event(const GsEvent *e, int is_music)
 
 static void scan_games_in(const char *base);
 
+/* A line "<key> <value>" of games/<name>.kirikiri.txt (next to the KiriKiri game's folder). */
+static int kirikiri_setting(const char *base, const char *name, const char *key, char *out, size_t size)
+{
+	char path[400], line[512];
+	size_t key_length = strlen(key);
+	snprintf(path, sizeof(path), "%s/%s.kirikiri.txt", base, name);
+	FILE *file = vn_open_file(path, "rb");
+	if (file == NULL) return 0;
+	int found = 0;
+	while (!found && fgets(line, sizeof(line), file) != NULL) {
+		if (strncmp(line, key, key_length) != 0 || (line[key_length] != ' ' && line[key_length] != '\t')) continue;
+		char *value = line + key_length;
+		while (*value == ' ' || *value == '\t') ++value;
+		size_t end = strlen(value);
+		while (end > 0 && (value[end - 1] == '\r' || value[end - 1] == '\n' || value[end - 1] == ' ')) value[--end] = '\0';
+		snprintf(out, size, "%s", value);
+		found = 1;
+	}
+	fclose(file);
+	return found;
+}
+
 static void scan_games(void)
 {
 	game_count = 0;
@@ -1564,6 +1612,14 @@ static void scan_games(void)
 	for (int i = 0; i < game_count; ++i) {
 		char config_text[2048], path[320];
 		int length = -1;
+		if (game_is_kirikiri[i]) {   /* its title (or folder name), marked as played in KiriKiri */
+			char title[48];
+			if (!kirikiri_setting(game_bases[i], game_names[i], "title", title, sizeof(title))) {
+				snprintf(title, sizeof(title), "%s", game_names[i]);
+			}
+			snprintf(game_titles[i], sizeof(game_titles[0]), "%s (KiriKiri)", title);
+			continue;
+		}
 		snprintf(path, sizeof(path), "%s/%s/game.3vc", game_bases[i], game_names[i]);
 		FILE *file = fopen(path, "rb");
 		if (file != NULL) {
@@ -1618,16 +1674,27 @@ static void scan_games_in(const char *base)
 			int listed = 0;
 			for (int i = 0; i < game_count; ++i) listed |= !strcmp(game_names[i], name);
 			if (!listed) {
+				game_is_kirikiri[game_count] = 0;
 				snprintf(game_bases[game_count], sizeof(game_bases[0]), "%s", base);
 				snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", name);
 			}
 			continue;
 		}
 		snprintf(path, sizeof(path), "%s/%s/" SCRIPT_FILE, base, entry->d_name);
-		if (stat(path, &info) == 0) {
+		int kirikiri = 0;
+		if (stat(path, &info) != 0) {
+#ifdef VN_KIRIKIRI
+			char target[400];
+			snprintf(path, sizeof(path), "%s/%s", base, entry->d_name);
+			kirikiri = kirikiri_game_target(path, target, sizeof(target));
+#endif
+			if (!kirikiri) continue;
+		}
+		{
 			int listed = 0;
 			for (int i = 0; i < game_count; ++i) listed |= !strcmp(game_names[i], entry->d_name);
 			if (!listed) {
+				game_is_kirikiri[game_count] = (unsigned char)kirikiri;
 				snprintf(game_bases[game_count], sizeof(game_bases[0]), "%s", base);
 				snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", entry->d_name);
 			}
@@ -2436,6 +2503,126 @@ static int switch_script(const char *name)
 	return 1;
 }
 
+/* ---------- KiriKiri games ---------- */
+
+/* Where the engine keeps the game's saves: the game's own savedata/ folder when it has one
+   (a Windows install: the same saves as there), else <saves>/kirikiri/<name>/. Absolute. */
+static void kirikiri_datapath(char *out, size_t size)
+{
+	char path[400];
+	struct stat info;
+	snprintf(path, sizeof(path), "%s/savedata", game_dir);
+	if (stat(path, &info) != 0 || !S_ISDIR(info.st_mode)) {
+		mkdir(ROOT_DIR, 0777);
+		mkdir(SAVES_DIR, 0777);
+		mkdir(SAVES_DIR "/kirikiri", 0777);
+		snprintf(path, sizeof(path), SAVES_DIR "/kirikiri/%s", game_name);
+		mkdir(path, 0777);
+	}
+	char here[300] = "";
+	if (path[0] != '/' && getcwd(here, sizeof(here)) != NULL) {
+		snprintf(out, size, "%s/%s/", here, path[0] == '.' && path[1] == '/' ? path + 2 : path);
+	} else {
+		snprintf(out, size, "%s/", path);
+	}
+}
+
+/* Reads the game's system save (<dataName>su.ksd: KAG's sflags) for the endings checklist.
+   Its file name prefix is the game's own: the newest *su.ksd in the save folder. */
+static void kirikiri_load_system_save(void)
+{
+	free(kirikiri_system_save);
+	kirikiri_system_save = NULL;
+	char folder[400], best[700] = "";
+	kirikiri_datapath(folder, sizeof(folder));
+	DIR *dir = opendir(folder);
+	if (dir == NULL) return;
+	struct dirent *entry;
+	time_t newest = 0;
+	while ((entry = readdir(dir)) != NULL) {
+		size_t length = strlen(entry->d_name);
+		if (length < 6 || strcasecmp(entry->d_name + length - 6, "su.ksd") != 0) continue;
+		char path[700];
+		struct stat info;
+		snprintf(path, sizeof(path), "%s%s", folder, entry->d_name);
+		if (stat(path, &info) == 0 && (best[0] == '\0' || info.st_mtime > newest)) {
+			newest = info.st_mtime;
+			snprintf(best, sizeof(best), "%s", path);
+		}
+	}
+	closedir(dir);
+	if (best[0] != '\0') kirikiri_system_save = kirikiri_read_save(best);
+}
+
+/* The KiriKiri game's menu in 3DVN (the title screen's place): play, endings, guide. */
+static void start_kirikiri_menu(void)
+{
+	config_defaults(&config);
+	set_game_font("");
+	char title[48];
+	if (kirikiri_setting(games_dir, game_name, "title", title, sizeof(title))) {
+		snprintf(config.title, sizeof(config.title), "%s", title);
+	}
+	extras_available = 0;
+	endings_load();
+	kirikiri_load_system_save();
+	guide_find();
+	char guide[64];
+	if (guide_file[0] == '\0' && kirikiri_setting(games_dir, game_name, "guide", guide, sizeof(guide))) {
+		snprintf(guide_file, sizeof(guide_file), "%s/%s.txt", games_dir, guide);
+		FILE *file = vn_open_file(guide_file, "rb");
+		if (file != NULL) fclose(file);
+		else guide_file[0] = '\0';
+	}
+	panel = panel_return = PANEL_NONE;
+	ui_hidden = 0;
+	waiting = PLAY_NONE;
+	build_title_items();
+	mode = MODE_TITLE;
+}
+
+/* Play: the KiriKiri engine on the game, in its own window; 3DVN waits, hidden. */
+static void play_kirikiri(void)
+{
+#ifdef VN_KIRIKIRI
+	char target[400], datapath[400], args[256] = "", error[160];
+	if (!kirikiri_game_target(game_dir, target, sizeof(target))) {
+		snprintf(notice, sizeof(notice), "No KiriKiri game in %.60s", game_dir);
+		return;
+	}
+	kirikiri_datapath(datapath, sizeof(datapath));
+	kirikiri_setting(games_dir, game_name, "args", args, sizeof(args));
+	if (!kirikiri_launch(target, datapath, args, error, sizeof(error))) {
+		snprintf(notice, sizeof(notice), "%.90s", error);
+		return;
+	}
+	audio_stop_music(0.0f);
+	audio_stop_sfx();
+	kirikiri_playing = 1;
+	vn_hide_windows(1);
+#else
+	snprintf(notice, sizeof(notice), "KiriKiri games play on PC");
+#endif
+}
+
+/* Each frame while the engine runs: 1 (nothing else to do). Once it exits: back to the menu. */
+static int kirikiri_wait(void)
+{
+	if (!kirikiri_playing) return 0;
+	int status = 0;
+	if (kirikiri_running(&status)) {
+		svcSleepThread(100 * 1000000LL);
+		return 1;
+	}
+	kirikiri_playing = 0;
+#ifdef VN_KIRIKIRI
+	vn_hide_windows(0);
+#endif
+	kirikiri_load_system_save();   /* endings seen meanwhile */
+	if (status != 0) snprintf(notice, sizeof(notice), "The KiriKiri engine stopped (%d)", status);
+	return 0;
+}
+
 static void start_game(const char *name)
 {
 	extras_mode = 0;
@@ -2457,6 +2644,15 @@ static void start_game(const char *name)
 		if (!strcmp(game_names[i], name)) snprintf(games_dir, sizeof(games_dir), "%s", game_bases[i]);
 	}
 	snprintf(game_dir, sizeof(game_dir), "%s/%s", games_dir, name);
+	kirikiri_game = 0;
+	for (int i = 0; i < game_count; ++i) {
+		if (!strcmp(game_names[i], name)) kirikiri_game = game_is_kirikiri[i];
+	}
+	if (kirikiri_game) {
+		pack_close();
+		start_kirikiri_menu();
+		return;
+	}
 	{
 		/* games/<name>.3vp: the game's archive. A folder games/<name>/ next to it holds
 		   override files (patches, mods) that replace the archived ones. */
@@ -2510,6 +2706,13 @@ static void start_game(const char *name)
 static void build_title_items(void)
 {
 	title_count = 0;
+	if (kirikiri_game) {
+		title_items[title_count++] = TITLE_KIRIKIRI;
+		if (ending_count > 0) title_items[title_count++] = TITLE_ENDINGS;
+		if (guide_file[0] != '\0') title_items[title_count++] = TITLE_GUIDE;
+		title_cursor = 0;
+		return;
+	}
 	/* Continue: a resume here, or one perhaps on the server (auto sync) */
 	if (resume_exists() || sync_configured()) title_items[title_count++] = TITLE_CONTINUE;
 	title_items[title_count++] = TITLE_START;
@@ -4145,6 +4348,7 @@ static const char *title_item_label(int item)
 	case TITLE_GUIDE: return config.labels[LABEL_GUIDE];
 	case TITLE_SYNC: return config.labels[LABEL_SYNC];
 	case TITLE_CONTINUE: return "Continue";
+	case TITLE_KIRIKIRI: return "Play (KiriKiri)";
 	case TITLE_WAIT: return "Checking the server...";
 	case TITLE_HERE: return continue_here_label;
 	case TITLE_SERVER: return continue_server_label;
@@ -4379,6 +4583,8 @@ static void draw_top(C3D_RenderTarget *target)
 			draw_endings_top();
 		} else if (panel == PANEL_SYNC) {
 			draw_sync_top();
+		} else if (panel == PANEL_GUIDE) {
+			draw_guide_top();
 		} else {
 			draw_title_menu();
 		}
@@ -6866,6 +7072,17 @@ static void autosync_poll(void);
 
 static void leave_game(void)
 {
+	if (kirikiri_game) {
+		kirikiri_game = 0;
+		free(kirikiri_system_save);
+		kirikiri_system_save = NULL;
+		ending_count = 0;
+		config_defaults(&config);
+		scan_games();
+		panel = PANEL_NONE;
+		mode = MODE_SELECT;
+		return;
+	}
 	resume_checkpoint(1);
 	autosync_finish();
 	read_save();
@@ -6973,6 +7190,9 @@ static void choose_title_item(void)
 		break;
 	case TITLE_START:
 		begin_game();
+		break;
+	case TITLE_KIRIKIRI:
+		play_kirikiri();
 		break;
 	case TITLE_LOAD:
 		open_panel(PANEL_LOAD);
@@ -7637,6 +7857,7 @@ int main(int argc, char **argv)
 	float notice_age = 0.0f;
 	u32 last = now_ms();
 	while (aptMainLoop()) {
+		if (kirikiri_wait()) continue;   /* a KiriKiri game is being played */
 		hidScanInput();
 		u32 down = hidKeysDown();
 		u32 repeat = hidKeysDownRepeat();

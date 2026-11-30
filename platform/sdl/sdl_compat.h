@@ -36,6 +36,8 @@ typedef void (*ThreadFunc)(void *);
    one resizable window with the top screen; the bottom (touch) screen appears as an overlay
    only when main.c says it's needed (menus, choices, title, game list). */
 int vn_desktop_mode(void);
+/* PC: hide the windows (1) while another program runs, or show and raise them again (0). */
+void vn_hide_windows(int hidden);
 /* Desktop mode: whether the lower screen shows as an overlay (1); 2 = no overlay, but a
    panel is up on the main screen (the PC guide) and the wheel scrolls it (vn_wheel_take);
    3 = no overlay, a menu on the main screen: the wheel moves through it, right click / Esc

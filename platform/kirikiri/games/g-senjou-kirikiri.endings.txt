@@ -1,0 +1,14 @@
+# G-Senjou no Maou (KiriKiri, English Steam release): the endings checklist.
+# Put this next to the game's folder as games/<folder name>.endings.txt.
+# Names are flags in the game's system save (gsstsu.ksd, KAG's sf): "kanon_clear" is
+# sf.kanon_clear (set by the game at a good ending); "gk07.trail_p402" counts how often
+# label *p402 of scenario gk07.ks was passed (the bad ends have no flag of their own: these
+# labels lead to their "BAD END" cards; g23's bad route reuses most of the chapter's label
+# names, *p241 is one of its own).
+Tsubaki - bad end = g23.trail_p241
+Tsubaki - good end = tubaki_clear gted.trail_p198
+Kanon - bad end = gk07.trail_p402
+Kanon - good end = kanon_clear gked.trail_p154
+Mizuha - bad end = gm04.trail_p631
+Mizuha - good end = mizuha_clear gmed.trail_p59
+Haru - true end = game_clear g55.trail_p619

@@ -27,6 +27,7 @@
 #include <vector>
 #include "MsgIntf.h"
 #include "VideoOvlImpl.h"
+#include "Profile3dvn.h"
 #include "DebugIntf.h"
 #include "LayerIntf.h"
 #include "LayerBitmapIntf.h"
@@ -122,6 +123,7 @@ public:
 	{
 		tjs_int16 *out = (tjs_int16 *)buf;
 		tjs_uint done = 0;
+		TVP3dvnProfScope prof(TVP3DVN_PROF_MOVIE);
 		while (done < bufsamplelen)
 		{
 			if (PendingPos * 2 >= Pending.size())
@@ -537,6 +539,7 @@ void tTJSNI_VideoOverlay::Open(const ttstr &_name)
 		tjs_int target = IsPrepare ? 0 : (tjs_int)(t * m->Fps);
 		plm_frame_t *frame = NULL;
 		bool ended = false;
+		TVP3dvnProfScope prof(TVP3DVN_PROF_MOVIE);   // decoding, converting, drawing (Profile3dvn.h)
 		for (int budget = 8; m->Decoded <= target && budget > 0; budget--)
 		{
 			plm_frame_t *f = plm_decode_video(m->Plm);

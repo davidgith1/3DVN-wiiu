@@ -35,9 +35,14 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-audio.patch"   # sound: 
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-pilerect.patch"   # Layer.pileRect/blendRect
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
+# log switch and frame profiler (src/Profile3dvn.cpp; KRKR_LOG / KRKR_PROF, -krkrlog / -krkrprof)
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-profile.patch"
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-profile.patch"
+echo src/3dvn/Profile3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 mkdir -p "$SRC/src/3dvn"
 cp "$HERE/src/Builtin3dvn.cpp" "$HERE/src/HiresText3dvn.cpp" "$SRC/src/3dvn/"
 cp "$HERE/src/Effects3dvn.cpp" "$HERE/src/Neon3dvn.cpp" "$SRC/src/3dvn/"
+cp "$HERE/src/Profile3dvn.cpp" "$HERE/src/Profile3dvn.h" "$SRC/src/3dvn/"
 cp "$ROOT/source/stb_vorbis.h" "$SRC/src/3dvn/"
 # movies (VideoOverlay, in place of Kirikiri SDL2's VideoOvlImpl.cpp): MPEG-1 through pl_mpeg
 cp "$HERE/src/Movie3dvn.cpp" "$ROOT/third_party/pl_mpeg/pl_mpeg.h" "$SRC/src/3dvn/"

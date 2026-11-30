@@ -31,6 +31,7 @@
 #include "ComplexRect.h"
 #include "SysInitIntf.h"
 #include "drawable.h"
+#include "Profile3dvn.h"
 #include <SDL.h>
 #include <vector>
 #include <map>
@@ -480,14 +481,15 @@ struct Prof
 	double sum[N] = {}, cpu0 = 0, wall0 = 0, start = 0;
 	Uint64 t = 0, t0 = 0;
 	int frames = 0, active = 0, partial = 0, skipped = 0;
-	static bool On() { static int on = -1; if (on < 0) { const char *e = getenv("KRKR_HIRES_PROF"); on = e && *e ? 1 : 0; } return on == 1; }
+	static bool Own() { static int on = -1; if (on < 0) { const char *e = getenv("KRKR_HIRES_PROF"); on = e && *e ? 1 : 0; } return on == 1; }
+	static bool On() { return Own() || TVP3dvnProfOn; }   // also for Profile3dvn.cpp's line
 	static double Ms(Uint64 a, Uint64 b) { return (double)(b - a) * 1000.0 / (double)SDL_GetPerformanceFrequency(); }
 	static double CpuMs() { timespec ts; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts); return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6; }
 	void Start() { if (On()) t = t0 = SDL_GetPerformanceCounter(); }
-	void Lap(int phase) { if (!On()) return; Uint64 n = SDL_GetPerformanceCounter(); sum[phase] += Ms(t, n); t = n; }
+	void Lap(int phase) { if (!On()) return; Uint64 n = SDL_GetPerformanceCounter(); double ms = Ms(t, n); sum[phase] += ms; t = n; TVP3dvnProfHires(phase, ms); }
 	void End(bool act)
 	{
-		if (!On()) return;
+		if (!Own()) return;
 		sum[Total] += Ms(t0, SDL_GetPerformanceCounter());
 		active += act;
 		frames++;

@@ -475,6 +475,32 @@ void DumpPPM(const char *name, const tjs_uint32 *px, tjs_int w, tjs_int h, tjs_i
 	fclose(f);
 }
 
+// A string of several characters (G-Senjou's history draws whole lines) drawn at the screen's
+// scale one character at a time, each where the game's font put it (times the scale): the
+// screen-size font's advances add up differently (the game-size ones are whole pixels each), so
+// the line drifted away from the game's text, and the mask (which follows the game's text) cut
+// pieces out of its letters
+void DrawSpaced(tTVPBaseBitmap &hb, const Item &it, double s, tjs_int cx0, tjs_int cy0, tjs_int cw, tjs_int ch)
+{
+	static tTVPBaseBitmap *measure = nullptr;   // the game's font, for the advances
+	if (!measure) measure = new tTVPBaseBitmap(8, 8, 32);
+	measure->SetFont(it.font);
+	tTVPFont f = it.font;
+	f.Height = (tjs_int)std::lround(f.Height * s);
+	hb.SetFont(f);
+	tjs_int adv = 0;
+	for (const tjs_char *p = it.text.c_str(); *p; p++)
+	{
+		ttstr one(p, 1);
+		hb.DrawText(tTVPRect(0, 0, cw, ch),
+			(tjs_int)std::lround((it.x + adv) * s) - cx0, (tjs_int)std::lround(it.y * s) - cy0, one,
+			it.color, it.tmet, it.opa, false, it.aa, it.shlevel, it.shcolor,
+			(tjs_int)std::lround(it.shwidth * s), (tjs_int)std::lround(it.shofsx * s),
+			(tjs_int)std::lround(it.shofsy * s), nullptr);
+		adv += measure->GetTextWidth(one);
+	}
+}
+
 void RenderRun(Run &r, double s)
 {
 	if (r.cscale == s && !r.cpix.empty()) return;
@@ -513,6 +539,7 @@ void RenderRun(Run &r, double s)
 			hb.Blt(x0, y0, &sb, tTVPRect(0, 0, x1 - x0, y1 - y0), it.met, it.opa, it.hda);
 			continue;
 		}
+		if (it.text.GetLen() > 1) { DrawSpaced(hb, it, s, r.cx0, r.cy0, r.cw, r.ch); continue; }
 		tTVPFont f = it.font;
 		f.Height = (tjs_int)std::lround(f.Height * s);
 		hb.SetFont(f);

@@ -398,11 +398,20 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
   the C Photoshop-style blends return alpha 0, so G-Senjou's speaker tint (omPsMultiplicative
   over the line layer's add-alpha text) leaves white with alpha 0, which the add-alpha layer
   still shows as added light (and the dark shadow disappears: the game itself shows no text
-  shadow in adventure mode on ARM). The overlay keeps such pixels. Test the ARM path on PC with
+  shadow in adventure mode on ARM). The overlay keeps such pixels. Also, the C add-alpha blend
+  darkens pixels under a transparent source by a level (`d * 255 >> 8`): KAG's line layer, blended
+  in, does that to the bottom of the line above, so a blend is applied to the destination's
+  other runs as well (else they failed verification and the old lines turned scaled, from the
+  third line of a page on). Test the ARM path on PC with
   `-cpusse2=no -cpusse=no -cpummx=no -cpussse3=no`.
 - Debugging: `KRKR_HIRES_DUMP=DIR` checks each frame that the text-free picture differs from the
   game's only where text was drawn (logs "hires BAD" and writes PPMs otherwise);
-  `KRKR_HIRES_NOOV=1` shows the text-free picture without the text. krkr bitmaps are bottom-up:
+  `KRKR_HIRES_NOOV=1` shows the text-free picture without the text. `KRKR_FRAME_DUMP=DIR` writes
+  every changed frame as drawn on the window (PPM, `NNNNN_<ms>_<on|off>.ppm`; limit it with
+  `KRKR_FRAME_DUMP_RECT=x,y,w,h` and `KRKR_FRAME_DUMP_TIME=from,to` in ms): crop the old lines and
+  diff consecutive frames to see text jump. With `KRKR_HIRES_DEBUG`, runs forgotten other than by
+  a clear are logged ("hires forget"), and line blends ("hires blend"); `KRKR_HIRES_TRACE=1` logs
+  each present's state. krkr bitmaps are bottom-up:
   read them row by row with `GetScanLine`, never with a pitch from one row.
 - Speed: a present compares the runs (each change gives a run a new serial), layers, places and the
   game's picture in U with last time's: nothing changed -> only G is uploaded again; only runs

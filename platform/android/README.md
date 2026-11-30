@@ -73,6 +73,11 @@ The app is in the TV launcher (with a banner) and is played from the sofa:
 | fast-forward (hold) | skip | right shoulder / trigger (hold) | fast-forward |
 | rewind | backlog | | |
 
+In every list the D-pad also stops on the button at its bottom (Exit, Game list, Close, Back,
+No, keep playing): down past the last item, or up from the first. On the game list Back
+selects Exit (it has nothing else to go back to); Exit then asks for a second press ("Press
+Exit again to quit 3DVN") within 4 seconds before the app closes.
+
 Games on a **USB drive or SD card**: put them in `3dvn/games/` on the drive. With a drive
 plugged in, the app opens Android's folder picker once per drive: choose that folder, and the
 app may read that folder only (no storage permission). Or put them in

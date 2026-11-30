@@ -4,6 +4,11 @@
 cmake_minimum_required(VERSION 3.18)
 project(threedvn C CXX)
 
+# The debug APK is the one run on devices: its native code is optimized too (the NDK's Debug
+# flags have no -O, so SDL and the KiriKiri engine were built -O0, several times slower).
+string(APPEND CMAKE_C_FLAGS_DEBUG " -O2")
+string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O2")
+
 set(DEPS ${CMAKE_CURRENT_SOURCE_DIR}/../../deps)
 set(ENGINE ${CMAKE_CURRENT_SOURCE_DIR}/../../../..)
 

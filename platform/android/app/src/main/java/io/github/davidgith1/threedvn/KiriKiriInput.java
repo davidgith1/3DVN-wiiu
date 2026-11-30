@@ -16,7 +16,14 @@ import org.libsdl.app.SDLActivity;
  *
  * Touch: a tap is a left click (on release); holding a finger still (half a second) or a tap
  * with two fingers is a right click (KAG: the menu, or hide the text, or back out); a finger
- * that moves drags with the left button (sliders, scrollbars).
+ * that moves sideways drags with the left button (sliders). A finger (or two) moving up or down
+ * turns the mouse wheel, one step per SCROLL_STEP_DP: down = wheel up (opens the backlog, then
+ * scrolls back in it), up = wheel down (forward in the backlog, closes it at its end; in the
+ * game KAG takes it as a click, so a swipe up there gives one step only, unless the backlog
+ * was opened in the last minute).
+ *
+ * The touch bar beside the picture (KiriKiriTouchBar) sends its actions through the methods
+ * under "actions" below.
  *
  * Keys (KAG 3's own: Enter next / choose, Esc as a right click, A auto mode, F skip to the
  * next choice, held Ctrl skips; the arrows move between buttons; the wheel opens the backlog):
@@ -50,7 +57,18 @@ final class KiriKiriInput {
 
     // touch: one gesture at a time
     private boolean touching, dragging, decided, twoFingers;
-    private float downX, downY, lastX, lastY;
+    private float downX, downY, lastX = -1, lastY = -1;
+
+    // vertical swipes: the mouse wheel
+    private static final float SCROLL_STEP_DP = 40;
+    /** After the backlog was opened (a wheel step up), swipes up scroll on for this long. */
+    private static final long HISTORY_RECENT_MS = 60000;
+    private final float scrollStep;
+    private boolean scrolling;
+    private float scrolledTo;
+    private int wheelDownsInGesture;
+    private long wheelUpAt = -HISTORY_RECENT_MS;
+    private View surface;
     private final Runnable longPress = () -> {
         if (touching && !decided) {
             decided = true;
@@ -69,6 +87,7 @@ final class KiriKiriInput {
     KiriKiriInput(SDLActivity activity) {
         this.activity = activity;
         this.slop = ViewConfiguration.get(activity).getScaledTouchSlop();
+        this.scrollStep = SCROLL_STEP_DP * activity.getResources().getDisplayMetrics().density;
     }
 
     // ------------------------------------------------------------------------------- touch --
@@ -79,13 +98,15 @@ final class KiriKiriInput {
                 || event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER) {
             return false;   // mouse, stylus...: SDL as usual
         }
+        this.surface = surface;
         int[] at = new int[2];
         surface.getLocationInWindow(at);
         float x = event.getX(0) - at[0], y = event.getY(0) - at[1];
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 touching = true;
-                dragging = decided = twoFingers = false;
+                dragging = decided = twoFingers = scrolling = false;
+                wheelDownsInGesture = 0;
                 downX = lastX = x;
                 downY = lastY = y;
                 SDLActivity.onNativeMouse(0, MotionEvent.ACTION_MOVE, x, y, false);
@@ -97,6 +118,17 @@ final class KiriKiriInput {
             case MotionEvent.ACTION_MOVE:
                 lastX = x;
                 lastY = y;
+                if (!decided && !dragging && Math.hypot(x - downX, y - downY) > slop
+                        && Math.abs(y - downY) > 1.5f * Math.abs(x - downX)) {
+                    // up or down (one finger or two): the wheel
+                    handler.removeCallbacks(longPress);
+                    scrolling = decided = true;
+                    scrolledTo = downY;
+                }
+                if (scrolling) {
+                    scroll(y);
+                    break;
+                }
                 if (!decided && !dragging && !twoFingers
                         && Math.hypot(x - downX, y - downY) > slop) {
                     // a drag: press where the finger came down, then follow it
@@ -126,6 +158,69 @@ final class KiriKiriInput {
     private static void click(int button, float x, float y) {
         SDLActivity.onNativeMouse(button, MotionEvent.ACTION_DOWN, x, y, false);
         SDLActivity.onNativeMouse(0, MotionEvent.ACTION_UP, x, y, false);
+    }
+
+    /** A vertical swipe now at y: a wheel step for each SCROLL_STEP_DP moved. */
+    private void scroll(float y) {
+        while (y - scrolledTo >= scrollStep) {   // finger down: back in the text
+            scrolledTo += scrollStep;
+            wheel(true);
+        }
+        while (scrolledTo - y >= scrollStep) {   // finger up: forward
+            scrolledTo -= scrollStep;
+            if (allowWheelDown(wheelDownsInGesture, now() - wheelUpAt)) {
+                wheelDownsInGesture++;
+                wheel(false);
+            }
+        }
+    }
+
+    /** In the game a wheel step down is a click (the next line): one per swipe, unless the
+     * backlog was opened lately (then the swipe is scrolling it). */
+    static boolean allowWheelDown(int alreadyInGesture, long sinceWheelUp) {
+        return alreadyInGesture == 0 || sinceWheelUp < HISTORY_RECENT_MS;
+    }
+
+    private static long now() {
+        return android.os.SystemClock.uptimeMillis();
+    }
+
+    // ----------------------------------------------------------------------------- actions --
+    // (KiriKiriTouchBar's buttons; the keys are G-Senjou's defaults, see the README)
+
+    /** One step of the mouse wheel, where the mouse is. */
+    void wheel(boolean up) {
+        if (up) wheelUpAt = now();
+        SDLActivity.onNativeMouse(0, MotionEvent.ACTION_SCROLL, 0f, up ? 1f : -1f, false);
+    }
+
+    /** A right click where the finger last was (else in the middle of the picture). */
+    void rightClick() {
+        float x = lastX, y = lastY;
+        if (x < 0 || y < 0) {
+            View view = surface != null ? surface : SDLActivity.getContentView();
+            x = view != null ? view.getWidth() / 2f : 0;
+            y = view != null ? view.getHeight() / 2f : 0;
+        }
+        click(BUTTON_SECONDARY, x, y);
+    }
+
+    /** A key pressed and released (held MIN_PRESS_MS). */
+    void pressKey(int keyCode) {
+        press(keyCode);
+    }
+
+    void keyDown(int keyCode) {
+        SDLActivity.onNativeKeyDown(keyCode);
+    }
+
+    void keyUp(int keyCode) {
+        SDLActivity.onNativeKeyUp(keyCode);
+    }
+
+    /** The game's own quit question (as closing its window on a PC). */
+    void quit() {
+        SDLActivity.nativeSendQuit();
     }
 
     // -------------------------------------------------------------------------------- keys --
@@ -179,7 +274,7 @@ final class KiriKiriInput {
         if (mapped == 0) return false;
         if (mapped == WHEEL_UP) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                SDLActivity.onNativeMouse(0, MotionEvent.ACTION_SCROLL, 0f, 1f, false);
+                wheel(true);
             }
             return true;
         }

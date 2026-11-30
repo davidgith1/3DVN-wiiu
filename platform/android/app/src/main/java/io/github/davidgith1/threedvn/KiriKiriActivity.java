@@ -22,6 +22,7 @@ public class KiriKiriActivity extends SDLActivity {
     public static final String EXTRA_ARGS = "args";           // more options, separated by spaces
 
     private KiriKiriInput input;
+    private KiriKiriTouchBar touchBar;   // big buttons in the side bars (phones), or null
 
     @Override
     protected String[] getLibraries() {
@@ -32,6 +33,7 @@ public class KiriKiriActivity extends SDLActivity {
     protected void onCreate(android.os.Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         input = new KiriKiriInput(this);
+        touchBar = KiriKiriTouchBar.attach(this, input, getIntent().getStringExtra(EXTRA_GAME));
         // Android 13+ hands Back to the app as a callback (no key event): Esc for KAG
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -50,6 +52,7 @@ public class KiriKiriActivity extends SDLActivity {
 
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (touchBar != null && touchBar.onTouch(event)) return true;
         if (input != null && mSurface != null && input.onTouch(event, mSurface)) return true;
         return super.dispatchTouchEvent(event);
     }
@@ -70,6 +73,7 @@ public class KiriKiriActivity extends SDLActivity {
     @Override
     public void setOrientationBis(int w, int h, boolean resizable, String hint) {
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        if (touchBar != null) touchBar.setGameSize(w, h);   // the picture's shape
     }
 
     @Override

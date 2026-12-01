@@ -9,9 +9,12 @@
 //   overlay / mixer modes   the frame is drawn into a layer of our own over the whole picture,
 //                           at the overlay's rectangle (on Windows: a video window on top)
 //
-// Video is decoded on the main thread, frame by frame against a clock (continuous event hook);
-// the sound goes through an ordinary WaveSoundBuffer whose decoder (registered here) reads the
-// same file's MP2 stream, so it follows the engine's sound device and volume.
+// Video is decoded on a thread of its own, a few pictures ahead (Y, Cb, Cr planes); the main
+// thread, against a clock (continuous event hook), takes the picture due and converts it straight
+// into the layer's pixels (src/Yuv3dvn.h: pl_mpeg's colours, NEON on ARM); pictures that are late
+// are dropped without being converted. The sound goes through an ordinary WaveSoundBuffer whose
+// decoder (registered here) reads the same file's MP2 stream on the sound thread, so it follows
+// the engine's sound device and volume.
 // Events as krmovie sends them: onStatusChanged ("play", "stop" at the end, ...), onPeriod
 // (prepare, loop, segment loop, period frame), onFrameUpdate.
 //
@@ -22,8 +25,13 @@
 #include "tjsCommHead.h"
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <functional>
 #include <map>
+#include <mutex>
+#include <thread>
 #include <vector>
 #include "MsgIntf.h"
 #include "VideoOvlImpl.h"
@@ -42,10 +50,28 @@
 #define PL_MPEG_IMPLEMENTATION
 #define PLM_NO_STDIO
 #include "pl_mpeg.h"
+#include "Yuv3dvn.h"
 
 //---------------------------------------------------------------------------
 // pl_mpeg reading from a KiriKiri storage (archives included)
 //---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
+// timings for the profiler (-krkrprof): one line per movie when it ends or is closed
+//---------------------------------------------------------------------------
+struct tTVP3dvnMovieStat
+{
+	double Sum = 0, Max = 0;
+	int Count = 0;
+	void Add(double ms) { Sum += ms; Count++; if (ms > Max) Max = ms; }
+	ttstr Text(const tjs_char *name) const
+	{
+		char buf[96];
+		snprintf(buf, sizeof buf, " avg %.2f max %.2f ms (%d)", Count ? Sum / Count : 0.0, Max, Count);
+		return ttstr(name) + ttstr(buf);
+	}
+};
+static std::atomic<long long> TVP3dvnMovieAudioNs(0);   // MP2 decoding, all threads
+
 static void TVP3dvnMpegLoad(plm_buffer_t *self, void *user)
 {
 	tTJSBinaryStream *stream = (tTJSBinaryStream *)user;
@@ -124,6 +150,7 @@ public:
 		tjs_int16 *out = (tjs_int16 *)buf;
 		tjs_uint done = 0;
 		TVP3dvnProfScope prof(TVP3DVN_PROF_MOVIE);
+		double t0 = TVP3dvnProfOn ? TVP3dvnProfNow() : 0;
 		while (done < bufsamplelen)
 		{
 			if (PendingPos * 2 >= Pending.size())
@@ -144,6 +171,7 @@ public:
 			PendingPos += n;
 		}
 		rendered = done;
+		if (TVP3dvnProfOn) TVP3dvnMovieAudioNs += (long long)((TVP3dvnProfNow() - t0) * 1e6);
 		return done == bufsamplelen;
 	}
 	bool SetPosition(tjs_uint64 samplepos)
@@ -211,22 +239,47 @@ static void TVP3dvnRelease(iTJSDispatch2 *&obj, bool invalidate)
 //---------------------------------------------------------------------------
 // one open movie
 //---------------------------------------------------------------------------
+// a decoded picture waiting to be shown (Y, Cb, Cr planes as pl_mpeg made them)
+struct tTVP3dvnMovieFrame
+{
+	std::vector<uint8_t> Y, Cb, Cr;
+	int YStride = 0, CStride = 0;
+	tjs_int Number = 0;
+};
+
 struct tTVP3dvnMovie : public tTVPContinuousEventCallbackIntf
 {
 	ttstr Name;
 	tTJSBinaryStream *Stream = NULL;
-	plm_t *Plm = NULL;
+	plm_t *Plm = NULL;   // the worker's while it runs; others take DecodeLock
 	int Width = 0, Height = 0;
 	double Fps = 30;
 	tjs_int Frames = 0;
 	bool HasAudio = false;
-	std::vector<tjs_uint32> Pixels;   // the last frame, 0xAARRGGBB
+	std::vector<tjs_uint32> Pixels;   // a frame as 0xAARRGGBB, when it is resized or drawn twice
+	tjs_int PixelsFrame = -1;          // the frame in Pixels
 
-	tjs_int Decoded = 0;   // frames decoded since the start (the next frame's number)
+	tjs_int Decoded = 0;   // frames taken from the decoder since the start (the next frame's number)
 	tjs_int Shown = -1;    // the frame on screen
 	bool Running = false;   // the clock runs (hook registered)
 	tjs_uint64 ClockBase = 0;
 	double ClockOffset = 0;   // movie time at ClockBase
+
+	// the decoder thread: decodes ahead into a ring of RingSize pictures, in order; the main
+	// thread takes from Ready the newest picture due by the clock (the older ones are dropped)
+	// and turns it into pixels in the layer. Locks: DecodeLock (Plm, NextNumber; held by the
+	// worker while it decodes one picture, by the main thread to rewind / seek) before RingLock
+	// (Ready, Free, Eos, Quit, the decode timings).
+	static const int RingSize = 4;
+	tTVP3dvnMovieFrame Ring[RingSize];
+	std::deque<int> Ready;      // decoded, oldest first
+	std::vector<int> Free;
+	bool Eos = false;           // the decoder is at the end
+	bool Quit = false;
+	tjs_int NextNumber = 0;     // the number of the decoder's next picture
+	std::mutex DecodeLock, RingLock;
+	std::condition_variable RingCond;   // a slot freed, a seek, quit
+	std::thread Worker;
 
 	iTJSDispatch2 *Audio = NULL;   // WaveSoundBuffer
 	bool AudioPaused = false;
@@ -234,14 +287,139 @@ struct tTVP3dvnMovie : public tTVPContinuousEventCallbackIntf
 
 	std::function<void()> Tick;
 
+	// profiler: per picture (decoding and copying it on the decoder thread, into the layer on the
+	// main thread), per tick (main thread)
+	tTVP3dvnMovieStat StDecode, StCopy, StDraw, StTick;
+	void PrintStats()
+	{
+		if (!TVP3dvnProfOn || StTick.Count == 0) return;
+		std::lock_guard<std::mutex> rl(RingLock);
+		TVPAddImportantLog(ttstr(TJS_W("(3DVN) movie prof: decoder thread: ")) + StDecode.Text(TJS_W("decode")) +
+			StCopy.Text(TJS_W(", copy")) + TJS_W("; main thread: ") + StDraw.Text(TJS_W("into the layer")) +
+			StTick.Text(TJS_W(", tick")) + TJS_W("; sound decode ") +
+			ttstr((tjs_int)(TVP3dvnMovieAudioNs.exchange(0) / 1000000)) + TJS_W(" ms"));
+		StDecode = StCopy = StDraw = StTick = tTVP3dvnMovieStat();
+	}
+
 	~tTVP3dvnMovie()
 	{
+		StopWorker();
+		PrintStats();
 		SetRunning(false);
 		TVP3dvnRelease(Audio, true);
 		TVP3dvnRelease(OverlayLayer, true);
 		if (Plm) plm_destroy(Plm);
 		delete Stream;
 	}
+	void StartWorker()
+	{
+		Free.clear();
+		for (int i = 0; i < RingSize; i++) Free.push_back(i);
+		Worker = std::thread([this]() { WorkerRun(); });
+	}
+	void StopWorker()
+	{
+		if (!Worker.joinable()) return;
+		{
+			std::lock_guard<std::mutex> rl(RingLock);
+			Quit = true;
+		}
+		RingCond.notify_all();
+		Worker.join();
+	}
+	void WorkerRun()
+	{
+		for (;;)
+		{
+			int slot;
+			{
+				std::unique_lock<std::mutex> rl(RingLock);
+				RingCond.wait(rl, [this]() { return Quit || (!Free.empty() && !Eos); });
+				if (Quit) return;
+				slot = Free.back();
+				Free.pop_back();
+			}
+			std::lock_guard<std::mutex> dl(DecodeLock);
+			TVP3dvnProfScope prof(TVP3DVN_PROF_MOVIE);   // "+bg" in the profiler's line
+			double t0 = TVP3dvnProfOn ? TVP3dvnProfNow() : 0;
+			plm_frame_t *f = NULL;
+			try
+			{
+				f = plm_decode_video(Plm);
+			}
+			catch (...)
+			{
+				// the storage failed to read: as the end of the movie (not thrown on this thread)
+			}
+			double t1 = TVP3dvnProfOn ? TVP3dvnProfNow() : 0;
+			if (f)
+			{
+				tTVP3dvnMovieFrame &d = Ring[slot];
+				d.YStride = f->y.width;
+				d.CStride = f->cb.width;
+				d.Y.assign(f->y.data, f->y.data + (size_t)f->y.width * f->y.height);
+				d.Cb.assign(f->cb.data, f->cb.data + (size_t)f->cb.width * f->cb.height);
+				d.Cr.assign(f->cr.data, f->cr.data + (size_t)f->cr.width * f->cr.height);
+				d.Number = NextNumber++;
+			}
+			std::lock_guard<std::mutex> rl(RingLock);
+			if (TVP3dvnProfOn)
+			{
+				StDecode.Add(t1 - t0);
+				if (f) StCopy.Add(TVP3dvnProfNow() - t1);
+			}
+			if (f) Ready.push_back(slot);
+			else
+			{
+				Eos = true;
+				Free.push_back(slot);
+			}
+		}
+	}
+	// the decoder to another place (pl_mpeg's rewind / seek in `move`), `next` the number of the
+	// picture it decodes next; the decoded pictures are dropped. Waits for a picture being decoded.
+	void Seek(const std::function<void()> &move, tjs_int next)
+	{
+		std::lock_guard<std::mutex> dl(DecodeLock);
+		{
+			std::lock_guard<std::mutex> rl(RingLock);
+			for (int i : Ready) Free.push_back(i);
+			Ready.clear();
+			Eos = false;
+		}
+		move();
+		NextNumber = next;
+		RingCond.notify_all();
+	}
+	// main thread: the newest picture due at frame `target` (taken out of the ring: give it back
+	// with Release), -1 when none is; `ended`: all pictures were taken and the clock is past them
+	int Take(tjs_int target, bool &ended)
+	{
+		int slot = -1;
+		{
+			std::lock_guard<std::mutex> rl(RingLock);
+			while (!Ready.empty() && Ring[Ready.front()].Number <= target)
+			{
+				if (slot >= 0) Free.push_back(slot);   // dropped (late)
+				slot = Ready.front();
+				Ready.pop_front();
+			}
+			if (slot >= 0) Decoded = Ring[slot].Number + 1;
+			ended = Ready.empty() && Eos && Decoded <= target;
+		}
+		RingCond.notify_all();
+		return slot;
+	}
+	void Release(int slot)
+	{
+		if (slot < 0) return;
+		{
+			std::lock_guard<std::mutex> rl(RingLock);
+			Free.push_back(slot);
+		}
+		RingCond.notify_all();
+	}
+
 	void TJS_INTF_METHOD OnContinuousCallback(tjs_uint64 tick)
 	{
 		if (Tick) Tick();
@@ -272,20 +450,20 @@ struct tTVP3dvnMovie : public tTVPContinuousEventCallbackIntf
 	}
 	void Rewind()
 	{
-		plm_rewind(Plm);
+		Seek([this]() { plm_rewind(Plm); }, 0);
 		Decoded = 0;
 		Restart(0);
 	}
-	void ToPixels(plm_frame_t *frame)
+	// picture `f` to pixels: into `dest` (pitch bytes a row) at the movie's size
+	void Convert(const tTVP3dvnMovieFrame &f, tjs_uint8 *dest, tjs_int pitch)
 	{
-		size_t count = (size_t)Width * Height;
-		if (Pixels.size() != count) Pixels.assign(count, 0xff000000);   // the alpha stays opaque
-		plm_frame_to_bgra(frame, (uint8_t *)&Pixels[0], Width * 4);
+		TVP3dvnYuvToBgra(&f.Y[0], f.YStride, &f.Cb[0], &f.Cr[0], f.CStride, Width, Height, dest, (int)pitch);
 	}
-	// the frame into a layer: its image becomes the frame (resized to w x h, nearest pixel)
-	void Draw(tTJSNI_BaseLayer *layer, tjs_int w, tjs_int h)
+	// the picture into a layer: its image becomes the picture (resized to w x h, nearest pixel);
+	// at the movie's size straight into the layer's pixels (`direct`), else through Pixels
+	void Draw(tTJSNI_BaseLayer *layer, tjs_int w, tjs_int h, const tTVP3dvnMovieFrame &f, bool direct)
 	{
-		if (!layer || Pixels.empty() || w <= 0 || h <= 0) return;
+		if (!layer || w <= 0 || h <= 0) return;
 		if ((tjs_int)layer->GetImageWidth() != w || (tjs_int)layer->GetImageHeight() != h)
 			layer->SetImageSize(w, h);
 		if ((tjs_int)layer->GetWidth() != w || (tjs_int)layer->GetHeight() != h)
@@ -293,14 +471,25 @@ struct tTVP3dvnMovie : public tTVPContinuousEventCallbackIntf
 		tjs_uint8 *base = (tjs_uint8 *)layer->GetMainImagePixelBufferForWrite();
 		tjs_int pitch = layer->GetMainImagePixelBufferPitch();
 		if (!base) return;
-		for (tjs_int y = 0; y < h; y++)
+		if (direct && w == Width && h == Height)
+			Convert(f, base, pitch);
+		else
 		{
-			tjs_uint32 *dst = (tjs_uint32 *)(base + (tjs_intptr_t)y * pitch);
-			const tjs_uint32 *src = &Pixels[(size_t)(h == Height ? y : (tjs_int)((tjs_int64)y * Height / h)) * Width];
-			if (w == Width)
-				memcpy(dst, src, (size_t)w * 4);
-			else
-				for (tjs_int x = 0; x < w; x++) dst[x] = src[(tjs_int64)x * Width / w];
+			if (PixelsFrame != f.Number || Pixels.size() != (size_t)Width * Height)
+			{
+				if (Pixels.size() != (size_t)Width * Height) Pixels.assign((size_t)Width * Height, 0xff000000);
+				Convert(f, (tjs_uint8 *)&Pixels[0], Width * 4);
+				PixelsFrame = f.Number;
+			}
+			for (tjs_int y = 0; y < h; y++)
+			{
+				tjs_uint32 *dst = (tjs_uint32 *)(base + (tjs_intptr_t)y * pitch);
+				const tjs_uint32 *src = &Pixels[(size_t)(h == Height ? y : (tjs_int)((tjs_int64)y * Height / h)) * Width];
+				if (w == Width)
+					memcpy(dst, src, (size_t)w * 4);
+				else
+					for (tjs_int x = 0; x < w; x++) dst[x] = src[(tjs_int64)x * Width / w];
+			}
 		}
 		layer->Update(false);
 	}
@@ -502,6 +691,7 @@ void tTJSNI_VideoOverlay::Open(const ttstr &_name)
 	if (m->Fps <= 0) m->Fps = 30;
 	m->Frames = (tjs_int)(plm_get_duration(m->Plm) * m->Fps + 0.5);
 	plm_rewind(m->Plm);
+	m->StartWorker();   // decodes the first pictures already
 	TVP3dvnMovies[this] = m;
 
 	if (Mode != vomLayer)
@@ -537,39 +727,42 @@ void tTJSNI_VideoOverlay::Open(const ttstr &_name)
 		if (TVP3dvnMovieOf(this) != m) return;
 		double t = m->Now();
 		tjs_int target = IsPrepare ? 0 : (tjs_int)(t * m->Fps);
-		plm_frame_t *frame = NULL;
+		TVP3dvnProfScope prof(TVP3DVN_PROF_MOVIE);   // into the layer (Profile3dvn.h; decoding: "+bg")
+		struct TickTime
+		{
+			tTVP3dvnMovie *M; double T0;
+			TickTime(tTVP3dvnMovie *m) : M(m), T0(TVP3dvnProfOn ? TVP3dvnProfNow() : 0) {}
+			~TickTime() { if (TVP3dvnProfOn) M->StTick.Add(TVP3dvnProfNow() - T0); }
+		} ticktime(m);
 		bool ended = false;
-		TVP3dvnProfScope prof(TVP3DVN_PROF_MOVIE);   // decoding, converting, drawing (Profile3dvn.h)
-		for (int budget = 8; m->Decoded <= target && budget > 0; budget--)
+		int slot = m->Take(target, ended);
+		if (slot >= 0)
 		{
-			plm_frame_t *f = plm_decode_video(m->Plm);
-			if (!f) { ended = true; break; }
-			frame = f;
-			m->Decoded++;
-		}
-		if (frame)
-		{
-			tjs_int number = m->Decoded - 1;
+			const tTVP3dvnMovieFrame &frame = m->Ring[slot];
+			tjs_int number = frame.Number;
 			if (!IsPrepare && SegLoopEndFrame > 0 && number >= SegLoopEndFrame)
 			{
+				m->Release(slot);
 				SetFrame(SegLoopStartFrame > 0 ? SegLoopStartFrame : 0);
 				FirePeriodEvent(perSegLoop);
 				return;
 			}
-			m->ToPixels(frame);
+			double t0 = TVP3dvnProfOn ? TVP3dvnProfNow() : 0;
 			m->Shown = number;
 			if (Mode == vomLayer)
 			{
-				m->Draw(Layer1, m->Width, m->Height);
-				m->Draw(Layer2, m->Width, m->Height);
+				m->Draw(Layer1, m->Width, m->Height, frame, true);
+				m->Draw(Layer2, m->Width, m->Height, frame, true);
 			}
 			else if (m->OverlayLayer)
 			{
 				tTJSNI_BaseLayer *l = NULL;
 				if (TJS_SUCCEEDED(m->OverlayLayer->NativeInstanceSupport(TJS_NIS_GETINSTANCE,
 					tTJSNC_Layer::ClassID, (iTJSNativeInstance**)&l)))
-					m->Draw(l, Rect.get_width(), Rect.get_height());
+					m->Draw(l, Rect.get_width(), Rect.get_height(), frame, true);
 			}
+			m->Release(slot);
+			if (TVP3dvnProfOn) m->StDraw.Add(TVP3dvnProfNow() - t0);
 			FireFrameUpdateEvent(number);
 			if (TVP3dvnMovieOf(this) != m) return;
 			if (IsPrepare)
@@ -603,6 +796,7 @@ void tTJSNI_VideoOverlay::Open(const ttstr &_name)
 				m->StopAudio();
 				TVPAddLog(ttstr(TJS_W("(3DVN) movie: played to the end, ")) + ttstr(m->Decoded) +
 					TJS_W(" frames in ") + ttstr((tjs_int)(m->Now() * 1000)) + TJS_W(" ms"));
+				m->PrintStats();
 				SetStatusAsync(tTVPVideoOverlayStatus::Stop);   // all played
 			}
 		}
@@ -806,7 +1000,7 @@ void tTJSNI_VideoOverlay::SetFrame( tjs_int f )
 	else
 	{
 		double t = f / m->Fps;
-		plm_seek_frame(m->Plm, t, TRUE);   // the next decoded frame is f's
+		m->Seek([m, t]() { plm_seek_frame(m->Plm, t, TRUE); }, f);   // the next decoded frame is f's
 		m->Decoded = f;
 		m->Restart(t);
 	}

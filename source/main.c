@@ -3023,6 +3023,7 @@ static void build_title_items(void)
 		title_items[title_count++] = TITLE_ONSCRIPTER;
 		if (ending_count > 0) title_items[title_count++] = TITLE_ENDINGS;
 		if (guide_file[0] != '\0') title_items[title_count++] = TITLE_GUIDE;
+		title_items[title_count++] = TITLE_SYNC;
 #ifdef VN_ONSCRIPTER
 		if (onscripter_import(0, NULL, 0, NULL) > 0) title_items[title_count++] = TITLE_ONSCRIPTER_IMPORT;
 #endif
@@ -7083,9 +7084,133 @@ static const EngineSaves kirikiri_saves = {
 	"read marks are merged either way. 3DVN: the newest save, continued on the other side.",
 };
 
-/* ONScripter's adapter (platform/onscripter/README.md, "Save sync"). */
+/* ---- ONScripter's adapter (platform/onscripter/README.md, "Save sync") ----
+   The game's save folder (onscripter_savedir) against the server's /3dvn/onscripter/<name>/:
+   saveN.dat whole, the newer one by the file's date (the save holds none; ONScripter's own
+   save list shows the file date). Dates are kept when a file is copied here; the server
+   cannot be trusted to keep them, so they go along in its times.txt ("<seconds> <name>").
+   gloval.sav (global variables: endings, unlocks), kidoku.dat (read marks) and NScrflog.dat
+   (pictures and music seen) are merged both ways (engine_saves.h: never anything taken
+   away); envdata (the engine's settings: window, volume) stays each device's own. */
+static char *osync_times;   /* the server's times.txt, from the scan */
+
+static void onscripter_sync_scan(FtpConn *ftp)
+{
+	static char listing[16384];
+	char folder[400], name[128], path[600];
+	sync_free_items();
+	sync_differ = 0;
+	free(osync_times);
+	osync_times = NULL;
+	if (ftp == NULL || esync_list(ftp, listing, sizeof(listing)) < 0) return;
+	size_t size = 0;
+	unsigned char *times = NULL;
+	if (in_listing(listing, "times.txt\n") && esync_get(ftp, "times.txt", &times, &size) == 0) osync_times = (char *)times;
+	onscripter_savedir(folder, sizeof(folder));
+	DIR *dir = opendir(folder);
+	struct dirent *entry;
+	while (dir != NULL && (entry = readdir(dir)) != NULL) {
+		int number = nscripter_slot_number(entry->d_name);
+		if (number < 0) continue;
+		SyncItem *item = esync_item(entry->d_name, number);
+		snprintf(path, sizeof(path), "%s/%s", folder, entry->d_name);
+		if (item != NULL) item->local_time = engine_file_time(path);
+	}
+	if (dir != NULL) closedir(dir);
+	for (const char *line = listing; esync_next_name(&line, name, sizeof(name));) {
+		int number = nscripter_slot_number(name);
+		if (number < 0) continue;
+		SyncItem *item = esync_item(name, number);
+		if (item == NULL || esync_get(ftp, name, &item->remote, &item->remote_size) != 0) continue;
+		item->remote_time = engine_times_get(osync_times, name);
+	}
+	esync_compare(ftp);
+	esync_scan_done(ftp, "Merging the game's progress...");
+}
+
+/* A file both sides add to, merged (merge(local, remote)) and written where it differs:
+   here (a .bak kept) and on the server. How many sides changed; *failed counts errors. */
+static int esync_merge(FtpConn *ftp, const char *name, unsigned char *(*merge)(const unsigned char *, size_t,
+	const unsigned char *, size_t, size_t *), int *failed)
+{
+	char path[600], remote_path[600];
+	esync_local_path(name, path, sizeof(path));
+	esync_remote_path(name, remote_path, sizeof(remote_path));
+	size_t here_size = 0, there_size = 0, size = 0;
+	unsigned char *here = read_local(path, &here_size), *there = NULL;
+	if (ftp_get(ftp, remote_path, &there, &there_size) != 0) there = NULL, there_size = 0;
+	if (here == NULL) here_size = 0;
+	int changed = 0;
+	unsigned char *merged = here != NULL || there != NULL ? merge(here, here_size, there, there_size, &size) : NULL;
+	if (merged != NULL) {
+		if (here == NULL || here_size != size || memcmp(here, merged, size)) {
+			if (kirikiri_write_file(path, merged, size) == 0) ++changed;
+			else ++*failed;
+		}
+		if (there == NULL || there_size != size || memcmp(there, merged, size)) {
+			if (ftp_put(ftp, remote_path, merged, size) == 0) ++changed;
+			else ++*failed;
+		}
+	}
+	free(here);
+	free(there);
+	free(merged);
+	return changed;
+}
+
+static void onscripter_sync_apply(int work, FtpConn *ftp)
+{
+	char path[600], remote_path[600];
+	if (ftp == NULL) return;   /* Import saves copies directly (onscripter_import) */
+	esync_server_folders(ftp);
+	EsyncCopied copied;
+	esync_copy(work, ftp, &copied);
+	int failed = copied.failed, merged = 0;
+	/* the dates: kept on the files copied here, sent along with those copied there */
+	for (int i = 0; i < copied.pulled; ++i) {
+		const SyncItem *item = &sync_items[copied.pulled_items[i]];
+		esync_local_path(item->file, path, sizeof(path));
+		if (item->remote_time > 0) engine_set_file_time(path, item->remote_time);
+	}
+	char *times = osync_times != NULL ? strdup(osync_times) : NULL;
+	for (int i = 0; i < copied.pushed; ++i) {
+		const SyncItem *item = &sync_items[copied.pushed_items[i]];
+		char *next = engine_times_set(times, item->file, item->local_time);
+		if (next != NULL) {
+			free(times);
+			times = next;
+		}
+	}
+	if (copied.pushed > 0 && times != NULL) {
+		esync_remote_path("times.txt", remote_path, sizeof(remote_path));
+		if (ftp_put(ftp, remote_path, (const unsigned char *)times, strlen(times)) != 0) ++failed;
+	}
+	free(times);
+	/* the game's progress, both ways */
+	merged += esync_merge(ftp, "gloval.sav", nscripter_merge_globals, &failed);
+	merged += esync_merge(ftp, "kidoku.dat", nscripter_merge_kidoku, &failed);
+	merged += esync_merge(ftp, "NScrflog.dat", nscripter_merge_log, &failed);
+	ftp_close(ftp);
+	ftp_net_exit();
+	sync_free_items();
+	free(osync_times);
+	osync_times = NULL;
+	onscripter_load_globals();
+	if (failed) {
+		snprintf(sync_message, sizeof(sync_message), "%d save(s) downloaded, %d uploaded, %d failed: %s",
+			copied.pulled, copied.pushed, failed, ftp->error[0] ? ftp->error : "could not write");
+	} else {
+		snprintf(sync_message, sizeof(sync_message), "%s%d save(s) downloaded, %d uploaded%s.",
+			copied.pulled + copied.pushed ? "Done: " : "", copied.pulled, copied.pushed,
+			merged ? "; endings, read text and unlocks merged" : "");
+	}
+	sync_step = SYNC_DONE;
+}
+
 static const EngineSaves onscripter_saves = {
-	"onscripter", NULL, NULL, launch_onscripter, onscripter_auto_import, "",
+	"onscripter", onscripter_sync_scan, onscripter_sync_apply, launch_onscripter, onscripter_auto_import,
+	"Pull: the server's saves replace yours. Push: yours replace the server's. Endings, read "
+	"text and unlocks are merged either way. Replaced files are kept as .bak.",
 };
 
 /* The sync around Play (then_play: before it; else after the engine exits). */

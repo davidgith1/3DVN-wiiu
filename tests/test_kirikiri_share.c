@@ -1,7 +1,7 @@
 /* Endings, read marks and image unlocks shared between KiriKiri G-Senjou and its 3DVN
    conversion (kirikiri_share_progress in source/kirikiri_bridge.c):
      cc -O1 -Isource -o /tmp/test_kirikiri_share tests/test_kirikiri_share.c source/kirikiri_bridge.c \
-        source/kirikiri_save.c source/gs.c source/savefile.c -lm
+        source/kirikiri_save.c source/xp3.c source/gs.c source/savefile.c -lm
      /tmp/test_kirikiri_share KIRIKIRI_GAME CONVERTED_GAME KIRIKIRI_ENDINGS [SU_FILE [3VREAD]]
    e.g. gsenjou-kirikiri/ games/g-senjou-no-maou/ games/g-senjou-kirikiri.endings.txt \
         gsstsu.ksd g-senjou-no-maou.3vread   (copies of real saves; only read)

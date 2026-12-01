@@ -64,6 +64,12 @@ licenses. No game content is included anywhere in this repository or its release
   Font Arimo, Tinos and Cousine; Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name
   Liberation. Full text next to the font as `LiberationSerif-LICENSE.txt`.
 
+- `platform/kirikiri/src/XorDec3dvn.cpp`, `GameFolder3dvn.cpp` and
+  `patches/krkrsdl2-gamefolder.patch`, `krkrz-realfontaa.patch` come from the KiriKiri drop-in
+  AppImage (`krkr-dropin`), a repository derived from 3DVN by the same author: no third-party
+  code. The XP3 readers (`tools/xp3.py`, `source/xp3.c`) are 3DVN's own; the format and the
+  Steam G-Senjou scheme are described in them.
+
 ## PSP build (`psp-port` branch)
 
 Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licenses/` folder

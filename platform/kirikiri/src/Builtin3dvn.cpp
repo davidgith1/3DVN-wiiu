@@ -802,6 +802,9 @@ void TVP3dvnRunPrelude()
 	// a cxdec.tpm-protected game: its archives decrypted from here on (CxDec3dvn.cpp)
 	extern void TVP3dvnCxdecInit();
 	TVP3dvnCxdecInit();
+	// else archives protected by a checksum XOR (G-Senjou's Steam release, sys.tpm): XorDec3dvn.cpp
+	extern void TVP3dvnXorDecInit();
+	TVP3dvnXorDecInit();
 	// next to the engine unless given (System.exePath is the game's folder: see SystemImpl.cpp)
 	TVPSetCommandLine(TJS_W("-3dvn-plugindir"), TVPGetAppPath());
 	TVPSetCommandLine(TJS_W("-3dvn-fontfile"), TVPGetAppPath() + TJS_W("font.ttf"));

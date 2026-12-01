@@ -52,6 +52,7 @@ git -C "$SRC" apply "$HERE/patches/krkrsdl2-tlg.patch"   # TLG5 decoding (src/Tl
 # log switch and frame profiler (src/Profile3dvn.cpp; KRKR_LOG / KRKR_PROF, -krkrlog / -krkrprof)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-profile.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-profile.patch"
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-realfontaa.patch"   # the real font always anti-aliased (-realfontaa=no: the game's setting)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-keys.patch"   # Android Back: Esc in a yes / no dialog
 # continuous handlers once a display frame, the main loop waits in between (-krkrfps / KRKR_FPS)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-idle.patch"
@@ -59,10 +60,13 @@ git -C "$SRC" apply "$HERE/patches/krkrsdl2-upload.patch"   # only the changed p
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-clear.patch"   # the screen cleared (glClear), not drawn over: 4K
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-exeoptions.patch"   # options embedded in a KiriKiri 2 .exe
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-unlink.patch"   # Plugins.unlink of a built-in plugin
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-gamefolder.patch"   # a Windows install: data.xp3, <exe>.cf (src/GameFolder3dvn.cpp)
 echo src/3dvn/Profile3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/Tlg3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/TjsSpeed3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/CxDec3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
+echo src/3dvn/XorDec3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
+echo src/3dvn/GameFolder3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/Kr2Plugins3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/Atrac9Dec3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 mkdir -p "$SRC/src/3dvn"
@@ -71,6 +75,7 @@ cp "$HERE/src/Effects3dvn.cpp" "$HERE/src/Neon3dvn.cpp" "$HERE/src/GpuTrans3dvn.
 cp "$HERE/src/Profile3dvn.cpp" "$HERE/src/Profile3dvn.h" "$SRC/src/3dvn/"
 cp "$HERE/src/Tlg3dvn.cpp" "$HERE/src/TjsSpeed3dvn.cpp" "$SRC/src/3dvn/"
 cp "$HERE/src/CxDec3dvn.cpp" "$HERE/src/Kr2Plugins3dvn.cpp" "$SRC/src/3dvn/"   # cxdec.tpm stand-in (CxEncryption)
+cp "$HERE/src/XorDec3dvn.cpp" "$HERE/src/GameFolder3dvn.cpp" "$SRC/src/3dvn/"   # sys.tpm stand-in; a Windows install
 cp "$ROOT/source/stb_vorbis.h" "$SRC/src/3dvn/"
 # ATRAC9 (.at9 voices, kratrac9.dll): LibAtrac9's C decoder (MIT, Alex Barney) into src/3dvn/atrac9/
 if [ ! -d "$OUT/LibAtrac9/.git" ]; then

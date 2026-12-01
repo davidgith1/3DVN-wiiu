@@ -3,6 +3,7 @@
 
 usage: prepare_game.py UNPACKED OUT [--link]
        prepare_game.py UNPACKED_OR_PREPARED OUT --pack
+       prepare_game.py --from-steam GAME_FOLDER OUT [--link]
 
 UNPACKED  a folder with one subfolder per archive of the game, unpacked from your own copy
           (data/ from data.xp3, patch/ from patch.xp3, bgimage/ from arc/bgimage.xp3, ...)
@@ -21,8 +22,17 @@ patch archives (patch*/) replace the base's files of the same name, wherever the
           prepared before (with its startup.tjs): it is copied with its asset folders packed.
           The archives are not compressed (images and sounds already are) and not encrypted.
 
-KiriKiri games whose archives are encrypted have to be unpacked with the game's own
-decryption first (for example KrkrExtract under Wine); this tool works on the result.
+--from-steam  read a game folder as installed (data.xp3, patch*.xp3, arc/*.xp3: G-Senjou's
+          Steam release, its archives encrypted by sys.tpm's checksum XOR) in place with
+          tools/xp3.py, without unpacking it first: data.xp3's files loose, the patches' files
+          over them (by name, wherever they are), each arc/*.xp3 written again unencrypted
+          (with the patches' files of the same names), video/ copied (--link: linked).
+          The engine also runs such a folder as it is (platform/kirikiri/README.md): this is
+          for a folder with loose scenario files, e.g. to edit them.
+
+Other KiriKiri games whose archives are encrypted have to be unpacked with the game's own
+decryption first (for example KrkrExtract under Wine); this tool works on the result
+(CxDec-protected ones run from their archives: src/CxDec3dvn.cpp).
 """
 
 import argparse
@@ -60,13 +70,18 @@ def write_xp3(path, files):
         for name, src in sorted(files, key=lambda f: f[0].lower()):
             start = out.tell()
             adler = 1
-            with open(src, "rb") as f:
-                while True:
-                    block = f.read(1 << 20)
-                    if not block:
-                        break
-                    adler = zlib.adler32(block, adler)
-                    out.write(block)
+            if callable(src):   # the file's data (--from-steam)
+                block = src()
+                adler = zlib.adler32(block, adler)
+                out.write(block)
+            else:
+                with open(src, "rb") as f:
+                    while True:
+                        block = f.read(1 << 20)
+                        if not block:
+                            break
+                        adler = zlib.adler32(block, adler)
+                        out.write(block)
             size = out.tell() - start
             uname = name.encode("utf-16-le")
             info = struct.pack("<IQQH", 0, size, size, len(uname) // 2) + uname
@@ -156,13 +171,79 @@ def pack(args):
         print("%s: %d files, %d MB" % (places[top.lower()], len(files), os.path.getsize(target) >> 20))
 
 
+# --- --from-steam ---------------------------------------------------------------------------
+
+def from_steam(args):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+    import xp3
+    game = xp3.Game(args.unpacked)
+
+    def reader(archive, entry):
+        return lambda: archive.read_entry(entry)
+
+    def usable(name):
+        return name and not name.endswith("/") and not name.startswith("$$$") and len(name) <= 200
+
+    loose = {}                      # path in OUT -> reader
+    arcs = {}                       # arc/<name>.xp3 -> {name in the archive: reader}
+    for entry in game.data.entries.values():
+        if usable(entry.name):
+            loose[entry.name.lstrip("/")] = reader(game.data, entry)
+    arc_dir = next((n for n in os.listdir(args.unpacked) if n.lower() == "arc"), None)
+    for group in game.arcs.values():
+        for archive in group:   # bgimage.xp3, then bgimage2.xp3 ... each written again as itself
+            files = arcs.setdefault(os.path.join(arc_dir, os.path.basename(archive.path)), {})
+            for entry in archive.entries.values():
+                if usable(entry.name):
+                    files[entry.name.lstrip("/")] = reader(archive, entry)
+    for patch in game.patches:   # oldest first: a later patch's file wins
+        for entry in patch.entries.values():
+            name = entry.name.lstrip("/")
+            if not usable(name):
+                continue
+            base = name.rsplit("/", 1)[-1].lower()
+            hits = [rel for rel in loose if rel.rsplit("/", 1)[-1].lower() == base]
+            for files in arcs.values():
+                hits += [(files, rel) for rel in files if rel.rsplit("/", 1)[-1].lower() == base]
+            if not hits:
+                hits = [name]
+            for hit in hits:
+                if isinstance(hit, tuple):
+                    hit[0][hit[1]] = reader(patch, entry)
+                else:
+                    loose[hit] = reader(patch, entry)
+    os.makedirs(args.out, exist_ok=True)
+    for rel, read in sorted(loose.items()):
+        target = os.path.join(args.out, rel)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target + ".part", "wb") as handle:
+            handle.write(read())
+        os.replace(target + ".part", target)
+    print("data.xp3 and patches: %d files" % len(loose))
+    for rel, files in sorted(arcs.items()):
+        target = os.path.join(args.out, rel)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        write_xp3(target, sorted(files.items()))
+        print("%s: %d files, %d MB" % (rel, len(files), os.path.getsize(target) >> 20))
+    video = next((n for n in os.listdir(args.unpacked) if n.lower() == "video"), None)
+    if video:
+        source = os.path.join(args.unpacked, video)
+        for name in sorted(os.listdir(source)):
+            place(os.path.join(source, name), os.path.join(args.out, video, name), args.link)
+        print("%s/: %d files" % (video, len(os.listdir(source))))
+    game.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("unpacked")
     parser.add_argument("out")
     parser.add_argument("--link", action="store_true")
     parser.add_argument("--pack", action="store_true")
+    parser.add_argument("--from-steam", action="store_true")
     args = parser.parse_args()
+    if args.from_steam:
+        return from_steam(args)
     if args.pack:
         return pack(args)
     folders = sorted(d for d in os.listdir(args.unpacked) if os.path.isdir(os.path.join(args.unpacked, d)))

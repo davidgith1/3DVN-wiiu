@@ -31,6 +31,7 @@
 #include "savefile.h"
 #include "kirikiri.h"
 #include "kirikiri_bridge.h"
+#include "xp3.h"
 #include "onscripter.h"
 #include "engine_saves.h"
 #include "onscripter_bridge.h"
@@ -6697,7 +6698,9 @@ static GsProgram *bridge_chapter(const char *dir, const char *chapter)
 	return program;
 }
 
-/* The KiriKiri game's scenario file (a prepared folder: scenario/<storage>), as text. */
+/* The KiriKiri game's scenario file, as text: scenario/<storage> in a prepared folder, else
+   from the game's archives (a game folder as installed: data.xp3 and its patches, as the
+   game finds it; G-Senjou's Steam folder). */
 static char *bridge_scenario(const char *storage)
 {
 	char path[600];
@@ -6705,6 +6708,10 @@ static char *bridge_scenario(const char *storage)
 	if (strchr(storage, '/') != NULL || strstr(storage, "..") != NULL) return NULL;
 	snprintf(path, sizeof(path), "%s/scenario/%s", game_dir, storage);
 	unsigned char *data = kirikiri_read_file(path, &size);
+	if (data == NULL) {
+		snprintf(path, sizeof(path), "scenario/%s", storage);
+		data = xp3_game_read(game_dir, path, &size);
+	}
 	char *text = data != NULL ? kirikiri_decode_save(data, size) : NULL;
 	free(data);
 	return text;
@@ -6790,7 +6797,7 @@ static int bridge_to_3dvn(FtpConn *ftp, char *why, size_t why_size)
 	if (!kirikiri_slot_position(slot, storage, sizeof(storage), label, sizeof(label), &line)) {
 		snprintf(why, why_size, "%s: no position in it", newest->name);
 	} else if ((ks = bridge_scenario(storage)) == NULL) {
-		snprintf(why, why_size, "scenario/%s not in the game folder", storage);
+		snprintf(why, why_size, "scenario/%s not in the game folder or its archives", storage);
 	} else {
 		char chapter_name[80];
 		snprintf(chapter_name, sizeof(chapter_name), "ch/%.*s", (int)strcspn(storage, "."), storage);
@@ -6865,7 +6872,7 @@ static int bridge_to_kirikiri(const unsigned char *data, size_t size, long long 
 		ks = bridge_scenario(storage);
 		GsProgram *chapter = ks != NULL ? bridge_chapter(dir, script) : NULL;
 		if (ks == NULL) {
-			snprintf(why, why_size, "scenario/%s not in the game folder", storage);
+			snprintf(why, why_size, "scenario/%s not in the game folder or its archives", storage);
 		} else if (!kirikiri_find_label(ks, save, chapter, label, sizeof(label), &line)) {
 			snprintf(why, why_size, "the 3DVN line is not in %s", storage);
 		} else {

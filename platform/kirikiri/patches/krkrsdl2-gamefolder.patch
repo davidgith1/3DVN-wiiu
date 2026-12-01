@@ -1,0 +1,77 @@
+--- a/src/core/base/sdl2/SysInitImpl.cpp
++++ b/src/core/base/sdl2/SysInitImpl.cpp
+@@ -1427,7 +1427,19 @@
+ 				ttstr dirbuf = _wargv[i];
+ 				if (TVPCheckExistentLocalFolder(dirbuf))
+ 				{
++#ifndef _WIN32
++					// 3DVN: a Windows game folder starts from its data.xp3 (or data/, or the
++					// .exe's appended archive) as the .exe would (src/3dvn/GameFolder3dvn.cpp)
++					extern std::string TVP3dvnProjectEntry(const std::string &folder);
++					std::string folder8, entry8;
++					TVPUtf16ToUtf8(folder8, dirbuf.AsStdString());
++					entry8 = TVP3dvnProjectEntry(folder8);
++					tjs_string entry16;
++					TVPUtf8ToUtf16(entry16, entry8);
++					dirbuf = ttstr(entry16.c_str());
++#else
+ 					dirbuf += TJS_W("/");
++#endif
+ 					TVPProjectDirSelected = true;
+ 				}
+ 				else if (TVPCheckExistentLocalFile(dirbuf))
+@@ -1805,6 +1817,29 @@
+ 	}
+ 	return true;
+ }
++// 3DVN: a Windows game folder (src/3dvn/GameFolder3dvn.cpp)
++std::string TVP3dvnGameDir(const std::string &arg);
++std::vector<std::string> *TVP3dvnReadCf(const std::string &gamedir);
++tjs_string TVP3dvnDataPath(const tjs_string &datapath, const std::string &gamedir);
++static std::string TVP3dvnFirstArgument()
++{
++	std::string arg;
++	for (tjs_int i = 1; i < _argc; i++)
++	{
++		if (_wargv[i][0] == TJS_W('-') && _wargv[i][1] == TJS_W('-') && _wargv[i][2] == 0) break;
++		if (_wargv[i][0] != TJS_W('-')) { TVPUtf16ToUtf8(arg, tjs_string(_wargv[i])); break; }
++	}
++	return arg;
++}
++static bool TVP3dvnDataPathGiven()
++{
++	for (tjs_int i = 1; i < _argc; i++)
++	{
++		if (_wargv[i][0] == TJS_W('-') && _wargv[i][1] == TJS_W('-') && _wargv[i][2] == 0) break;
++		if (!TJS_strncmp(_wargv[i], TJS_W("-datapath="), 10)) return true;
++	}
++	return false;
++}
+ static std::vector<std::string> * TVP3dvnGetEmbeddedOptions()
+ {
+ 	std::string arg;
+@@ -2018,6 +2053,10 @@
+ 			options[0] = TVP3dvnGetEmbeddedOptions();   // 3DVN
+ #endif
+ 			options[1] = TVPGetConfigFileOptions(ApplicationSpecialPath::GetConfigFileName(ExePath()));
++#ifndef _WIN32
++			// 3DVN: the game's own <exe>.cf in its folder (src/3dvn/GameFolder3dvn.cpp)
++			if(!options[1]) options[1] = TVP3dvnReadCf(TVP3dvnGameDir(TVP3dvnFirstArgument()));
++#endif
+ 
+ 			// at this point, we need to push all exsting known options
+ 			// to be able to see datapath
+@@ -2030,6 +2069,13 @@
+ 			tjs_string config_datapath;
+ 			if(TVPGetCommandLine(TJS_W("-datapath"), &val))
+ 				config_datapath = ((ttstr)val).AsStdString();
++#ifndef _WIN32
++			// 3DVN: the .cf's save folder, Windows' macros mapped to Linux places, unless the
++			// command line gives one (3DVN does) (src/3dvn/GameFolder3dvn.cpp)
++			if(!TVP3dvnDataPathGiven() && TVP3dvnFirstArgument().length())
++				TVPNativeDataPath = TVP3dvnDataPath(config_datapath, TVP3dvnGameDir(TVP3dvnFirstArgument()));
++			else
++#endif
+ 			TVPNativeDataPath = ApplicationSpecialPath::GetDataPathDirectory(config_datapath, ExePath());
+ 
+ 			if(stop_after_datapath_got) return;

@@ -150,8 +150,12 @@ def main():
 def read_pos(path):
     """KiriKiri .pos: '[ string "base", int top, int left ]' (UTF-16 or UTF-8) -> (base, x, y).
     The numbers are y first: checked by matching expression layers against their base images."""
+    return parse_pos(open(path, "rb").read())
+
+
+def parse_pos(raw):
+    """read_pos of the file's data"""
     import re
-    raw = open(path, "rb").read()
     text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", "replace")
     m = re.search(r'string\s+"([^"]+)"\s*,\s*int\s+(-?\d+)\s*,\s*int\s+(-?\d+)', text)
     return (m.group(1), int(m.group(3)), int(m.group(2))) if m else None

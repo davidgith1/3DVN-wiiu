@@ -1,5 +1,5 @@
-/* KiriKiri save folders (source/kirikiri_save.c):
-     cc -O1 -Isource -o /tmp/test_kirikiri_save tests/test_kirikiri_save.c source/kirikiri_save.c -lm
+/* KiriKiri save folders (source/kirikiri_save.c source/xp3.c):
+     cc -O1 -Isource -o /tmp/test_kirikiri_save tests/test_kirikiri_save.c source/kirikiri_save.c source/xp3.c -lm
      /tmp/test_kirikiri_save [SAVE_FILE ...]
    Built-in cases: the TJS reader / writer, the file encodings, file names, slot times, the
    system flag merge and the bookmark list. Each SAVE_FILE given (copies of real .ksd / .bmp /

@@ -416,7 +416,12 @@ the same on A, B and the server, `envdata` each its own; Play with no save folde
 Ciel / Akiha in `gloval.sav`, Arcueid good end + Hisui true end in 3DVN -> Sync -> 6 / 9 on both
 sides. Bridge: `save1.dat` -> Sync -> 3DVN Continue at "Please. Stop calling me that. I'm calling
 you Shiki-kun..."; played on in 3DVN to "Yumizuka is still like before." -> Sync -> ONScripter's
-Load, Memory 3 -> that line, Yumizuka centred, and on.
+Load, Memory 3 -> that line, Yumizuka centred, and on. Android (emulator, Android 14 TV AVD, the
+debug APK, a sync server at 10.0.2.2): Tsukihime in `files/onscripter/` with its saves, no save
+folder in 3DVN -> Play -> "Imported 7 saves from the game folder. Syncing saves before
+playing..." -> the review (a slot only on the server) -> Newest of each: 7 up, 1 down dated from
+`times.txt` -> the engine -> its quit question, Yes -> "Merging the game's progress..." ->
+`gloval.sav` merged to the server.
 
 ## Android (branch `onscripter-android`)
 

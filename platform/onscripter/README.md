@@ -272,7 +272,8 @@ attaches an SDL virtual game controller (`SDL_JoystickAttachVirtual`) and turns 
 its buttons, so the real controller path runs (`pad:BUTTON`, `padhold:BUTTON:SECONDS`,
 `paddown:` / `padup:` steps; BUTTON `a b x y back start lb rb lt rt l3 r3 up down left right`).
 The remote's keys are sent as keys (`key:XF86Back`, `XF86AudioRewind`, `XF86AudioPlay`,
-`XF86AudioForward`). Checked on Tsukihime with screenshots, controller only from the title:
+`XF86AudioForward`, `XF86AudioNext`; SDL's `SELECT` and `MENU`, Android's centre and Menu, have
+no X11 key xdotool reaches: not checked on PC). Checked on Tsukihime with screenshots, controller only from the title:
 title menu up / down (round, the hidden logo button passed over), START GAME → its sub-menu →
 Resume → the load menu (D-pad over 20 slots, A on a slot) → "Load from slot Memory 14?" (left /
 right between Yes / No, B = No, Yes loads), A advances text, Y → AUTO badge and auto mode, A

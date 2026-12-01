@@ -247,6 +247,7 @@ int onscripter_launch(const char *dir, const char *savedir, const char *args, co
 	snprintf(words, sizeof(words), "%s", args != NULL ? args : "");
 	int has_encoding = strstr(words, "--enc:") != NULL, has_font = strstr(words, "--font") != NULL;
 	int has_english = strstr(words, "--english") != NULL;
+	int has_scale = strstr(words, "--render-scale") != NULL;
 	char font[4096] = "", path[700], own[4200];
 	snprintf(own, sizeof(own), "%s/default.ttf", root);
 	if (has_font) {
@@ -285,6 +286,10 @@ int onscripter_launch(const char *dir, const char *savedir, const char *args, co
 	if (font[0] != '\0') {
 		argv[argc++] = "--font";
 		argv[argc++] = font;
+	}
+	if (!has_scale) {   /* drawn at the screen's size: 1080p 2 (a 1280x960 window), 4K 4 */
+		argv[argc++] = "--render-scale";
+		argv[argc++] = "auto";
 	}
 	for (char *word = strtok(words, " \t\r\n"); word != NULL && argc < 31; word = strtok(NULL, " \t\r\n")) {
 		argv[argc++] = word;

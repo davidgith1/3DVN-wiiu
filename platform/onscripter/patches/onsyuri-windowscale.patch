@@ -1,0 +1,163 @@
+diff --git a/src/onsyuri/ONScripter.cpp b/src/onsyuri/ONScripter.cpp
+index c63915e..8f5c4b6 100644
+--- a/src/onsyuri/ONScripter.cpp
++++ b/src/onsyuri/ONScripter.cpp
+@@ -82,6 +82,12 @@ void ONScripter::calcRenderRect() {
+ 
+     if (shouldAlign) {
+         alignAspectRatio(screen_width, screen_height, screen_device_width, screen_device_height);
++        // 3DVN: --integer-fit: the largest whole multiple of the picture, a black border around
++        int k = width / screen_width < height / screen_height ? width / screen_width : height / screen_height;
++        if (integer_fit && k >= 1) {
++            screen_device_width = screen_width * k;
++            screen_device_height = screen_height * k;
++        }
+     }
+ 
+     render_view_rect.x = (width - screen_device_width) / 2;
+@@ -113,6 +119,7 @@ void ONScripter::calcRenderRect() {
+         gles_renderer->setConstBuffer(input_size, output_size, sharpness);
+     }
+ #endif
++    setTextureScaleMode3dvn();
+ }
+ 
+ void ONScripter::setCaption(const char *title, const char *iconstr) {
+@@ -222,6 +229,21 @@ void ONScripter::initSDL()
+     }
+ 
+     // use hardware scaling
++    if (render_scale == 0){ // 3DVN: --render-scale auto: from the screen's (usable) height
++        SDL_Rect usable;
++        int height = 0;
++        if (SDL_GetDisplayUsableBounds(0, &usable) == 0) height = usable.h;
++#if !defined(ANDROID) && !defined(IOS) && !defined(WINRT)
++        height -= 40; // the window's title bar
++#endif
++        int scale = height / script_h.screen_height;
++        render_scale = scale < 1 ? 1 : scale > 4 ? 4 : scale;
++        if (!force_window_width && !force_window_height){ // the window at that size
++            screen_device_width = script_h.screen_width * render_scale;
++            screen_device_height = script_h.screen_height * render_scale;
++        }
++        utils::printInfo("3dvn render scale auto: %d (usable height %d)\n", render_scale, height);
++    }
+     screen_ratio1 = render_scale; // 3DVN: --render-scale
+     screen_ratio2 = 1;
+     screen_width  = script_h.screen_width * render_scale;
+@@ -497,9 +519,26 @@ void ONScripter::setSharpness(float sharpness)
+ 
+ // 3DVN: the game drawn at `scale` times its size (screen_ratio1 / screen_ratio2, as ONScripter's
+ // PDA builds draw it smaller): pictures enlarged when loaded, text drawn by FreeType at that size.
+-void ONScripter::setRenderScale(int scale)
++// "auto": the largest whole multiple of the game that fits the screen (initSDL). Whole scales only:
++// at 4.5 (ratio 9 / 2) text was a little crisper on a 4K screen, but rectangles of half pixels
++// (a button's cell in a larger picture) drew a stray line in Tsukihime's Graphic Mode.
++void ONScripter::setRenderScale(const char *scale)
++{
++    if (!strcmp(scale, "auto")) { render_scale = 0; return; }
++    int n = atoi(scale);
++    render_scale = n < 1 ? 1 : n > 4 ? 4 : n;
++}
++
++// 3DVN: the window's last scaling step: sharp (nearest) at whole multiples of the game's picture,
++// smoothed (linear) otherwise (e.g. 2560x1920 to a 4K screen's 2880x2160).
++void ONScripter::setTextureScaleMode3dvn()
+ {
+-    render_scale = scale < 1 ? 1 : scale > 4 ? 4 : scale;
++    if (!texture) return;
++    bool whole = render_view_rect.w % screen_width == 0 && render_view_rect.h % screen_height == 0
++        && render_view_rect.w / screen_width == render_view_rect.h / screen_height;
++    SDL_SetTextureScaleMode(texture, whole ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
++    utils::printInfo("3dvn output %dx%d: the %dx%d picture shown at %dx%d (%s)\n", device_width, device_height,
++                     screen_width, screen_height, render_view_rect.w, render_view_rect.h, whole ? "sharp" : "linear");
+ }
+ 
+ void ONScripter::setVsyncOff() {
+@@ -581,6 +620,7 @@ int ONScripter::init()
+     screenshot_h = screen_height;
+ 
+     texture = SDL_CreateTexture(renderer, texture_format, SDL_TEXTUREACCESS_STATIC, accumulation_surface->w, accumulation_surface->h); 
++    setTextureScaleMode3dvn(); // 3DVN
+ 
+     effect_tmp = 0;
+     tmp_image_buf = NULL;
+diff --git a/src/onsyuri/ONScripter.h b/src/onsyuri/ONScripter.h
+index a8eea8c..25987d8 100644
+--- a/src/onsyuri/ONScripter.h
++++ b/src/onsyuri/ONScripter.h
+@@ -113,7 +113,8 @@ public:
+     void setWindowWidth(int width);
+     void setWindowHeight(int height);
+     void setSharpness(float sharpness);
+-    void setRenderScale(int scale); // 3DVN
++    void setRenderScale(const char *scale); // 3DVN: 2, 3, 4 or auto
++    void setIntegerFit() { integer_fit = true; } // 3DVN
+     void setSharpPixels() { sharp_pixels = true; } // 3DVN
+     int  getWidth(){ return screen_width;};
+     int  getHeight(){return screen_height;};
+@@ -832,7 +833,9 @@ private:
+ 
+     int force_window_width, force_window_height;
+     float sharpness = NAN;
+-    int render_scale = 1; // 3DVN: --render-scale
++    int render_scale = 1; // 3DVN: --render-scale; 0: auto (from the screen)
++    bool integer_fit = false; // 3DVN: --integer-fit
++    void setTextureScaleMode3dvn();
+     bool sharp_pixels = false; // 3DVN: --sharp-pixels
+ 
+     void setwindowCore();
+diff --git a/src/onsyuri/ONScripter_animation.cpp b/src/onsyuri/ONScripter_animation.cpp
+index 15df0a8..c1d234c 100644
+--- a/src/onsyuri/ONScripter_animation.cpp
++++ b/src/onsyuri/ONScripter_animation.cpp
+@@ -252,13 +252,20 @@ void ONScripter::setupAnimationInfo( AnimationInfo *anim, FontInfo *info )
+                                             fmt->BitsPerPixel, fmt->Rmask, fmt->Gmask, fmt->Bmask, fmt->Amask );
+         
+             if (sharp_pixels && screen_ratio2 == 1 && w == src_s->w * screen_ratio1 && h == src_s->h * screen_ratio1){
+-                // 3DVN: --sharp-pixels: each pixel becomes an N x N block (--render-scale N)
++                // 3DVN: --sharp-pixels: each pixel becomes an N x N block (--render-scale N): a
++                // source row widened once, then copied to the block's other rows
+                 SDL_LockSurface(surface);
+                 SDL_LockSurface(src_s);
+-                for (int y = 0; y < h; y++){
+-                    Uint32 *from = (Uint32 *)((Uint8 *)src_s->pixels + (y / screen_ratio1) * src_s->pitch);
++                const int n = screen_ratio1;
++                for (int y = 0; y < h; y += n){
++                    Uint32 *from = (Uint32 *)((Uint8 *)src_s->pixels + (y / n) * src_s->pitch);
+                     Uint32 *to = (Uint32 *)((Uint8 *)surface->pixels + y * surface->pitch);
+-                    for (int x = 0; x < w; x++) to[x] = from[x / screen_ratio1];
++                    for (int x = 0, i = 0; i < src_s->w; i++){
++                        const Uint32 pixel = from[i];
++                        for (int k = 0; k < n; k++) to[x++] = pixel;
++                    }
++                    for (int k = 1; k < n && y + k < h; k++)
++                        memcpy((Uint8 *)to + k * surface->pitch, to, w * sizeof(Uint32));
+                 }
+                 SDL_UnlockSurface(src_s);
+                 SDL_UnlockSurface(surface);
+diff --git a/src/onsyuri/onscripter_main.cpp b/src/onsyuri/onscripter_main.cpp
+index 3cbeb99..e8034fe 100644
+--- a/src/onsyuri/onscripter_main.cpp
++++ b/src/onsyuri/onscripter_main.cpp
+@@ -75,6 +75,8 @@ void optionHelp()
+     printf( "      --sharpness 3.1 \t use gles to make image sharp\n");
+     printf( "      --render-scale 2\tdraw the game at 2 (3, ...) times its size: text drawn sharp at that size\n");
+     printf( "      --sharp-pixels\twith --render-scale: pictures enlarged with sharp pixels (not smoothed)\n");
++    printf( "      --render-scale auto\tthe largest whole scale that fits the screen's height (at most 4)\n");
++    printf( "      --integer-fit\tshow the picture at a whole multiple of its size (black border), not scaled to fill\n");
+     printf( "      --no-video\tdo not decode video\n");
+     printf( "      --no-vsync\tturn off vsync\n\n");
+     
+@@ -442,7 +444,10 @@ void parseOption(int argc, char *argv[]) {
+             else if ( !strcmp( argv[0]+1, "-render-scale" ) ){ // 3DVN
+                 argc--;
+                 argv++;
+-                ons.setRenderScale(atoi(argv[0]));
++                ons.setRenderScale(argv[0]);
++            }
++            else if ( !strcmp( argv[0]+1, "-integer-fit" ) ){ // 3DVN
++                ons.setIntegerFit();
+             }
+             else if (!strcmp(argv[0]+1, "-no-video")){
+ 			    ons.setVideoOff();

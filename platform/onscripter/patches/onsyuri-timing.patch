@@ -1,0 +1,44 @@
+diff --git a/src/onsyuri/ONScripter.cpp b/src/onsyuri/ONScripter.cpp
+index 63df238..c63915e 100644
+--- a/src/onsyuri/ONScripter.cpp
++++ b/src/onsyuri/ONScripter.cpp
+@@ -882,7 +882,9 @@ void ONScripter::flush( int refresh_mode, SDL_Rect *rect, bool clear_dirty_flag,
+ }
+ 
+ // 3DVN: ONSYURI_FRAMELOG set: every 2 s, the frames shown and the time spent drawing them
+-// (refresh + texture upload, before SDL_RenderPresent) and in SDL_RenderPresent.
++// (refresh + texture upload, before SDL_RenderPresent), in SDL_RenderPresent and in the effects'
++// blending (alphaBlend, before the frame is drawn; ONScripter_image.cpp).
++Uint64 blend3dvn_ticks = 0;
+ static void frameLog3dvn(Uint64 start, Uint64 presented, Uint64 done)
+ {
+     static int on = -1;
+@@ -897,10 +899,10 @@ static void frameLog3dvn(Uint64 start, Uint64 presented, Uint64 done)
+     if (done - start > worst) worst = done - start;
+     frames++;
+     if (done - since >= 2 * f){
+-        utils::printInfo("3dvn frames: %d in %.1f s, draw avg %.1f ms, present avg %.1f ms, worst %.1f ms\n",
++        utils::printInfo("3dvn frames: %d in %.1f s, draw avg %.1f ms, present avg %.1f ms, worst %.1f ms, blend avg %.1f ms\n",
+                          frames, (done - since) / f, drawing * 1000.0 / f / frames,
+-                         presenting * 1000.0 / f / frames, worst * 1000.0 / f);
+-        since = done; drawing = presenting = worst = 0; frames = 0;
++                         presenting * 1000.0 / f / frames, worst * 1000.0 / f, blend3dvn_ticks * 1000.0 / f / frames);
++        since = done; drawing = presenting = worst = 0; frames = 0; blend3dvn_ticks = 0;
+     }
+ }
+ 
+diff --git a/src/onsyuri/ONScripter_image.cpp b/src/onsyuri/ONScripter_image.cpp
+index cfa60ef..9e49e8f 100644
+--- a/src/onsyuri/ONScripter_image.cpp
++++ b/src/onsyuri/ONScripter_image.cpp
+@@ -445,6 +445,10 @@ inline static void alphaBlendConst32(Uint32 *src1_buffer, Uint32 *src2_buffer, U
+ void ONScripter::alphaBlend(SDL_Surface *mask_surface,
+     int trans_mode, Uint32 mask_value, SDL_Rect *clip, SDL_Surface *src1, SDL_Surface *src2, SDL_Surface *dst)
+ {
++    struct Timer3dvn { // 3DVN: frame log (ONScripter.cpp)
++        Uint64 start = SDL_GetPerformanceCounter();
++        ~Timer3dvn() { extern Uint64 blend3dvn_ticks; blend3dvn_ticks += SDL_GetPerformanceCounter() - start; }
++    } timer3dvn;
+     SDL_Rect rect = screen_rect;
+ 
+     if (src1 == NULL) src1 = effect_src_surface;

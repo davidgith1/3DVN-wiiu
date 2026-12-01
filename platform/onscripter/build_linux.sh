@@ -32,9 +32,11 @@ fi
 git -C "$SRC" checkout -q "$ONSYURI_COMMIT"
 # 3DVN's changes (again from a clean tree each time; thirdparty/, the fetched libraries, stays)
 git -C "$SRC" checkout -q -- .
+LC_ALL=C   # the patches in byte order of their names (a locale may sort onsyuri-framelog* otherwise)
+export LC_ALL
 for patch in "$HERE"/patches/*.patch; do
 	[ -e "$patch" ] || continue
-	git -C "$SRC" apply "$patch"   # in name order: onsyuri-english, onsyuri-renderscale, onsyuri-tvcontrols
+	git -C "$SRC" apply "$patch"   # in name order: onsyuri-android, -english, -framelog, -renderscale, -timing, -tvcontrols, -windowscale
 done
 
 if [ "$1" = "--sources" ]; then

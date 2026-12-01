@@ -83,7 +83,7 @@ special font (Sazanami Gothic's ASCII, with `|` drawn as an ellipsis, which the 
     "Load from slot Memory 1?", Yes / No) and numbers as 1-byte digits. Without it a Shift-JIS
     game gets Japanese menus with full-width digits, which Tsukihime's font cannot draw (the
     load menu showed only "Memory" and boxes).
-- `onsyuri-renderscale.patch`: `--render-scale N` (below).
+- `onsyuri-renderscale.patch`: `--render-scale N`, `--sharp-pixels` (below).
 
 Not yet checked: sound (headless runs use SDL's dummy driver; `CD/trackNN.ogg` is found
 through the engine's case-insensitive lookup), effects one by one, lookback, auto mode, the
@@ -143,9 +143,11 @@ than the scaled 1x picture.
 
 Costs: every picture and effect is N² the pixels (CPU blending; 4x of 640x480 = 2560x1920 is
 ~5 M pixels, ~20 MB a full-screen picture); fine on PC, to be measured on the Shield (pick N as
-the largest whole multiple that fits the screen, at most 3). To do: pictures enlarged with sharp
-pixels (nearest, an option, as the KiriKiri "sharp scaling") instead of the engine's smoothing;
-the window's final scaling nearest at whole multiples.
+the largest whole multiple that fits the screen, at most 3). `--sharp-pixels` (with
+`--render-scale`) enlarges pictures with sharp pixels (each an N x N block, as KiriKiri's sharp
+scaling) instead of the engine's smoothing; text stays drawn at full resolution. To do: the
+window's own final scaling (when the window is not exactly N times the game) nearest at whole
+multiples.
 
 ## Design: save sync
 

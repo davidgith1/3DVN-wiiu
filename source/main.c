@@ -31,6 +31,10 @@
 #include "savefile.h"
 #include "kirikiri.h"
 #include "kirikiri_bridge.h"
+#include "onscripter.h"
+#ifdef VN_ONSCRIPTER
+#include <sys/time.h>
+#endif
 #ifndef VN_SDL   /* 3DS: no boot.log (the SDL platform layer's) */
 #define vn_log(...) ((void)0)
 #define vn_debug(...) ((void)0)
@@ -145,7 +149,8 @@ typedef enum {
 
 typedef enum { MODE_SELECT, MODE_TITLE, MODE_PLAY, MODE_ERROR } Mode;
 typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDINGS, TITLE_GUIDE, TITLE_SYNC,
-	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT } TitleItem;
+	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT,
+	TITLE_ONSCRIPTER, TITLE_ONSCRIPTER_IMPORT } TitleItem;
 typedef enum {
 	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY
 } Wait;
@@ -179,6 +184,18 @@ static unsigned char game_is_kirikiri[MAX_GAMES];
 static int kirikiri_game;      /* the chosen game is a KiriKiri game */
 static int kirikiri_playing;   /* the engine runs (3DVN's window is hidden meanwhile) */
 static char *kirikiri_system_save;   /* its system save (the "sf" flags) as text, or NULL */
+/* NScripter / ONScripter games (PC): a folder with an NScripter script (nscript.dat, 0.txt,
+   ...), played in the ONScripter engine (a separate program, see onscripter.h), with 3DVN's
+   menu as for KiriKiri games. games/<name>.onscripter.txt (optional): "title ...", "args ..."
+   (engine options), "guide <name>", "converted <name>" (its 3DVN conversion: the guide and
+   endings list are taken from it when the game has none of its own), "saves <folder>" (where
+   Import saves copies from; default the game folder, where NScripter keeps them). */
+static unsigned char game_is_onscripter[MAX_GAMES];
+static int onscripter_game;      /* the chosen game is an ONScripter game */
+static int onscripter_playing;   /* the engine runs (3DVN's window is hidden meanwhile) */
+#define ONSCRIPTER_GLOBAL_BORDER 200   /* NScripter's globalon: variables 200 and up */
+#define ONSCRIPTER_GLOBALS 3896        /* 200 .. 4095 */
+static int onscripter_globals[ONSCRIPTER_GLOBALS];   /* gloval.sav, for the endings */
 /* The folder each listed game is in: GAMES_DIR, or one of the extra folders in VN_GAMES_DIRS
    ("dir1;dir2": Android's USB drives and SD cards). Saves and settings stay under ROOT_DIR. */
 static char game_bases[MAX_GAMES][200];
@@ -655,7 +672,7 @@ static void endings_parse(const char *text)
 		ending->var_count = 0;
 		for (char *word = strtok(equals + 1, " \t\r,|"); word != NULL && ending->var_count < ENDING_VARS;
 			word = strtok(NULL, " \t\r,|")) {
-			if (is_global_name(word) || kirikiri_game) {
+			if (is_global_name(word) || kirikiri_game || onscripter_game) {
 				snprintf(ending->vars[ending->var_count++], GS_NAME_LEN, "%s", word);
 			}
 		}
@@ -698,8 +715,27 @@ static int kirikiri_flag_seen(const char *name)
 	return kirikiri_save_number(kirikiri_system_save, name, &value) && value != 0.0;
 }
 
+/* ONScripter: an ending's name is a global variable: "g_v216" (as 3DVN's conversion of the
+   game names it), "v216" or "%216": seen when variable 216 of gloval.sav is non-zero. */
+static int onscripter_flag_seen(const char *name)
+{
+	if (name[0] == 'g' && name[1] == '_') name += 2;
+	if (name[0] == 'v' || name[0] == '%') ++name;
+	char *end = NULL;
+	long number = strtol(name, &end, 10);
+	if (end == name || *end != '\0') return 0;
+	number -= ONSCRIPTER_GLOBAL_BORDER;
+	return number >= 0 && number < ONSCRIPTER_GLOBALS && onscripter_globals[number] != 0;
+}
+
 static int ending_seen(const Ending *ending)
 {
+	if (onscripter_game) {
+		for (int v = 0; v < ending->var_count; ++v) {
+			if (onscripter_flag_seen(ending->vars[v])) return 1;
+		}
+		return 0;
+	}
 	if (kirikiri_game) {
 		for (int v = 0; v < ending->var_count; ++v) {
 			if (kirikiri_flag_seen(ending->vars[v])) return 1;
@@ -1584,12 +1620,12 @@ static void play_audio_event(const GsEvent *e, int is_music)
 
 static void scan_games_in(const char *base);
 
-/* A line "<key> <value>" of games/<name>.kirikiri.txt (next to the KiriKiri game's folder). */
-static int kirikiri_setting(const char *base, const char *name, const char *key, char *out, size_t size)
+/* A line "<key> <value>" of games/<name><suffix> (next to the game's folder). */
+static int engine_setting(const char *base, const char *name, const char *suffix, const char *key, char *out, size_t size)
 {
 	char path[400], line[512];
 	size_t key_length = strlen(key);
-	snprintf(path, sizeof(path), "%s/%s.kirikiri.txt", base, name);
+	snprintf(path, sizeof(path), "%s/%s%s", base, name, suffix);
 	FILE *file = vn_open_file(path, "rb");
 	if (file == NULL) return 0;
 	int found = 0;
@@ -1604,6 +1640,18 @@ static int kirikiri_setting(const char *base, const char *name, const char *key,
 	}
 	fclose(file);
 	return found;
+}
+
+/* games/<name>.kirikiri.txt (next to the KiriKiri game's folder). */
+static int kirikiri_setting(const char *base, const char *name, const char *key, char *out, size_t size)
+{
+	return engine_setting(base, name, ".kirikiri.txt", key, out, size);
+}
+
+/* games/<name>.onscripter.txt (next to the ONScripter game's folder). */
+static int onscripter_setting(const char *base, const char *name, const char *key, char *out, size_t size)
+{
+	return engine_setting(base, name, ".onscripter.txt", key, out, size);
 }
 
 static void scan_games(void)
@@ -1632,6 +1680,14 @@ static void scan_games(void)
 				snprintf(title, sizeof(title), "%s", game_names[i]);
 			}
 			snprintf(game_titles[i], sizeof(game_titles[0]), "%s (KiriKiri)", title);
+			continue;
+		}
+		if (game_is_onscripter[i]) {   /* the same, played in ONScripter */
+			char title[48];
+			if (!onscripter_setting(game_bases[i], game_names[i], "title", title, sizeof(title))) {
+				snprintf(title, sizeof(title), "%s", game_names[i]);
+			}
+			snprintf(game_titles[i], sizeof(game_titles[0]), "%s (ONScripter)", title);
 			continue;
 		}
 		snprintf(path, sizeof(path), "%s/%s/game.3vc", game_bases[i], game_names[i]);
@@ -1689,26 +1745,32 @@ static void scan_games_in(const char *base)
 			for (int i = 0; i < game_count; ++i) listed |= !strcmp(game_names[i], name);
 			if (!listed) {
 				game_is_kirikiri[game_count] = 0;
+				game_is_onscripter[game_count] = 0;
 				snprintf(game_bases[game_count], sizeof(game_bases[0]), "%s", base);
 				snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", name);
 			}
 			continue;
 		}
 		snprintf(path, sizeof(path), "%s/%s/" SCRIPT_FILE, base, entry->d_name);
-		int kirikiri = 0;
+		int kirikiri = 0, onscripter = 0;
 		if (stat(path, &info) != 0) {
 #ifdef VN_KIRIKIRI
 			char target[400];
 			snprintf(path, sizeof(path), "%s/%s", base, entry->d_name);
 			kirikiri = kirikiri_game_target(path, target, sizeof(target));
 #endif
-			if (!kirikiri) continue;
+#ifdef VN_ONSCRIPTER
+			snprintf(path, sizeof(path), "%s/%s", base, entry->d_name);
+			if (!kirikiri) onscripter = onscripter_game_target(path);
+#endif
+			if (!kirikiri && !onscripter) continue;
 		}
 		{
 			int listed = 0;
 			for (int i = 0; i < game_count; ++i) listed |= !strcmp(game_names[i], entry->d_name);
 			if (!listed) {
 				game_is_kirikiri[game_count] = (unsigned char)kirikiri;
+				game_is_onscripter[game_count] = (unsigned char)onscripter;
 				snprintf(game_bases[game_count], sizeof(game_bases[0]), "%s", base);
 				snprintf(game_names[game_count++], sizeof(game_names[0]), "%s", entry->d_name);
 			}
@@ -2652,6 +2714,195 @@ static int kirikiri_wait(void)
 	return 0;
 }
 
+/* ---------- ONScripter games ---------- */
+
+/* Where the engine keeps the game's saves: <saves>/onscripter/<name>/ (one place, synced in
+   the future, as for KiriKiri). The game's own folder is only read: Import saves copies from
+   it. Absolute, without the final '/'. */
+static void onscripter_savedir(char *out, size_t size)
+{
+	char path[400];
+	mkdir(ROOT_DIR, 0777);
+	mkdir(SAVES_DIR, 0777);
+	mkdir(SAVES_DIR "/onscripter", 0777);
+	snprintf(path, sizeof(path), SAVES_DIR "/onscripter/%s", game_name);
+	mkdir(path, 0777);
+	char here[300] = "";
+	if (path[0] != '/' && getcwd(here, sizeof(here)) != NULL) {
+		snprintf(out, size, "%s/%s", here, path[0] == '.' && path[1] == '/' ? path + 2 : path);
+	} else {
+		snprintf(out, size, "%s", path);
+	}
+}
+
+/* gloval.sav (NScripter's global variables, 200 and up) for the endings checklist. */
+static void onscripter_load_globals(void)
+{
+	char folder[400], path[460];
+	onscripter_savedir(folder, sizeof(folder));
+	snprintf(path, sizeof(path), "%s/gloval.sav", folder);
+	if (onscripter_read_globals(path, ONSCRIPTER_GLOBAL_BORDER, onscripter_globals, ONSCRIPTER_GLOBALS) < 0) {
+		memset(onscripter_globals, 0, sizeof(onscripter_globals));
+	}
+}
+
+/* The endings list: games/<name>.endings.txt, else the 3DVN conversion's ("converted <name>":
+   games/<converted>.endings.txt, its folder's or its pack's endings.txt). Its names are the
+   conversion's globals (g_v216), the same variables in gloval.sav. */
+static void onscripter_endings_load(void)
+{
+	endings_load();
+	char converted[64];
+	if (ending_count > 0 || !onscripter_setting(games_dir, game_name, "converted", converted, sizeof(converted))) return;
+	static char text[16384];
+	char path[400];
+	int length = -1;
+	snprintf(path, sizeof(path), "%s/%s.endings.txt", games_dir, converted);
+	FILE *file = vn_open_file(path, "rb");
+	if (file == NULL) {
+		snprintf(path, sizeof(path), "%s/%s/endings.txt", games_dir, converted);
+		file = vn_open_file(path, "rb");
+	}
+	if (file != NULL) {
+		length = (int)fread(text, 1, sizeof(text) - 1, file);
+		fclose(file);
+	} else {
+		snprintf(path, sizeof(path), "%s/%s" PACK_SUFFIX, games_dir, converted);
+		length = pack_peek_member(path, "endings.txt", text, sizeof(text));
+	}
+	if (length <= 0) return;
+	text[length < (int)sizeof(text) ? length : (int)sizeof(text) - 1] = '\0';
+	endings_parse(text);
+}
+
+/* Import saves: the files an NScripter game keeps (saveN.dat, gloval.sav, envdata,
+   kidoku.dat, NScrflog.dat) in the game folder (Windows NScripter, ONScripter run there)
+   or the folder named by "saves" in <name>.onscripter.txt, that are not here or older here.
+   The source is only read; a replaced file is kept as NAME.bak; dates are kept (the
+   engine's save list shows them). Returns how many there are (copy = 1: copies them). */
+static int onscripter_is_save_file(const char *name)
+{
+	size_t length = strlen(name);
+	if (!strcasecmp(name, "gloval.sav") || !strcasecmp(name, "envdata") || !strcasecmp(name, "kidoku.dat")
+		|| !strcasecmp(name, "NScrflog.dat")) return 1;
+	if (length < 9 || strncasecmp(name, "save", 4) != 0 || strcasecmp(name + length - 4, ".dat") != 0) return 0;
+	for (size_t i = 4; i < length - 4; ++i) {
+		if (name[i] < '0' || name[i] > '9') return 0;
+	}
+	return 1;
+}
+
+static int onscripter_import(int copy, char *message, size_t message_size)
+{
+	char from[400], to[400];
+	if (!onscripter_setting(games_dir, game_name, "saves", from, sizeof(from))) snprintf(from, sizeof(from), "%s", game_dir);
+	onscripter_savedir(to, sizeof(to));
+	DIR *dir = opendir(from);
+	if (dir == NULL) return 0;
+	int count = 0, failed = 0;
+	struct dirent *entry;
+	while ((entry = readdir(dir)) != NULL) {
+		if (!onscripter_is_save_file(entry->d_name)) continue;
+		char source[700], target[700];
+		struct stat theirs, ours;
+		snprintf(source, sizeof(source), "%s/%s", from, entry->d_name);
+		snprintf(target, sizeof(target), "%s/%s", to, entry->d_name);
+		if (stat(source, &theirs) != 0 || !S_ISREG(theirs.st_mode)) continue;
+		if (stat(target, &ours) == 0 && ours.st_mtime >= theirs.st_mtime) continue;
+		++count;
+		if (!copy) continue;
+		size_t size = 0;
+		unsigned char *data = kirikiri_read_file(source, &size);
+		if (data == NULL || kirikiri_write_file(target, data, size) != 0) {
+			++failed;
+		} else {
+#ifdef VN_ONSCRIPTER
+			struct timeval times[2] = {{theirs.st_mtime, 0}, {theirs.st_mtime, 0}};
+			utimes(target, times);
+#endif
+		}
+		free(data);
+	}
+	closedir(dir);
+	if (copy && message != NULL) {
+		if (failed > 0) snprintf(message, message_size, "Import saves: %d of %d files failed", failed, count);
+		else snprintf(message, message_size, "Imported %d save files from %.60s", count, from);
+	}
+	return count;
+}
+
+/* The ONScripter game's menu in 3DVN (the title screen's place): play, endings, guide. */
+static void start_onscripter_menu(void)
+{
+	config_defaults(&config);
+	set_game_font("");
+	char title[48], converted[64] = "";
+	if (onscripter_setting(games_dir, game_name, "title", title, sizeof(title))) {
+		snprintf(config.title, sizeof(config.title), "%s", title);
+	}
+	extras_available = 0;
+	onscripter_endings_load();
+	onscripter_load_globals();
+	guide_find();
+	char guide[64];
+	onscripter_setting(games_dir, game_name, "converted", converted, sizeof(converted));
+	if (guide_file[0] == '\0' && (onscripter_setting(games_dir, game_name, "guide", guide, sizeof(guide))
+		|| (converted[0] != '\0' && snprintf(guide, sizeof(guide), "%s", converted) > 0))) {
+		snprintf(guide_file, sizeof(guide_file), "%s/%s.txt", games_dir, guide);
+		FILE *file = vn_open_file(guide_file, "rb");
+		if (file != NULL) fclose(file);
+		else guide_file[0] = '\0';
+	}
+	panel = panel_return = PANEL_NONE;
+	ui_hidden = 0;
+	waiting = PLAY_NONE;
+	build_title_items();
+	mode = MODE_TITLE;
+}
+
+/* Play: the ONScripter engine on the game, in its own window; 3DVN waits, hidden. */
+static void play_onscripter(void)
+{
+#ifdef VN_ONSCRIPTER
+	char savedir[400], args[256] = "", error[160];
+	if (!onscripter_game_target(game_dir)) {
+		snprintf(notice, sizeof(notice), "No NScripter game in %.60s", game_dir);
+		return;
+	}
+	onscripter_savedir(savedir, sizeof(savedir));
+	onscripter_setting(games_dir, game_name, "args", args, sizeof(args));
+	if (!onscripter_launch(game_dir, savedir, args, error, sizeof(error))) {
+		snprintf(notice, sizeof(notice), "%.90s", error);
+		return;
+	}
+	audio_stop_music(0.0f);
+	audio_stop_sfx();
+	onscripter_playing = 1;
+	vn_hide_windows(1);
+#else
+	snprintf(notice, sizeof(notice), "ONScripter games play on PC");
+#endif
+}
+
+/* Each frame while the engine runs: 1 (nothing else to do). Once it exits: back to the menu. */
+static int onscripter_wait(void)
+{
+	if (!onscripter_playing) return 0;
+	int status = 0;
+	if (onscripter_running(&status)) {
+		svcSleepThread(100 * 1000000LL);
+		return 1;
+	}
+	onscripter_playing = 0;
+#ifdef VN_ONSCRIPTER
+	vn_hide_windows(0);
+#endif
+	onscripter_load_globals();   /* endings seen meanwhile */
+	build_title_items();         /* Import saves may be gone */
+	if (status != 0) snprintf(notice, sizeof(notice), "The ONScripter engine stopped (%d)", status);
+	return 0;
+}
+
 static void start_game(const char *name)
 {
 	extras_mode = 0;
@@ -2680,6 +2931,15 @@ static void start_game(const char *name)
 	if (kirikiri_game) {
 		pack_close();
 		start_kirikiri_menu();
+		return;
+	}
+	onscripter_game = 0;
+	for (int i = 0; i < game_count; ++i) {
+		if (!strcmp(game_names[i], name)) onscripter_game = game_is_onscripter[i];
+	}
+	if (onscripter_game) {
+		pack_close();
+		start_onscripter_menu();
 		return;
 	}
 	{
@@ -2735,6 +2995,16 @@ static void start_game(const char *name)
 static void build_title_items(void)
 {
 	title_count = 0;
+	if (onscripter_game) {
+		title_items[title_count++] = TITLE_ONSCRIPTER;
+		if (ending_count > 0) title_items[title_count++] = TITLE_ENDINGS;
+		if (guide_file[0] != '\0') title_items[title_count++] = TITLE_GUIDE;
+#ifdef VN_ONSCRIPTER
+		if (onscripter_import(0, NULL, 0) > 0) title_items[title_count++] = TITLE_ONSCRIPTER_IMPORT;
+#endif
+		title_cursor = 0;
+		return;
+	}
 	if (kirikiri_game) {
 		title_items[title_count++] = TITLE_KIRIKIRI;
 		if (ending_count > 0) title_items[title_count++] = TITLE_ENDINGS;
@@ -4381,6 +4651,8 @@ static const char *title_item_label(int item)
 	case TITLE_CONTINUE: return "Continue";
 	case TITLE_KIRIKIRI: return "Play (KiriKiri)";
 	case TITLE_KIRIKIRI_IMPORT: return "Import saves";
+	case TITLE_ONSCRIPTER: return "Play (ONScripter)";
+	case TITLE_ONSCRIPTER_IMPORT: return "Import saves";
 	case TITLE_WAIT: return "Checking the server...";
 	case TITLE_HERE: return continue_here_label;
 	case TITLE_SERVER: return continue_server_label;
@@ -6099,7 +6371,7 @@ static int bridge_converted(char *name, size_t name_size, char *dir, size_t dir_
 {
 	if (!kirikiri_setting(games_dir, game_name, "converted", name, name_size)) return 0;
 	for (int i = 0; i < game_count; ++i) {
-		if (!strcmp(game_names[i], name) && !game_is_kirikiri[i]) {
+		if (!strcmp(game_names[i], name) && !game_is_kirikiri[i] && !game_is_onscripter[i]) {
 			snprintf(dir, dir_size, "%s/%s", game_bases[i], name);
 			return 1;
 		}
@@ -7923,6 +8195,15 @@ static void autosync_poll(void);
 
 static void leave_game(void)
 {
+	if (onscripter_game) {
+		onscripter_game = 0;
+		ending_count = 0;
+		config_defaults(&config);
+		scan_games();
+		panel = PANEL_NONE;
+		mode = MODE_SELECT;
+		return;
+	}
 	if (kirikiri_game) {
 		kirikiri_game = 0;
 		free(kirikiri_system_save);
@@ -8050,6 +8331,14 @@ static void choose_title_item(void)
 		break;
 	case TITLE_KIRIKIRI:
 		play_kirikiri();
+		break;
+	case TITLE_ONSCRIPTER:
+		play_onscripter();
+		break;
+	case TITLE_ONSCRIPTER_IMPORT:
+		onscripter_import(1, notice, sizeof(notice));
+		onscripter_load_globals();
+		build_title_items();
 		break;
 	case TITLE_LOAD:
 		open_panel(PANEL_LOAD);
@@ -8718,6 +9007,7 @@ int main(int argc, char **argv)
 	u32 last = now_ms();
 	while (aptMainLoop()) {
 		if (kirikiri_wait()) continue;   /* a KiriKiri game is being played */
+		if (onscripter_wait()) continue;   /* an ONScripter game is being played */
 		hidScanInput();
 		u32 down = hidKeysDown();
 		u32 repeat = hidKeysDownRepeat();

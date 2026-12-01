@@ -1,0 +1,8 @@
+# Build environment for the ONScripter engine (platform/onscripter/build_linux.sh).
+# Debian 12 (glibc 2.36): the engine then runs on any Linux PC with glibc 2.36 or newer.
+FROM docker.io/library/debian:12
+RUN apt-get -y update && apt-get -y install --no-install-recommends \
+	make cmake tar git curl ca-certificates build-essential pkg-config patch \
+	libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
+	libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libasound2-dev libpulse-dev \
+	&& rm -rf /var/lib/apt/lists/*

@@ -122,3 +122,16 @@ Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licen
     2. Altered source versions must be plainly marked as such, and must not be
        misrepresented as being the original software.
     3. This notice may not be removed or altered from any source distribution.
+
+## ONScripter engine (`onscripter-engine` branch, PC; Android planned)
+
+- **ONScripter-Yuri** (<https://github.com/YuriSizuku/OnscripterYuri>, from ONScripter-Jh and
+  Ogapee's ONScripter): GNU GPL version 2 or later. Built by `platform/onscripter/build_linux.sh`
+  from a pinned commit with 3DVN's patches (`platform/onscripter/patches/`) into a **separate
+  program** (`onsyuri`), which 3DVN starts; it is not linked into 3DVN. Ship its licence
+  (`COPYING`) and its corresponding source (the pinned commit, the patches and the library
+  versions below) with it.
+- Linked into `onsyuri`: SDL2 2.26.3, SDL2_image 2.6.3, SDL2_ttf 2.20.2 (with FreeType, used under
+  its GPLv2 option), SDL2_mixer 2.6.3 (zlib licence); Lua 5.4.4 (MIT); libjpeg 9 (IJG licence);
+  bzip2 1.0.8 (BSD-style).
+

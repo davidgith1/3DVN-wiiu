@@ -1,0 +1,189 @@
+diff --git a/src/onsyuri/ONScripter.cpp b/src/onsyuri/ONScripter.cpp
+index 582c6eb..051ebb7 100644
+--- a/src/onsyuri/ONScripter.cpp
++++ b/src/onsyuri/ONScripter.cpp
+@@ -303,6 +303,7 @@ void ONScripter::initSDL()
+     screen_rect.h = screen_height;
+ 
+     coding2utf16->init();
++    if (Coding2UTF16::english) Coding2UTF16::setEnglishMessages(); // 3DVN
+     if (!isnan(sharpness)) {
+ #if defined(USE_GLES)
+         float input_size[2] = {(float)screen_width, (float)screen_height};
+diff --git a/src/onsyuri/ONScripter_rmenu.cpp b/src/onsyuri/ONScripter_rmenu.cpp
+index e69d78f..be1a1c8 100644
+--- a/src/onsyuri/ONScripter_rmenu.cpp
++++ b/src/onsyuri/ONScripter_rmenu.cpp
+@@ -495,8 +495,14 @@ bool ONScripter::executeSystemYesNo( int caller, int file_no )
+         strcpy( name, MESSAGE_RESET_CONFIRM );
+     else if ( caller ==  SYSTEM_END )
+         strcpy( name, MESSAGE_END_CONFIRM );
+-        
+-        
++
++    if (Coding2UTF16::english){ // 3DVN: the item name's own 1-byte mark ("`Memory") is not shown
++        char *to = name + 1;
++        for (const char *from = name + 1; *from; from++)
++            if (*from != '`') *to++ = *from;
++        *to = '\0';
++    }
++
+     menu_font.num_xy[0] = strlen(name)/2;
+     menu_font.num_xy[1] = 3;
+     menu_font.top_xy[0] = (screen_width * screen_ratio2 / screen_ratio1 - menu_font.num_xy[0] * menu_font.pitch_xy[0]) / 2;
+diff --git a/src/onsyuri/ONScripter_text.cpp b/src/onsyuri/ONScripter_text.cpp
+index 32615ce..4602117 100644
+--- a/src/onsyuri/ONScripter_text.cpp
++++ b/src/onsyuri/ONScripter_text.cpp
+@@ -289,7 +289,7 @@ void ONScripter::drawString( const char *str, uchar3 color, FontInfo *info, bool
+ 
+ #ifndef FORCE_1BYTE_CHAR            
+         if (cache_info && !cache_info->is_tight_region){
+-            if (*str == '('){
++            if (*str == '(' && IS_TWO_BYTE(str[1])){ // 3DVN: ruby starts with a 2-byte character
+                 startRuby(str+1, *info);
+                 str++;
+                 continue;
+@@ -392,7 +392,7 @@ void ONScripter::restoreTextBuffer(SDL_Surface *surface)
+         else{
+             out_text[0] = current_page->text[i];
+ #ifndef FORCE_1BYTE_CHAR            
+-            if (out_text[0] == '('){
++            if (out_text[0] == '(' && IS_TWO_BYTE(current_page->text[i+1])){ // 3DVN: as in drawString
+                 startRuby(current_page->text + i + 1, f_info);
+                 continue;
+             }
+@@ -967,9 +967,8 @@ bool ONScripter::processText()
+         string_buffer_offset += 7;
+         return true;
+     }
+-    else if ( ch == '(' && 
+-              (!english_mode ||
+-               !(script_h.getEndStatus() & ScriptHandler::END_1BYTE_CHAR)) ){
++    else if ( ch == '(' && // 3DVN: no ruby in 1-byte (English) text: "(tm)" stays as it is
++              !(script_h.getEndStatus() & ScriptHandler::END_1BYTE_CHAR) ){
+         current_page->add('(');
+         startRuby( script_h.getStringBuffer() + string_buffer_offset + 1, sentence_font );
+         
+@@ -1065,7 +1064,34 @@ bool ONScripter::processText()
+         else{
+             clickstr_state = CLICK_NONE;
+         }
+-        
++
++        if (script_h.getEndStatus() & ScriptHandler::END_1BYTE_CHAR){
++            // 3DVN: English (1-byte) text is wrapped at spaces, as ONScripter-EN does, not in
++            // the middle of a word; a space that would start a new line is left out.
++            const char *buf = script_h.getStringBuffer();
++            if (ch == ' ' && !sentence_font.isLineEmpty() && sentence_font.isEndOfLine()){
++                string_buffer_offset++;
++                return true;
++            }
++            if (ch != ' ' && !sentence_font.isLineEmpty() &&
++                (string_buffer_offset == 0 || buf[string_buffer_offset - 1] == ' ')){
++                int n = 0;
++                while (buf[string_buffer_offset + n] && buf[string_buffer_offset + n] != ' ' &&
++                       buf[string_buffer_offset + n] != '@' && buf[string_buffer_offset + n] != '\\' &&
++                       !IS_TWO_BYTE(buf[string_buffer_offset + n])) n++;
++                if (n > 0 && n <= sentence_font.num_xy[sentence_font.getTateyokoMode()] * 2 &&
++                    sentence_font.isEndOfLine(n - 1)){
++                    current_page->add(0x0a);
++                    sentence_font.newLine();
++                    for (int i=0 ; i<indent_offset ; i++){
++                        current_page->add(0x81);
++                        current_page->add(0x40);
++                        sentence_font.advanceCharInHankaku(2);
++                    }
++                }
++            }
++        }
++
+         bool flush_flag = true;
+         if ( skip_mode || ctrl_pressed_status )
+             flush_flag = false;
+diff --git a/src/onsyuri/ScriptHandler.cpp b/src/onsyuri/ScriptHandler.cpp
+index 4c9d28b..e97a8f1 100644
+--- a/src/onsyuri/ScriptHandler.cpp
++++ b/src/onsyuri/ScriptHandler.cpp
+@@ -818,7 +818,7 @@ int ScriptHandler::getStringFromInteger( char *buffer, int no, int num_column, b
+     
+     return num_column;
+ #else
+-    if(coding2utf16->force_utf8) {
++    if(coding2utf16->force_utf8 || Coding2UTF16::english) { // 3DVN: --english: 1-byte digits
+         if (num_minus == 1) no = -no;
+         char format[6];
+         if (is_zero_inserted)
+diff --git a/src/onsyuri/coding2utf16.cpp b/src/onsyuri/coding2utf16.cpp
+index 4de9f68..1ff731f 100644
+--- a/src/onsyuri/coding2utf16.cpp
++++ b/src/onsyuri/coding2utf16.cpp
+@@ -20,6 +20,7 @@
+ */
+ 
+ #include "coding2utf16.h"
++#include <string.h>
+ 
+ 
+ char Coding2UTF16::space[4] = "　";
+@@ -41,6 +42,22 @@ char Coding2UTF16::MESSAGE_YES[8] = "Yes";
+ char Coding2UTF16::MESSAGE_NO[8] = "No";
+ char Coding2UTF16::MESSAGE_OK[8] = "OK";
+ char Coding2UTF16::MESSAGE_CANCEL[12] = "Cancel";
++bool Coding2UTF16::english = false;
++
++// 3DVN: the English system messages (as ONScripter-EN's), for English games in Shift-JIS
++// scripts whose font has no Japanese characters (Tsukihime's default.ttf).
++void Coding2UTF16::setEnglishMessages() {
++    strcpy(MESSAGE_SAVE_EXIST, "`%s %s   %s/%s %s:%s");
++    strcpy(MESSAGE_SAVE_EMPTY, "`%s %s   -----------");
++    strcpy(MESSAGE_SAVE_CONFIRM, "`Save in slot %s %s?");
++    strcpy(MESSAGE_LOAD_CONFIRM, "`Load from slot %s %s?");
++    strcpy(MESSAGE_RESET_CONFIRM, "`Return to the title?");
++    strcpy(MESSAGE_END_CONFIRM, "`Quit the game?");
++    strcpy(MESSAGE_YES, "Yes");
++    strcpy(MESSAGE_NO, "No");
++    strcpy(MESSAGE_OK, "OK");
++    strcpy(MESSAGE_CANCEL, "Cancel");
++}
+ 
+ int Coding2UTF16::convUTF16ToUTF8(unsigned char dst[4], uint16_t src) const {
+     if (src & 0xff80) {
+diff --git a/src/onsyuri/coding2utf16.h b/src/onsyuri/coding2utf16.h
+index c972e92..0345563 100644
+--- a/src/onsyuri/coding2utf16.h
++++ b/src/onsyuri/coding2utf16.h
+@@ -27,6 +27,9 @@
+ class Coding2UTF16{
+ public:
+   bool force_utf8=false;
++  // 3DVN: --english: system menus in English (1-byte text), numbers as 1-byte digits
++  static bool english;
++  static void setEnglishMessages();
+   static char space[4];
+   static char minus[4];
+   static char bracket[8];
+diff --git a/src/onsyuri/onscripter_main.cpp b/src/onsyuri/onscripter_main.cpp
+index 17c812b..ea714f7 100644
+--- a/src/onsyuri/onscripter_main.cpp
++++ b/src/onsyuri/onscripter_main.cpp
+@@ -63,7 +63,8 @@ void optionHelp()
+     printf( "  -r, --root path\tset the root path to the archives\n");
+     printf( "      --save-dir\tset save dir\n");
+     printf( "      --debug:1\t\tprint debug info\n");
+-    printf( "      --enc:[gbk|sjis|utf8]\tdefine the encoding of script\n\n");
++    printf( "      --enc:[gbk|sjis|utf8]\tdefine the encoding of script\n");
++    printf( "      --english\t\tsystem menus in English, numbers as 1-byte digits\n\n");
+ 
+     printf( " render options: \n");
+     printf( "      --window\t\tstart in windowed mode\n");
+@@ -383,6 +384,9 @@ void parseOption(int argc, char *argv[]) {
+             else if (!strcmp(argv[0]+1, "-enc:sjis")){
+                 if(!coding2utf16) coding2utf16 = new SJIS2UTF16();
+             }
++            else if (!strcmp(argv[0]+1, "-english")){ // 3DVN
++                Coding2UTF16::english = true;
++            }
+             else if (!strcmp(argv[0]+1, "-enc:gbk")){
+                 if(!coding2utf16) coding2utf16 = new GBK2UTF16();
+             }

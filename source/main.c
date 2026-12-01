@@ -3057,6 +3057,7 @@ static void build_title_items(void)
 		title_items[title_count++] = TITLE_EXTRAS;
 	}
 	if (ending_count > 0) title_items[title_count++] = TITLE_ENDINGS;
+	if (guide_file[0] != '\0') title_items[title_count++] = TITLE_GUIDE;   /* before starting too */
 	title_items[title_count++] = TITLE_SYNC;
 	title_cursor = 0;
 }

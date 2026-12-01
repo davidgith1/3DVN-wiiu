@@ -23,6 +23,9 @@ Everything comes from the .love file (read in place, nothing is extracted):
     stay the .love's (uncompressed; Steam's are the same recordings, more compressed)
   - movies (unless --no-movies): the opening, the five heroine clips and the endings with
     their songs, where the scripts play them (video/, made with mk3vv.py)
+  - endings.txt: the 18 endings of the Steam release's clear list (15 without the Append
+    Story), ticked from the routes' global flags; bad ends set one each (as the port does)
+  - screen shakes and earthquakes (the original's effect command) as 3DVN shakes
 The VNDS release is not needed (for that one alone, use import_vnds.py).
 Only convert games you own.
 """
@@ -53,6 +56,28 @@ HEROINE_CLIPS = ("yuuka", "haruka", "saki", "kurumi", "izumi")
 CANVAS = (800, 600)                    # the original's screen; upscale/ is twice that
 UPSCALE = 2.0
 HEROINES = (("d0", "izumi"), ("ce", "kurumi"), ("cd", "saki"), ("cc", "haruka"), ("cb", "yuka"))
+# a bad end ("jump staffroll") sets a global named after its route (as the port does), so
+# the endings list can tick it; the longest matching chapter prefix wins (c_il before il)
+BAD_END_FLAGS = (("c_il", "icbadend"), ("yl", "ybadend"), ("hl", "hbadend"), ("sl", "sbadend"),
+                 ("kl", "kbadend"))
+# The endings, named as on the Steam release's CLEAR LIST, with the globals that mark them
+# (import_vnds.py prefixes globals with g_). Written to the game's endings.txt.
+ENDINGS = (
+    ("Yuka - good end", "v_a0_cb"), ("Yuka - bad end", "ybadend"),
+    ("Haruka - good end", "v_a0_cc"), ("Haruka - bad end", "hbadend"),
+    ("Saki - good end", "v_a0_cd"), ("Saki - bad end", "sbadend"),
+    ("Kurumi - good end", "v_a0_ce"), ("Kurumi - bad end", "kbadend"),
+    ("Izumi - good end", "v_a0_cf"), ("Izumi - bad end 1", "ibadenda"), ("Izumi - bad end 2", "ibadendb"),
+    ("Izumi Cure A - good end", "v_a0_d0"), ("Izumi Cure B - normal end", "v_a0_d1"),
+    ("Izumi Cure - bad end", "icbadend"), ("Grand Finale", "v_a0_d2"),
+)
+APPEND_ENDINGS = (("Yuka Cure - good end 1", "ycgoodenda"), ("Yuka Cure - good end 2", "ycgoodendb"),
+                  ("Yuka Cure - bad end", "ycbadend"))
+# screen effects (the original's effect command 1, as the port reads them) that 3DVN has:
+# id -> 3DVN command. Shakes jolt the scene; the earthquakes (12-14, stopped later by
+# effect clears the port times) become a longer shake easing out.
+EFFECTS = {"3": "shake 0.5 2", "4": "shake 0.5 4", "5": "shake 0.6 6", "6": "shake 0.7 8",
+           "12": "shake 2.5 2", "13": "shake 2.5 4", "14": "shake 3 6"}
 
 
 def stem(name):
@@ -408,6 +433,8 @@ class SceneTranslator:
             return ["sound ~"]
         if cmd == "delay":
             return [f"delay {t[1]}"]
+        if cmd == "cmd1" and len(t) > 1 and t[1] in EFFECTS:
+            return [EFFECTS[t[1]]]
         if cmd == "movie":
             movie = movie_for(self.chapter, t[1], self.music)
             if movie is None:
@@ -492,7 +519,9 @@ class DecTranslator(SceneTranslator):
         if cmd == "jump":
             target = t[1].lower()
             if target == "staffroll":                   # a bad end: back to the title
-                return ["music ~", "sound ~", "text <<Bad End>>", "jump main.scr"]
+                flag = next((f for p, f in BAD_END_FLAGS if self.chapter.startswith(p)), None)
+                return (["music ~", "sound ~"] + ([f"gsetvar {flag} = 1"] if flag else [])
+                        + ["text <<Bad End>>", "jump main.scr"])
             if target not in self.chapters:
                 self.warnings.append(f"jump to {t[1]} (not in the game) skipped")
                 return []
@@ -506,6 +535,8 @@ class DecTranslator(SceneTranslator):
             return ["jump $RETFILE $RETLABEL"]
         if cmd == "returnTitle":
             return ["music ~", "sound ~", "jump main.scr"]
+        if cmd in ("ibadenda", "ibadendb"):             # Izumi's two bad ends (then staffroll)
+            return [f"gsetvar {cmd} = 1"]
         return self.command(t)
 
     def varop(self, t):
@@ -577,7 +608,7 @@ class AppendTranslator(SceneTranslator):
             if t[0] == "jump":
                 out.append(f"jump {stem(t[1])}.scr")
             elif t[0] == "returnTitle":
-                bad_end = ["text <<Bad End>>"] if self.chapter == "c_yuka6" else []
+                bad_end = ["gsetvar ycbadend = 1", "text <<Bad End>>"] if self.chapter == "c_yuka6" else []
                 out += ["music ~", "sound ~"] + bad_end + ["jump main.scr"]
             else:
                 out += self.command(t)
@@ -598,6 +629,13 @@ def title_script(append):
 
 
 # ---- main ---------------------------------------------------------------------------
+
+def endings_list(append):
+    """The game's endings.txt: one line per ending, ticked by 3DVN when its global is set."""
+    lines = ["# Never 7 endings (names as on the Steam release's CLEAR LIST); written by import_never7.py"]
+    lines += [f"{name} = g_{flag}" for name, flag in ENDINGS + (APPEND_ENDINGS if append else ())]
+    return "\n".join(lines) + "\n"
+
 
 def take_option(args, flag, value=False):
     if flag not in args:
@@ -677,7 +715,7 @@ def main():
             with open(os.path.join(src, "script", chapter + ".scr"), "w", encoding="utf-8") as handle:
                 handle.write("\n".join(lines) + "\n")
 
-        sys.argv = [sys.argv[0], src, out, "--speakers", "--title", "Never 7"] + rest
+        sys.argv = [sys.argv[0], src, out, "--speakers", "--bracket-speakers", "--title", "Never 7"] + rest
         original_init = import_vnds.Converter.__init__
 
         def init(self, a):
@@ -688,6 +726,8 @@ def main():
         import_vnds.main()
     finally:
         shutil.rmtree(src, ignore_errors=True)
+    with open(os.path.join(out, "endings.txt"), "w", encoding="utf-8") as handle:
+        handle.write(endings_list(bool(parts)))
     if movies and not no_movies:
         notes += make_movies(archive, movies, out, size_limit, songs)
     for note in notes:

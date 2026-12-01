@@ -490,6 +490,8 @@ class Converter:
                 warn("random is not supported: variable set to its low value", where)
             elif cmd == "endscript":
                 emit("stop")
+            elif cmd in ("shake", "flash"):   # 3DVN extensions (not VNDS): screen effects
+                emit(f"{cmd} {arg.strip()}".rstrip())
             elif cmd == "video":   # 3DVN extension (not VNDS): video/NAME.3vv, see mk3vv.py
                 if arg.split():
                     emit(f"video {ident(os.path.splitext(arg.split()[0])[0])}")
@@ -538,10 +540,14 @@ class Converter:
         if len(pieces) > 1:
             return "\n".join(self.say_line(piece) for piece in pieces)
         if self.a.speakers:
-            # "Name: text", "[Name] text" (Ever 17), 'Name "text"' (Kanon)
-            m = (re.match(r"([A-Z][\w.' -]{0,23}?):\s+(\S.*)$", text, re.S)
-                 or re.match(r"\[([^\]\[]{1,24})\]\s*(\S.*)$", text, re.S)
-                 or re.match(r"([A-Z][\w.'-]*(?: [A-Z][\w.'-]*){0,2}) (\".*)$", text, re.S))
+            # "Name: text", "[Name] text" (Ever 17), 'Name "text"' (Kanon); with
+            # --bracket-speakers only "[Name] text" (narration like 'The "8 of Clubs" ...'
+            # is not mistaken for a speaker)
+            bracket = re.match(r"\[([^\]\[]{1,24})\]\s*(\S.*)$", text, re.S)
+            m = bracket if self.a.bracket_speakers else (
+                re.match(r"([A-Z][\w.' -]{0,23}?):\s+(\S.*)$", text, re.S)
+                or bracket
+                or re.match(r"([A-Z][\w.'-]*(?: [A-Z][\w.'-]*){0,2}) (\".*)$", text, re.S))
             if m and len(m.group(1).split()) <= 3:
                 name = m.group(1)
                 cid = ident(name.lower(), "c_")
@@ -846,6 +852,8 @@ def main():
                     help="override the automatic image and coordinate scale")
     ap.add_argument("--speakers", action="store_true",
                     help='treat "Name: text" lines as dialogue by Name')
+    ap.add_argument("--bracket-speakers", action="store_true",
+                    help='with --speakers: only "[Name] text" lines name a speaker')
     ap.add_argument("--nvl", action="store_true",
                     help="keep text on screen like VNDS (new page at cleartext and when full) "
                          "instead of one line at a time")

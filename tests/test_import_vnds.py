@@ -115,6 +115,13 @@ class ImportVndsTests(unittest.TestCase):
         with Image.open(out / "sprites" / "face.png") as image:               # from the zip
             self.assertEqual((image.size, image.mode), ((50, 100), "RGBA"))
 
+    def test_bracket_speakers(self):
+        out, _ = self.convert("--no-audio", "--speakers", "--bracket-speakers")
+        main = (out / "ch" / "main.3vs").read_text()
+        self.assertIn('c_sora: "\\"Hi.\\""', main)                     # [Name] still a speaker
+        self.assertIn('"Girl \\"Can I ask?\\""', main)                   # 'Name "text"' is not
+        self.assertNotIn("c_girl", (out / "characters.3vs").read_text())
+
     def test_nvl(self):
         out, _ = self.convert("--no-audio", "--nvl")
         self.assertIn("default_display nvl", (out / "game.3vc").read_text())

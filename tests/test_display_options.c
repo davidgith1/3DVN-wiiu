@@ -42,8 +42,15 @@ int main(int argc, char **argv) {
 	assert(o.master_volume == 7 && o.music_volume == 0 && o.voice_volume == 10 && !o.tv_wide);
 	w.tv_wide = true;
 	r = display_options_save(path, &w);
-	assert(display_options_load(path, &o) == DISPLAY_OPTIONS_OK && o.tv_wide);
+	assert(display_options_load(path, &o) == DISPLAY_OPTIONS_OK && o.tv_wide && o.picture_scale == 0);
+	w.picture_scale = 2;   /* picture scaling: written only when not smooth */
+	r = display_options_save(path, &w);
+	assert(display_options_load(path, &o) == DISPLAY_OPTIONS_OK && o.picture_scale == 2);
 	unlink(path);
+	write_file(path, "custom_textbox=1\nnvl=0\npicture_scale=1\n");
+	assert(display_options_load(path, &o) == DISPLAY_OPTIONS_OK && o.picture_scale == 1);
+	write_file(path, "custom_textbox=1\nnvl=0\npicture_scale=3\n");   /* out of range */
+	assert(display_options_load(path, &o) == DISPLAY_OPTIONS_MALFORMED);
 	write_file(path, "custom_textbox=1\nnvl=0\n");                      /* older file: full volume */
 	assert(display_options_load(path, &o) == DISPLAY_OPTIONS_OK);
 	assert(o.master_volume == 10 && o.music_volume == 10 && o.voice_volume == 10);

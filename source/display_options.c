@@ -38,6 +38,7 @@ void display_options_defaults(DisplayOptions *options)
 	options->music_volume = 10;
 	options->voice_volume = 10;
 	options->tv_wide = false;
+	options->picture_scale = 0;
 }
 
 bool display_options_use_custom(const DisplayOptions *options, bool available)
@@ -78,7 +79,7 @@ DisplayOptionsResult display_options_load(const char *path, DisplayOptions *opti
 	size_t length, pos;
 	int seen_custom = 0, seen_nvl = 0, seen_bottom = 0, seen_speed = 0, seen_auto = 0, seen_skip = 0, seen_touch = 0;
 	int seen_volume[3] = {0, 0, 0};
-	int seen_stretch = 0, seen_reader = 0;
+	int seen_stretch = 0, seen_reader = 0, seen_picture = 0;
 	DisplayOptions parsed;
 	display_options_defaults(&parsed);
 	FILE *file;
@@ -171,6 +172,10 @@ DisplayOptionsResult display_options_load(const char *path, DisplayOptions *opti
 			|| strcmp(data + start, "reader=1") == 0)) {
 			parsed.reader = data[start + 7] == '1';
 			seen_reader = 1;
+		} else if (!seen_picture && strncmp(data + start, "picture_scale=", 14) == 0
+			&& data[start + 14] >= '0' && data[start + 14] <= '2' && data[start + 15] == '\0') {
+			parsed.picture_scale = data[start + 14] - '0';
+			seen_picture = 1;
 		} else if (parse_volume(data + start, seen_volume, &parsed)) {
 			/* master_volume / music_volume / voice_volume = 0..10 */
 		} else {
@@ -225,6 +230,8 @@ DisplayOptionsResult display_options_save(const char *path, const DisplayOptions
 	if (!failed && options->reader)
 		failed = fprintf(file, "reader=1\n") < 0;
 #endif
+	if (!failed && options->picture_scale > 0 && options->picture_scale <= 2)   /* only when set, as reader */
+		failed = fprintf(file, "picture_scale=%d\n", options->picture_scale) < 0;
 	if (fclose(file) != 0)
 		failed = 1;
 	if (!failed) {

@@ -17,6 +17,8 @@ typedef struct {
 	bool tv_wide;       /* Wii U: widescreen layout on the TV (UI uses 16:9, images keep their shape) */
 	bool reader;        /* phones held upright: the Reader display style (the scene above a text
 	                       page); written only when on, so older versions still read the file */
+	int picture_scale;  /* PC, Android: 0 smooth, 1 sharp pixels, 2 pixel perfect (whole
+	                       multiples, borders); written only when not 0, like reader */
 } DisplayOptions;
 
 typedef enum {
@@ -42,7 +44,7 @@ void display_options_apply_game_default(DisplayOptions *options, DisplayOptionsR
 /*
  * The file has exactly one custom_textbox=0|1 line and one nvl=0|1 line,
  * and at most one each of bottom_text=0|1, text_speed=0..3, auto_speed=0..2,
- * skip_read=0|1, touch_choices=0|1, tv_wide=0|1 and master_volume, music_volume, voice_volume=0..10
+ * skip_read=0|1, touch_choices=0|1, tv_wide=0|1, reader=0|1, picture_scale=0..2 and master_volume, music_volume, voice_volume=0..10
  * (missing ones take their defaults), in any order. LF and CRLF are accepted; the final newline is optional.
  * A missing file returns MISSING and sets defaults, unless a backup exists,
  * in which case it is loaded and RECOVERED is returned. Other errors leave

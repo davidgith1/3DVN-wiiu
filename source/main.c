@@ -1876,6 +1876,41 @@ static int current_textbox_available(void)
 		: custom_textbox_available;
 }
 
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+/* The game's art pixels per top-screen unit (Pixel perfect scaling): an HD picture's size over
+   the 3DS-size one it replaces (Ever17: 800x600 for 320x240, 2.5), 1 without HD art. */
+static float game_art_density = 1.0f;
+
+static float picture_density(const Picture *picture)
+{
+	return picture->tex.hd_data != NULL && picture->tex.density_y > 0.0f ? picture->tex.density_y : 1.0f;
+}
+
+static char first_hd_bg[64];
+static void hd_bg_found(const char *name, void *ctx)
+{
+	(void)ctx;
+	if (first_hd_bg[0] == '\0' && name[0] != '.' && strlen(name) < sizeof(first_hd_bg)) {
+		snprintf(first_hd_bg, sizeof(first_hd_bg), "%s", name);
+	}
+}
+
+/* At the start of a game, before any background is shown (its title menu): one of its HD
+   backgrounds' density, so Pixel perfect does not change the scene's size once it starts. */
+static void probe_art_density(void)
+{
+	char directory[340];
+	snprintf(directory, sizeof(directory), "%s/hd/bg", game_dir);
+	first_hd_bg[0] = '\0';
+	game_art_density = 1.0f;
+	if (vn_list(directory, hd_bg_found, NULL) <= 0 || first_hd_bg[0] == '\0') return;
+	char *dot = strrchr(first_hd_bg, '.');
+	if (dot != NULL) *dot = '\0';
+	Picture *picture = get_picture("bg", first_hd_bg);
+	if (picture != NULL && picture->height >= 200) game_art_density = picture_density(picture);
+}
+#endif
+
 static void apply_screen_options(void)
 {
 #ifdef __WIIU__
@@ -1887,6 +1922,9 @@ static void apply_screen_options(void)
 	top_w = getenv("VN_WIDE") != NULL || vn_desktop_mode() ? 427.0f : 400.0f;   /* wide layout */
 #endif
 	off_tv = vn_desktop_mode();   /* one screen: dialogue and choices stay on the main screen */
+#endif
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+	vn_set_picture_scaling(display_options.picture_scale);
 #endif
 }
 
@@ -1962,7 +2000,11 @@ static void toggle_display_option_ex(int step, int wrap)
 	} else if (id == 5) {
 		next.skip_read = !next.skip_read;
 	} else if (id == 9) {
+#ifdef __WIIU__
 		next.tv_wide = !next.tv_wide;
+#else   /* PC, Android: Smooth -> Sharp pixels -> Pixel perfect */
+		next.picture_scale = (next.picture_scale + 3 + (step < 0 ? -1 : 1)) % 3;
+#endif
 	}
 	if ((mkdir(ROOT_DIR, 0777) != 0 && errno != EEXIST)
 		|| (mkdir(SETTINGS_DIR, 0777) != 0 && errno != EEXIST)) {
@@ -3004,6 +3046,9 @@ static void start_game(const char *name)
 	}
 	load_game_extras();
 	load_display_options();
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+	probe_art_density();
+#endif
 	read_load();
 	globals_load();
 	playtime_load();
@@ -4508,8 +4553,8 @@ static void draw_game_menu(void)
 	draw_line(status, TOP_W - 14.0f - width, 224, 0.4f, C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
 
-#ifdef __WIIU__
-#define OPTION_ROWS 10   /* + TV screen */
+#if defined(__WIIU__) || (defined(VN_SDL) && !defined(__PSP__))
+#define OPTION_ROWS 10   /* + TV screen (Wii U) / Pictures (PC, Android) */
 #else
 #define OPTION_ROWS 9
 #endif
@@ -4564,6 +4609,8 @@ static void option_texts(const char **labels, const char **values)
 		"Auto speed", "Fast-forward", "Master volume", "Music volume", "Voice volume"
 #ifdef __WIIU__
 		, "TV screen"
+#elif defined(VN_SDL) && !defined(__PSP__)
+		, "Pictures"
 #endif
 	};
 	static char volumes[3][8];
@@ -4580,6 +4627,9 @@ static void option_texts(const char **labels, const char **values)
 	values[5] = display_options.skip_read ? "Read only" : "All";
 #ifdef __WIIU__
 	values[9] = display_options.tv_wide ? "Wide" : "Normal";
+#elif defined(VN_SDL) && !defined(__PSP__)
+	static const char *scalings[] = {"Smooth", "Sharp pixels", "Pixel perfect"};
+	values[9] = scalings[display_options.picture_scale % 3];
 #endif
 	for (int row = 0; row < option_rows(); ++row) {   /* listed rows, in order */
 		labels[row] = labels[option_id(row)];
@@ -10061,6 +10111,12 @@ int main(int argc, char **argv)
 			top_clip0 = crop0;
 			top_clip1 = crop1;
 			vn_set_top_crop(crop0, crop1);
+			/* Pixel perfect: the scene at whole multiples of the game's art (its backgrounds) */
+			if (mode == MODE_PLAY && scene.bg[0] && strcmp(scene.bg, "black") && strcmp(scene.bg, "white")) {
+				Picture *bg = get_picture("bg", scene.bg);
+				if (bg != NULL && bg->height >= 200) game_art_density = picture_density(bg);
+			}
+			vn_set_art_density(mode == MODE_SELECT || mode == MODE_ERROR ? 0.0f : game_art_density);
 			static int reading_before;
 			int reading = reader_active() && mode == MODE_PLAY;
 			if (reading && !reading_before) page_rebuild_pending = 1;

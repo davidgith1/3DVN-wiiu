@@ -41,7 +41,11 @@ build-kirikiri/dist/krkrsdl2 "$HOME/.local/share/Steam/steamapps/common/G-senjou
 ```
 
 (A folder laid out by `prepare_game.py` from unpacked archives, with loose `scenario/` files,
-still works the same way: `krkrsdl2 gsenjou/`.)
+still works the same way: `krkrsdl2 gsenjou/`. `prepare_game.py --from-steam STEAM_FOLDER OUT
+[--link]` lays one out straight from the Steam folder's archives, without unpacking them
+first: data.xp3's and the patches' files loose, each `arc/*.xp3` written again unencrypted,
+`video/` copied or linked; a few seconds. Its title and first text are the same as the Steam
+folder's.)
 
 ### G-Senjou's Steam folder as installed (`src/XorDec3dvn.cpp`, `src/GameFolder3dvn.cpp`)
 

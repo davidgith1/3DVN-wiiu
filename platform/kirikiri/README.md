@@ -827,6 +827,49 @@ variants by rounding), and in the game: G-Senjou's first scenes with `-cpusse2=n
 `-hirestext=no` give the same screenshots as SSE2, the face is there, the speaker-coloured text
 has its shadow. `src/Neon3dvn.cpp` follows (same pixels as the new C, `neon_test.sh`).
 
+Second round (branch `kirikiri-neon2`), from a profile of what was still C on the ARM path (PC,
+`-cpusse2=no -cpusse=no -cpummx=no -cpussse3=no`, 2560x1440, perf `cpu-clock:u`; helpers in
+`build-kirikiri/t/`: `goperf.sh "STEPS"` records, `report.sh` lists the engine's symbols).
+Shares of the engine binary's own samples (the rest of the process is Mesa's software GL):
+
+| routine | text pages, save / load / config / backlog | sprites (g01 *p103) | title |
+|---|---|---|---|
+| alpha blend, add-alpha (+`_o`, `_a`), crossfade (NEON already) | 54 % | 33 % | 26 % |
+| `tTVP3dvnHires::Impl::Present` (3DVN's hi-res text, C++) | 7.8 % | - | - |
+| `TVPAlphaBlend_d` (alpha onto alpha: thumbnails, menus) | 4.9 % | - | - |
+| `TVPInterpStretchCopy` (bilinear stretch) | 1.8 % | 9.2 % | 18 % |
+| `TVPStretchCopy` (nearest) | 0.9 % | 0.3 % | - |
+| `TVPFillARGB` (clang already vectorizes it) | 0.8 % | 3.5 % | 6.4 % |
+| `TVPPsMulBlend` (speaker tint) | 0.75 % | 0.95 % | - |
+| `TVPApplyColorMap_a` (glyphs into the message layer) | 0.4 % | - | - |
+| TLG5 decode / compose (compose: NEON already, `Tlg3dvn.cpp`) | 1.3 % | 3.6 % | 6.2 % |
+
+Now NEON as well (same pixels as the patched C, `neon_test.sh`: 77,236 cases on arm64 and
+armv7): `TVPAlphaBlend_d` / `_do` (the 64K opacity tables still looked up per pixel, indexes made
+16 at a time), every Photoshop-style blend without a table (`TVPPs{Alpha,Add,Sub,Mul,Screen,
+Overlay,HardLight,Lighten,Darken,Diff,Exclusion}Blend` + `_HDA`, `_o`, `_HDA_o`; soft light,
+colour dodge / burn and the Photoshop 5 ones stay C), the glyph colour maps
+(`TVPApplyColorMap` / `65` + `_HDA`, `_a`, `_o`, `_HDA_o`, `_ao`; a 65-level block with
+coverage over 64 goes through the C formulas) and `TVPInterpStretchCopy`.
+
+Executed instructions per 1280-pixel row (arm64, `neon_test.sh count NAME...`: qemu
+`-one-insn-per-tb -d nochain,exec`, (3 calls - 1 call) / 2), C -O2 -> NEON:
+
+| routine | C | NEON |
+|---|---|---|
+| `TVPAlphaBlend_d` / `_do` | 29463 / 30746 | 9388 / 9556 |
+| `TVPPsMulBlend` / `_HDA_o` | 17309 / 14753 | 5224 / 4351 |
+| `TVPPsScreenBlend_o` / `TVPPsOverlayBlend` | 17952 / 25311 | 6035 / 10349 |
+| `TVPApplyColorMap_a` / `65_a` | 13582 / 14624 | 3325 / 4378 |
+| `TVPApplyColorMap` / `65_HDA_o` | 4529 / 6543 | 2440 / 4060 |
+| `TVPInterpStretchCopy` | 57631 | 22456 |
+| (`TVPAlphaBlend`, first round, same counting) | 7068 | 3705 |
+
+(The first round's figures below were counted differently; this way `TVPAlphaBlend` is
+7068 -> 3705.) Left C on ARM: `TVPStretchCopy` (a gather), TLG5's LZSS, and the hi-res text's
+own loops in `Present` (diff / mask / covered-pixel byte loops, ~8 % of the engine on PC; the
+Shield's `hires mask` phase, ~9 ms/s).
+
 Executed instructions per 1280-pixel row, arm64 (qemu, `neon_test calls`): alpha blend 6105
 (C -O2, which clang already vectorizes) -> 2423 (NEON), at -O0 94766; add-alpha 8987 -> 1542;
 crossfade 5793 -> 2435; rule transition 19864 -> 3679. The debug APK used to build all native

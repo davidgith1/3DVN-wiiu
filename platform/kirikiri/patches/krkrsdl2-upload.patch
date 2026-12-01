@@ -17,7 +17,7 @@ diff --git a/src/core/sdl2/SDLApplication.cpp b/src/core/sdl2/SDLApplication.cpp
  		this->needsGraphicUpdate = true;
  	}
  	if (this->SharedTick3dvn()) return;
-@@ -1846,7 +1848,20 @@
+@@ -1846,7 +1848,23 @@
  							rect.h = this->surface->h;
  						}
  						TVP3dvnProfScope prof(TVP3DVN_PROF_UPLOAD);   // 3DVN: src/3dvn/Profile3dvn.h
@@ -35,6 +35,9 @@ diff --git a/src/core/sdl2/SDLApplication.cpp b/src/core/sdl2/SDLApplication.cpp
 +							SDL_Rect dr = { d.left, d.top, d.get_width(), d.get_height() };
 +							SDL_UpdateTexture(this->texture, &dr, (const Uint8 *)this->surface->pixels + d.top * this->surface->pitch + d.left * 4, this->surface->pitch);
 +						}
++						// (hi-res text compares the picture only where it changed: src/3dvn/HiresText3dvn.cpp)
++						extern void TVP3dvnHiresSurfaceChanged(SDL_Surface *surf, const tTVPRect &r);
++						TVP3dvnHiresSurfaceChanged(this->surface, d);
 +						d.clear();
  					}
  					if (TVP3dvnProfOn) TVP3dvnProfPresented();

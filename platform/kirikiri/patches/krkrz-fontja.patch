@@ -1,0 +1,28 @@
+diff --git a/visual/FreeTypeFontRasterizer.cpp b/visual/FreeTypeFontRasterizer.cpp
+--- a/visual/FreeTypeFontRasterizer.cpp
++++ b/visual/FreeTypeFontRasterizer.cpp
+@@ -6,6 +6,7 @@
+ #include <math.h>
+ #include "MsgIntf.h"
+ #include "FontSystem.h"
++#include "SysInitIntf.h"   // 3DVN: TVPGetCommandLine
+ #include "StringUtil.h"
+ #include <cmath>
+ #include <algorithm>
+@@ -108,7 +109,15 @@
+ 			}
+ 		}
+ 		if( faces.empty() ) {
+-			faces.push_back( tjs_string(TVPFontSystem->GetDefaultFontName()) );
++			// 3DVN: a Japanese face name the system lacks ("ＭＳ ゴシック", as Japanese games name
++			// Windows fonts): the Japanese font, -3dvn-deffontja (font-ja.otf, see Builtin3dvn.cpp)
++			bool japanese = false;
++			for( tjs_char c : face ) if( c >= 0x3000 ) { japanese = true; break; }
++			tTJSVariant ja;
++			if( japanese && TVPGetCommandLine(TJS_W("-3dvn-deffontja"), &ja) && TVPFontSystem->FontExists( ttstr(ja).AsStdString() ) )
++				faces.push_back( ttstr(ja).AsStdString() );
++			else
++				faces.push_back( tjs_string(TVPFontSystem->GetDefaultFontName()) );
+ 		}
+ 	}
+ 

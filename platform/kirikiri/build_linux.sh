@@ -9,6 +9,7 @@
 #   krkrsdl2           the engine: krkrsdl2 GAME_FOLDER/
 #   libkagparser.so    KAGParser (loaded by the engine at start, from next to it)
 #   font.ttf           Liberation Serif (SIL OFL), the default font: games' text is drawn with it
+#   font-ja.otf        Noto Sans JP (SIL OFL): Japanese text (a game's Japanese face names)
 #
 # Sources are fetched at fixed versions (MIT: Kirikiri SDL2 / Kirikiri Z; KAGParser: W.Dee's
 # KiriKiri license). 3DVN's changes are platform/kirikiri/patches/*.patch and src/.
@@ -39,6 +40,8 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-focus.patch"   # arrow k
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-psalpha.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-autopath.patch"   # auto path table extended, not rebuilt
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-tjsspeed.patch"   # TJS speed-ups (src/TjsSpeed3dvn.cpp)
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-sjis.patch"   # text that is not UTF-8 read as Shift_JIS (CP932, user area to U+E000..)
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontja.patch"   # a Japanese face name the system lacks: font-ja.otf
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-lookups.patch"   # missing names answered from the listings
@@ -52,14 +55,19 @@ git -C "$SRC" apply "$HERE/patches/krkrsdl2-keys.patch"   # Android Back: Esc in
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-idle.patch"
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-upload.patch"   # only the changed part of the picture to the GPU
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-clear.patch"   # the screen cleared (glClear), not drawn over: 4K
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-exeoptions.patch"   # options embedded in a KiriKiri 2 .exe
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-unlink.patch"   # Plugins.unlink of a built-in plugin
 echo src/3dvn/Profile3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/Tlg3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/TjsSpeed3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
+echo src/3dvn/CxDec3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
+echo src/3dvn/Kr2Plugins3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 mkdir -p "$SRC/src/3dvn"
 cp "$HERE/src/Builtin3dvn.cpp" "$HERE/src/HiresText3dvn.cpp" "$SRC/src/3dvn/"
 cp "$HERE/src/Effects3dvn.cpp" "$HERE/src/Neon3dvn.cpp" "$HERE/src/GpuTrans3dvn.cpp" "$SRC/src/3dvn/"
 cp "$HERE/src/Profile3dvn.cpp" "$HERE/src/Profile3dvn.h" "$SRC/src/3dvn/"
 cp "$HERE/src/Tlg3dvn.cpp" "$HERE/src/TjsSpeed3dvn.cpp" "$SRC/src/3dvn/"
+cp "$HERE/src/CxDec3dvn.cpp" "$HERE/src/Kr2Plugins3dvn.cpp" "$SRC/src/3dvn/"   # cxdec.tpm stand-in (CxEncryption)
 cp "$ROOT/source/stb_vorbis.h" "$SRC/src/3dvn/"
 # movies (VideoOverlay, in place of Kirikiri SDL2's VideoOvlImpl.cpp): MPEG-1 through pl_mpeg
 cp "$HERE/src/Movie3dvn.cpp" "$HERE/src/Yuv3dvn.h" "$ROOT/third_party/pl_mpeg/pl_mpeg.h" "$SRC/src/3dvn/"
@@ -95,5 +103,6 @@ podman run --rm -v "$OUT:/b:Z" -w /b localhost/3dvn-krkr-build sh -ec '
 	rm -rf dist && mkdir dist
 	cp krkrsdl2/build/krkrsdl2 kagbuild/build/libkagparser.so dist/
 	cp /usr/share/fonts/liberation-serif-fonts/LiberationSerif-Regular.ttf dist/font.ttf
+	cp /usr/share/fonts/google-noto-sans-jp-fonts/NotoSansJP-Regular.otf dist/font-ja.otf   # Noto Sans JP (SIL OFL)
 '
 ls -la "$OUT/dist"

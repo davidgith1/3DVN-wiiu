@@ -1,0 +1,15 @@
+diff --git a/src/core/base/sdl2/PluginImpl.cpp b/src/core/base/sdl2/PluginImpl.cpp
+--- a/src/core/base/sdl2/PluginImpl.cpp
++++ b/src/core/base/sdl2/PluginImpl.cpp
+@@ -520,9 +520,11 @@
+ #endif
+ }
+ //---------------------------------------------------------------------------
++bool TVP3dvnBuiltinPluginUnload(const ttstr &name);   // src/3dvn/Builtin3dvn.cpp
+ bool TVPUnloadPlugin(const ttstr & name)
+ {
+ 	// unload plugin
++	if(TVP3dvnBuiltinPluginUnload(name)) return true;   // 3DVN: built in, a stand-in or skipped
+ 
+ #ifdef KRKRSDL2_ENABLE_PLUGINS
+ 	tTVPPluginVectorType::iterator i;

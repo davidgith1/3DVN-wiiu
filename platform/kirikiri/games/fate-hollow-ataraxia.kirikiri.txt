@@ -1,0 +1,3 @@
+title Fate/hollow ataraxia
+args -backkey=escape
+quicksave off

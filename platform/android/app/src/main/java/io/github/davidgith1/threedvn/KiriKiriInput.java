@@ -38,6 +38,8 @@ import org.libsdl.app.SDLActivity;
  *   Menu held                                   F4 (G-Senjou: quick save)
  *   play / pause held                           F5 (G-Senjou: quick load; it asks first)
  *   controller L3 / R3 (stick buttons)          F4 / F5 (quick save / quick load)
+ *   (a game without quick save, `quicksave off` in its .kirikiri.txt: these three do nothing
+ *   more; Menu and play / pause are then plain Back and A)
  *   controller X, left shoulder, rewind         mouse wheel up (backlog, in KAG and in games
  *                                               that move it to another key, like G-Senjou)
  *   controller Y, play / pause                  A (auto mode)
@@ -94,8 +96,13 @@ final class KiriKiriInput implements TouchBar.Actions {
         else if (action != 0) press(action);
     };
 
-    KiriKiriInput(SDLActivity activity) {
+    /** The game has quick save / load on F4 / F5 (G-Senjou); `quicksave off` in the game's
+     * .kirikiri.txt (Fate/hollow ataraxia: none): Menu / play-pause held, L3 / R3 do nothing more. */
+    private final boolean quickSave;
+
+    KiriKiriInput(SDLActivity activity, boolean quickSave) {
         this.activity = activity;
+        this.quickSave = quickSave;
         this.slop = ViewConfiguration.get(activity).getScaledTouchSlop();
         this.scrollStep = SCROLL_STEP_DP * activity.getResources().getDisplayMetrics().density;
     }
@@ -336,6 +343,8 @@ final class KiriKiriInput implements TouchBar.Actions {
             return true;
         }
         int hold = holdAction(code);
+        if (!quickSave && (mapped == KeyEvent.KEYCODE_F4 || mapped == KeyEvent.KEYCODE_F5)) return true;
+        if (!quickSave && (hold == KeyEvent.KEYCODE_F4 || hold == KeyEvent.KEYCODE_F5)) hold = 0;
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (event.getRepeatCount() == 0) {
                 if (hold != 0) {

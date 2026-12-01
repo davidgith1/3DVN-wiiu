@@ -1,0 +1,137 @@
+diff --git a/src/core/base/sdl2/SysInitImpl.cpp b/src/core/base/sdl2/SysInitImpl.cpp
+--- a/src/core/base/sdl2/SysInitImpl.cpp
++++ b/src/core/base/sdl2/SysInitImpl.cpp
+@@ -1762,6 +1762,102 @@
+ }
+ #endif
+ //---------------------------------------------------------------------------
++#ifndef _WIN32
++// 3DVN: options a KiriKiri 2 game carries in its Windows .exe (written there by its "krconfig"
++// tool): the area after "XOPT_EMBED_AREA_" and a 32-bit size holds "name:value" lines up to a
++// NUL (e.g. Fate/hollow ataraxia's debugwin:"\x6E\x6F", which its startup.tjs requires). The
++// .exe is the one given on the command line, else one in the game's folder (the folder given,
++// or the folder of the data.xp3 given).
++#include <dirent.h>
++#include <sys/stat.h>
++#include <algorithm>
++static bool TVP3dvnReadExeOptions(const std::string &path, std::vector<std::string> &lines)
++{
++	FILE *f = fopen(path.c_str(), "rb");
++	if (!f) return false;
++	std::string data;
++	char buf[65536];
++	size_t got;
++	char head[2] = {0, 0};
++	if (fread(head, 1, 2, f) != 2 || head[0] != 'M' || head[1] != 'Z') { fclose(f); return false; }
++	data.append(head, 2);
++	while (data.size() < 64u * 1024 * 1024 && (got = fread(buf, 1, sizeof(buf), f)) > 0) data.append(buf, got);
++	fclose(f);
++	size_t at = data.find("XOPT_EMBED_AREA_");
++	if (at == std::string::npos || at + 20 > data.size()) return false;
++	const unsigned char *sz = (const unsigned char *)data.data() + at + 16;
++	size_t size = sz[0] | (sz[1] << 8) | (sz[2] << 16) | ((size_t)sz[3] << 24);
++	size_t start = at + 20, end = std::min(data.size(), start + size);
++	size_t nul = data.find('\0', start);
++	if (nul != std::string::npos && nul < end) end = nul;
++	std::string area = data.substr(start, end - start);
++	size_t pos = 0;
++	while (pos < area.size())
++	{
++		size_t eol = area.find_first_of("\r\n", pos);
++		std::string line = area.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
++		pos = eol == std::string::npos ? area.size() : eol + 1;
++		if (line.empty() || line[0] == ';') continue;
++		size_t colon = line.find(':'), equal = line.find('=');
++		if (colon != std::string::npos && (equal == std::string::npos || colon < equal)) line[colon] = '=';
++		if (line.find('=') == std::string::npos) continue;
++		lines.push_back(line);
++	}
++	return true;
++}
++static std::vector<std::string> * TVP3dvnGetEmbeddedOptions()
++{
++	std::string arg;
++	for (tjs_int i = 1; i < _argc; i++)
++	{
++		if (_wargv[i][0] == TJS_W('-') && _wargv[i][1] == TJS_W('-') && _wargv[i][2] == 0) break;
++		if (_wargv[i][0] != TJS_W('-')) { TVPUtf16ToUtf8(arg, tjs_string(_wargv[i])); break; }
++	}
++	if (arg.empty()) return NULL;
++	while (arg.size() > 1 && arg[arg.size() - 1] == '/') arg.erase(arg.size() - 1);
++	std::vector<std::string> *ret = new std::vector<std::string>();
++	struct stat st;
++	std::string lower = arg;
++	for (char &c : lower) c = (char)tolower((unsigned char)c);
++	if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".exe") == 0)
++	{
++		if (TVP3dvnReadExeOptions(arg, *ret)) return ret;
++		delete ret;
++		return NULL;
++	}
++	std::string dir = arg;
++	if (stat(arg.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
++	{
++		size_t slash = arg.find_last_of('/');
++		dir = slash == std::string::npos ? std::string(".") : arg.substr(0, slash ? slash : 1);
++	}
++	DIR *d = opendir(dir.c_str());
++	if (d)
++	{
++		std::vector<std::string> names;
++		while (struct dirent *e = readdir(d))
++		{
++			std::string n = e->d_name;
++			std::string l = n;
++			for (char &c : l) c = (char)tolower((unsigned char)c);
++			if (l.size() > 4 && l.compare(l.size() - 4, 4, ".exe") == 0 && l.compare(0, 6, "uninst") != 0) names.push_back(n);
++		}
++		closedir(d);
++		std::sort(names.begin(), names.end());
++		for (const std::string &n : names)
++		{
++			if (TVP3dvnReadExeOptions(dir + "/" + n, *ret))
++			{
++				TVPAddImportantLog(ttstr(TJS_W("(3DVN) options embedded in ")) + ttstr(n.c_str()) + TJS_W(": ") + ttstr((tjs_int)ret->size()));
++				return ret;
++			}
++		}
++	}
++	delete ret;
++	return NULL;
++}
++#endif
++//---------------------------------------------------------------------------
+ static std::vector<std::string> * TVPGetConfigFileOptions(const tjs_string& filename)
+ {
+ #if 0
+@@ -1918,6 +2014,8 @@
+ 			// read embedded options and default configuration file
+ #if 0
+ 			options[0] = TVPGetEmbeddedOptions();
++#elif !defined(_WIN32)
++			options[0] = TVP3dvnGetEmbeddedOptions();   // 3DVN
+ #endif
+ 			options[1] = TVPGetConfigFileOptions(ApplicationSpecialPath::GetConfigFileName(ExePath()));
+ 
+@@ -1925,9 +2023,7 @@
+ 			// to be able to see datapath
+ 			PushAllCommandlineArguments();
+ 			PushConfigFileOptions(options[1]); // has more priority
+-#if 0
+-			PushConfigFileOptions(options[0]); // has lesser priority
+-#endif
++			PushConfigFileOptions(options[0]); // has lesser priority (3DVN: read again)
+ 
+ 			// read datapath
+ 			tTJSVariant val;
+@@ -1948,9 +2044,7 @@
+ 			PushAllCommandlineArguments();
+ 			PushConfigFileOptions(options[2]); // has more priority
+ 			PushConfigFileOptions(options[1]); // has more priority
+-#if 0
+-			PushConfigFileOptions(options[0]); // has lesser priority
+-#endif
++			PushConfigFileOptions(options[0]); // has lesser priority (3DVN: read again)
+ 		} catch(...) {
+ 			for(int i = 0; i < num_option_layers; i++)
+ 				if(options[i]) delete options[i];

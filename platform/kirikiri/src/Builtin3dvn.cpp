@@ -7,7 +7,9 @@
 //                     Windows window handling: nothing to do here
 //   extrans.dll, layerExImage.dll
 //                     transitions and image effects, built in (Effects3dvn.cpp)
-//   krmovie.dll       stand-in for now (no movie)
+//   krmovie.dll       movies: Movie3dvn.cpp
+//   util.dll, filter.dll, fstat.dll, kri18n.dll and more (Fate/hollow ataraxia and its English
+//                     patch): Kr2Plugins3dvn.cpp
 //
 // A plugin a game links that is neither built in nor present is logged and skipped instead
 // of stopping the game (TVP3dvnPluginMissing).
@@ -120,10 +122,30 @@ static std::string TVP3dvnPluginKey(const ttstr &name)
 
 bool TVP3dvnBuiltinEffects(const std::string &key);   // Effects3dvn.cpp
 
+bool TVP3dvnBuiltinKr2Plugins(const std::string &key);   // Kr2Plugins3dvn.cpp
+static std::vector<std::string> TVP3dvnHandledPlugins;   // linked here: Plugins.unlink takes them too
+
+static bool TVP3dvnBuiltinPluginKey(const std::string &key, const ttstr &name);
+
 // Returns true when the plugin is handled here (built in, or a stand-in).
 bool TVP3dvnBuiltinPlugin(const ttstr &name)
 {
 	std::string key = TVP3dvnPluginKey(name);
+	if (!TVP3dvnBuiltinPluginKey(key, name)) return false;
+	if (std::find(TVP3dvnHandledPlugins.begin(), TVP3dvnHandledPlugins.end(), key) == TVP3dvnHandledPlugins.end())
+		TVP3dvnHandledPlugins.push_back(key);
+	return true;
+}
+
+// Plugins.unlink of a plugin handled here (or skipped as missing): nothing to unload
+bool TVP3dvnBuiltinPluginUnload(const ttstr &name)
+{
+	std::string key = TVP3dvnPluginKey(name);
+	return std::find(TVP3dvnHandledPlugins.begin(), TVP3dvnHandledPlugins.end(), key) != TVP3dvnHandledPlugins.end();
+}
+
+static bool TVP3dvnBuiltinPluginKey(const std::string &key, const ttstr &name)
+{
 	if (key == "wuvorbis.dll")
 	{
 		if (!TVP3dvnVorbisRegistered)
@@ -135,6 +157,7 @@ bool TVP3dvnBuiltinPlugin(const ttstr &name)
 		return true;
 	}
 	if (TVP3dvnBuiltinEffects(key)) return true;   // extrans.dll, layerExImage.dll: Effects3dvn.cpp
+	if (TVP3dvnBuiltinKr2Plugins(key)) return true;   // util.dll, filter.dll, fstat.dll ...: Kr2Plugins3dvn.cpp
 	static const char *const standins[] = {
 		"windowex.dll", "layeredwindow.dll", "menufocus.dll", "fftgraph.dll", "kagexopt.dll",
 		"krmovie.dll", "sys.tpm",
@@ -154,6 +177,9 @@ bool TVP3dvnBuiltinPlugin(const ttstr &name)
 bool TVP3dvnPluginMissing(const ttstr &name)
 {
 	if (TVPIsExistentStorage(name)) return false;
+	std::string key = TVP3dvnPluginKey(name);
+	if (std::find(TVP3dvnHandledPlugins.begin(), TVP3dvnHandledPlugins.end(), key) == TVP3dvnHandledPlugins.end())
+		TVP3dvnHandledPlugins.push_back(key);
 	TVPAddLog(ttstr(TJS_W("(3DVN) plugin not available, skipped: ")) + name);
 	return true;
 }
@@ -196,6 +222,17 @@ static const char TVP3dvnPrelude[] =
 	"		var faces = Font.addFont(ttf);\n"
 	"		if(faces !== void && faces.count > 0) System.setArgument('-deffont', faces[0]);\n"
 	"	}\n"
+	"}\n"
+	"// a Japanese font (font-ja.otf next to the engine, or -fontfileja=FILE): drawn where a game\n"
+	"// names a Japanese face it does not have (MS Gothic): see patches/krkrz-fontja.patch\n"
+	"{\n"
+	"	var ja = System.getArgument('-3dvn-fontfileja');\n"
+	"	if(ja !== void && Storages.isExistentStorage(ja)) try\n"
+	"	{\n"
+	"		var faces = Font.addFont(ja);\n"
+	"		if(faces !== void && faces.count > 0) System.setArgument('-3dvn-deffontja', faces[0]);\n"
+	"	}\n"
+	"	catch(e) { Debug.message('(3DVN) Japanese font ' + ja + ': ' + e.message); }\n"
 	"}\n"
 	"// every window's menu bar (window.menu): one shared root that is never shown\n"
 	"if(typeof Window.menu == 'undefined') Window.menu = new MenuItem(void, '');\n"
@@ -259,6 +296,7 @@ static const char TVP3dvnPrelude[] =
 // D-pad as the arrow keys and A as Enter. Keys reach Window.onKeyDown (wrapped here) first and
 // then, whatever it does, the focused layer (or the focus moves: see FocusDirection3dvn).
 //
+//  - Back with -backkey=escape (a game whose Esc is its menu / back, Fate/hollow ataraxia): Esc.
 //  - Back: the game's "back / menu", a right click where nothing is: the top middle of the
 //    picture (where G-Senjou's own first.ks sends clicks from outside the picture). In the
 //    game KAG's right click (G-Senjou: Config), in its screens they back out (Config, Save /
@@ -360,6 +398,7 @@ function tvp3dvnPadInstall(w)
 {
 	var pad = tvp3dvnPad;
 	pad.window = w;
+	pad.backIsEscape = System.getArgument('-backkey') == 'escape';
 	pad.down = w.onKeyDown;
 	pad.up = w.onKeyUp;
 	pad.mouse = w.onMouseDown;
@@ -375,7 +414,9 @@ function tvp3dvnPadInstall(w)
 			pad.keyUsed = true;
 			tvp3dvnPadPatchSaveLoad();
 			var arrow = key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN;
-			if(key == 0xA6)   // VK_BROWSER_BACK: Android's Back
+			if(key == 0xA6 && pad.backIsEscape)
+				key = VK_ESCAPE;   // -backkey=escape: the game's own Esc (Fate/hollow ataraxia: menu, back out)
+			else if(key == 0xA6)   // VK_BROWSER_BACK: Android's Back
 			{
 				if(pad.bar.count) tvp3dvnPadLeave(this); else tvp3dvnPadBack(this);
 				return;
@@ -385,7 +426,7 @@ function tvp3dvnPadInstall(w)
 			else if(pad.bar.count && !arrow && key != VK_RETURN && key != VK_SPACE)
 				tvp3dvnPadLeave(this);
 		} catch(e) { Debug.message('(3DVN) remote / controller keys: ' + e.message); }
-		pad.down(...);
+		pad.down(key, shift);
 	} incontextof w;
 	w.onKeyUp = function(key, shift)
 	{
@@ -501,11 +542,18 @@ static void TVP3dvnStorageArgument(const tjs_char *in, const tjs_char *out, bool
 
 void TVP3dvnRunPrelude()
 {
+	// a cxdec.tpm-protected game: its archives decrypted from here on (CxDec3dvn.cpp)
+	extern void TVP3dvnCxdecInit();
+	TVP3dvnCxdecInit();
 	// next to the engine unless given (System.exePath is the game's folder: see SystemImpl.cpp)
 	TVPSetCommandLine(TJS_W("-3dvn-plugindir"), TVPGetAppPath());
 	TVPSetCommandLine(TJS_W("-3dvn-fontfile"), TVPGetAppPath() + TJS_W("font.ttf"));
 	TVP3dvnStorageArgument(TJS_W("-plugindir"), TJS_W("-3dvn-plugindir"), true);
+	TVPSetCommandLine(TJS_W("-3dvn-fontfileja"), TVPGetAppPath() + TJS_W("font-ja.otf"));
 	TVP3dvnStorageArgument(TJS_W("-fontfile"), TJS_W("-3dvn-fontfile"), false);
+	TVP3dvnStorageArgument(TJS_W("-fontfileja"), TJS_W("-3dvn-fontfileja"), false);
+	extern void TVP3dvnRegisterFileFunctions();   // Kr2Plugins3dvn.cpp: Storages.fstat, dirlist ...
+	TVP3dvnRegisterFileFunctions();
 	TVPExecuteScript(ttstr(TVP3dvnPrelude), ttstr(TJS_W("3dvn-prelude.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnPadScript), ttstr(TJS_W("3dvn-pad.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnAutoClickScript), ttstr(TJS_W("3dvn-autoclick.tjs")), 0);

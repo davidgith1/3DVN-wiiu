@@ -26,7 +26,7 @@ Haze, Collage, Summer Cicadas and the Girl, Until We Meet Again):
 | `wump3.dll` (MP3) | to add (dr_mp3), or convert the files |
 | `krmovie.dll` (movies) | **built in** for MPEG-1 `.mpg` (pl_mpeg): `src/Movie3dvn.cpp` |
 | Windows-only plugins (DirectX, custom DLLs) | not supported: per game |
-| encrypted `.xp3` (many commercial games, G-Senjou) | unpack your own copy once (e.g. KrkrExtract), then `prepare_game.py` |
+| encrypted `.xp3` (many commercial games, G-Senjou) | unpack your own copy once (e.g. KrkrExtract), then `prepare_game.py`; CxDec (`cxdec.tpm`): **built in** (`src/CxDec3dvn.cpp`, see Fate/hollow ataraxia) |
 
 ## Status (PC, Linux)
 
@@ -71,6 +71,143 @@ Still to do for G-Senjou: text at screen resolution (below), a full play-through
 and `layerExImage` are built in: G-Senjou's scenario uses the mosaic transition 54 times,
 `bg_mosaic` / `ev_mosaic` / `displeasure`; its other extrans macros and the layerExImage calls
 are defined but not reached by the scenario. The opening movie plays: see Movies.)
+
+## Fate/hollow ataraxia: CxDec-protected archives (branch `kirikiri-cxdec`)
+
+**Fate/hollow ataraxia** (TYPE-MOON, 2005, Japanese DVD, KiriKiri 2.25) runs from the disc's
+original, unmodified files: its XP3 archives are encrypted by the CxDec plugin (`cxdec.tpm`,
+"TVPCx"), and the engine decrypts them itself, as the plugin would. The English fan translation
+(Beast's Lair, "Voice Patch v1.0.1" package) runs on top of it.
+
+### The game folder
+
+The installer only copies files; a folder of links to the disc is enough (nothing is copied,
+the disc / ISO is only read). The game writes `config.ksc` (where its saves are) into this folder:
+
+```
+fate-hollow-ataraxia/           (e.g. games/fate-hollow-ataraxia in 3DVN's folder)
+  data.xp3 bgimage.xp3 fgimage.xp3 image.xp3 sound.xp3 bgm.xp3 video.xp3   -> DISC/setup/*.xp3
+  cxdec.tpm                    -> DISC/setup/cxdec.tpm   (read for its control block)
+  FateFD.exe                   -> DISC/setup/FateFD.exe  (read for its embedded options)
+  patch.xp3 patch2.xp3 patch3.xp3 patch_lang_english.xp3 settings.tjs   (English patch: optional)
+```
+
+Known limit: the game's first start writes `config.ksc` with the save folder's full path (its
+"where to put the saves?" question, answered here with the engine's `-datapath`); later starts
+use that path, so if the save folder moves (another `-datapath`, the 3DVN folder moved, the same
+game folder used from Android), delete `config.ksc` from the game folder.
+
+The `.sig` files, `label.dat`, the `.cab`s and `krmovie.dll` are not needed (the cabs hold the
+installer's engine files only). Start it with the folder's `data.xp3`:
+`build-kirikiri/dist/krkrsdl2 fate-hollow-ataraxia/data.xp3` (3DVN's game list does that).
+
+### What the engine does for it
+
+| what | where |
+|---|---|
+| **CxDec**: the XP3 extraction filter of `cxdec.tpm` (TVPSetXP3ArchiveExtractionFilter), built in. Its 4 KB control block is read at run time from the game folder's `.tpm` (found by its " Encryption control block" text); nothing of the game is in this repository | `src/CxDec3dvn.cpp` |
+| the per-game numbers: `-cxdec=MASK,OFFSET[,PROLOG,ODD,EVEN]`, else a table of known games, each checked by decrypting the game's `startup.tjs` (`-cxdec=no`: off) | `src/CxDec3dvn.cpp` |
+| the plugin's disc check (`CheckDisc()` / `PreCheckDisc()` in `title.ks`): answers `useful` | `src/CxDec3dvn.cpp` |
+| options embedded in the game's `.exe` (`XOPT_EMBED_AREA_`, written by KiriKiri 2's krconfig): FateFD.exe has `debugwin:"no"`, and its `startup.tjs` quits without it | `patches/krkrsdl2-exeoptions.patch` |
+| scripts in Shift_JIS without a BOM (KiriKiri 2 on Japanese Windows): text that is not UTF-8 is read as Shift_JIS; CP932's user area (lead bytes F0..F9, the game's heart mark) maps to U+E000.. | `patches/krkrz-sjis.patch` |
+| Japanese text: a Japanese face name the system lacks ("ＭＳ ゴシック") is drawn with `font-ja.otf` next to the engine (Noto Sans JP, SIL OFL, from Fedora's `google-noto-sans-jp-fonts` at build time; `-fontfileja=FILE` for another; on Android the system's Noto Sans CJK) | `patches/krkrz-fontja.patch`, prelude in `src/Builtin3dvn.cpp` |
+| TYPE-MOON's plugins and the patch's (below) | `src/Kr2Plugins3dvn.cpp` |
+| `Plugins.unlink` of a built-in plugin (the game unlinks `util.dll` after each use) | `patches/krkrsdl2-unlink.patch` |
+
+**CxDec, the scheme.** As GARbro documents it (`ArcFormats/KiriKiri/KiriKiriCx.cs`, MIT,
+(C) morkt, https://github.com/morkt/GARbro): each file's key is its XP3 `adlr` hash; a small
+"program" generated from the hash's low 7 bits (a linear congruential generator choosing
+x86-like operations, constants from the control block) turns the rest of the hash into two
+32-bit values: one XOR byte for the whole file, two more for two positions in it. From
+`(hash & MASK) + OFFSET` on, the key is `hash ^ (hash >> 16)`. Fate/hollow ataraxia (an early,
+"cx_v3" CxDec) has MASK 0x143, OFFSET 0x787 and the generator's branches in their plain order
+(PROLOG 012, ODD 012345, EVEN 01234567): GARbro's scheme database (`Formats.dat`) lists these.
+Other CxDec games differ in these numbers (and their `.tpm`'s control block): add them with
+`-cxdec=` in `<name>.kirikiri.txt` (`args`), or to the table in `src/CxDec3dvn.cpp` with their
+origin. `test/cxdec_proto.py` is the same in Python (decrypts one archive member).
+
+**Plugins** (`Plugins.link`; the DLLs are inside `data.xp3`, so each needs a stand-in):
+
+| plugin | stand-in |
+|---|---|
+| `util.dll` (TYPE-MOON: files, folders, date, clipboard, font list, IME) | built in (script); the first start's "where to put the save folder?" question answers the engine's data folder (`-datapath`): saves go to `DATAPATH/FateHA_Savedata/` |
+| `resize.dll` (AreaAverageReducation: thumbnails) | smooth stretching |
+| `filter.dll` | Blur, Stretch (zoom), Noise (white noise), haze (rows waved); Lens, Smudge, Vortex, Contrast do nothing yet |
+| `slideopen.dll` | a wipe from the middle (the original's shapes are not known) |
+| `drawer.dll` (flow chart lines) | lines and triangles |
+| `dirlist.dll`, `wallpaper.dll`, `firespark.dll` | folder listing; nothing (desktop wallpaper); nothing yet (sparks) |
+| `extrans.dll`, `wuvorbis.dll` | built in already |
+| `wumsadp.dll`, `wutcwf.dll` (MS-ADPCM / TCWF sound) | not needed: all 695 sounds in `sound.xp3` are PCM |
+| English patch: `fstat.dll`, `scriptsEx.dll`, `kri18n.dll`, `addFont.dll` | `Storages.fstat` / `dirlist` / `isExistentDirectory` / `createDirectory` / `deleteFile` / `moveFile` / `copyFile`, `Scripts.getObjectKeys` (C++); translations read from the `.po` beside each `.mo`; `System.addFont` |
+| English patch: `KAGParser.dll`, `menu.dll`, `win32dialog.dll`, `kropus.dll`, `kratrac9.dll` | built in (libkagparser), prelude's MenuItem; nothing; nothing (Opus / ATRAC9 voices: the voice patch only) |
+
+**Movies**: `video.xp3`'s `fd_op01.mpg` / `fd_op02.mpg` are MPEG-1 (system stream, MP2 sound,
+800x608): Movie3dvn (pl_mpeg) plays them. The English patch brings subtitled copies.
+
+### The English patch
+
+KiriKiri 2 lays `patch.xp3`, `patch2.xp3`, ... over `data.xp3` by itself (the game's
+`Initialize.tjs`: `useArchiveIfExists`), and `patch3.xp3`'s scripts add every `patch_*.xp3`
+next to the game. The patch's archives are CxDec-encrypted like the disc's (the real plugin
+decrypts every archive the same way), so the same filter reads them. Its scripts check
+`@if(kirikiriz)` (true here: Kirikiri Z) and take its Kirikiri Z path (`k2compat.tjs` etc.,
+written for Kirikiroid2); `Android/xp3filter.tjs` (Kirikiroid2's decryption in TJS) is not used.
+Needed: `patch.xp3`, `patch2.xp3` (TYPE-MOON's official patches), `patch3.xp3` (the patch's
+core), `patch_lang_english.xp3` (the translation; its font `calibri.ttf` is in it),
+`settings.tjs`. Not set up: `patch_voice.xp3`, `patch_vita.xp3`, `patch_op.xp3` (voices and
+movies from the console releases): the game runs without them (it plays the PC openings; the
+voice codec plugins are stand-ins). Saves of the patched game live in the same
+`FateHA_Savedata` (the patch's `config.ksc` for Kirikiroid2 names `FateHA_Savedata_krkrz`).
+
+Tested headless with `tests/fha/` (podman, Xvfb; `en.sh NAME "STEPS"` / `ja.sh`: a fresh
+save folder per run, window at 2x).
+
+### Controls (remote, controller, touch)
+
+Hollow ataraxia's own keys (KAG 3, TYPE-MOON's): Enter / Space / ↓ next, ↑ / wheel up / R /
+PgUp history, Esc / right click the game menu (a ribbon: Auto Read, Go To Next, Flag List,
+Save&Title, History, Graphic, Config, Save&Exit, Exit Menu; in menus Esc backs out), A auto,
+F skip to the next unread / choice, Ctrl skip (held), C config, Delete / BackSpace hide the
+text; Tab / arrows move between buttons. No quick save / load: saving is the game menu's
+Save&Title / Save&Exit (a "ticket"); Continue on the title resumes. So its
+`fate-hollow-ataraxia.kirikiri.txt` has two lines more than G-Senjou's:
+
+- `args -backkey=escape`: Back (remote, controller B / START, the touch bar's Menu) is Esc,
+  the game's own menu / back key, instead of G-Senjou's right click at the top middle (which
+  this game ignores there). In `TVP3dvnPadScript` (`src/Builtin3dvn.cpp`); without the option
+  nothing changes.
+- `quicksave off` (Android app): Menu held, play / pause held and L3 / R3 send nothing more
+  (they were G-Senjou's F4 / F5); Menu and play / pause are plain Back and auto; the touch bar
+  has no Q.Save / Q.Load (`quit history | menu auto skip`). `KiriKiriInput` / `KiriKiriActivity`.
+
+Everything else is the shared mapping (picture: `docs/fha-shield-controls.png`): centre / A
+next and press the focused button, D-pad the arrow keys (in the game ↑ history, ↓ next; in
+menus the nearest button that way), Y / play-pause auto, X / L1 / rewind history (wheel up),
+R1 / R2 / fast-forward held skip, L2 / SELECT skip to the next choice, Back / SELECT held the
+quit question (the game asks "Game will be closed. Proceed?").
+
+Checked on PC (headless, the keys Android sends; Back by calling the key hook with
+VK_BROWSER_BACK, as xdotool's XF86Back reaches SDL as no key): ticket counter and title with
+the arrows and Enter; in the game Enter / ↓ next, ↑ and the wheel open the history, Esc / Back
+open the game menu and close the history, A auto, Ctrl skip; the menu ribbon with ↓ and Enter
+(Flag List opened). Not yet: Config's and the yes / no dialogs' D-pad focus, the Android
+emulator (the game is ~2.8 GB: links to a mounted disc don't go onto a device).
+
+### In 3DVN's game list
+
+Like G-Senjou: `games/fate-hollow-ataraxia` (the folder above, or a link to it) and
+`games/fate-hollow-ataraxia.kirikiri.txt` (example in `games/` here):
+
+```
+title Fate/hollow ataraxia
+args -backkey=escape
+quicksave off
+```
+
+(`-realfontscale` stays 1: the English patch's own font metrics.) The list
+finds `data.xp3` and starts it; saves go to `saves/kirikiri/fate-hollow-ataraxia/` via
+`-datapath` (inside it, `FateHA_Savedata/`). Import of Windows saves, endings and the
+3DVN-side sync are not set up for this game yet (its `dataName` is `data`).
 
 ## Movies (`src/Movie3dvn.cpp`)
 

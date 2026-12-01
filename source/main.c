@@ -189,7 +189,8 @@ static char *kirikiri_system_save;   /* its system save (the "sf" flags) as text
    menu as for KiriKiri games. games/<name>.onscripter.txt (optional): "title ...", "args ..."
    (engine options), "guide <name>", "converted <name>" (its 3DVN conversion: the guide and
    endings list are taken from it when the game has none of its own), "saves <folder>" (where
-   Import saves copies from; default the game folder, where NScripter keeps them). */
+   Import saves copies from; default the game folder, where NScripter keeps them), "font smooth"
+   (the engine's smooth font instead of the game's default.ttf; or "font <file>", "font game"). */
 static unsigned char game_is_onscripter[MAX_GAMES];
 static int onscripter_game;      /* the chosen game is an ONScripter game */
 static int onscripter_playing;   /* the engine runs (3DVN's window is hidden meanwhile) */
@@ -2864,14 +2865,22 @@ static void start_onscripter_menu(void)
 static void play_onscripter(void)
 {
 #ifdef VN_ONSCRIPTER
-	char savedir[400], args[256] = "", error[160];
+	char savedir[400], args[256] = "", font[400] = "", error[160];
 	if (!onscripter_game_target(game_dir)) {
 		snprintf(notice, sizeof(notice), "No NScripter game in %.60s", game_dir);
 		return;
 	}
 	onscripter_savedir(savedir, sizeof(savedir));
 	onscripter_setting(games_dir, game_name, "args", args, sizeof(args));
-	if (!onscripter_launch(game_dir, savedir, args, error, sizeof(error))) {
+	char choice[300] = "";
+	if (onscripter_setting(games_dir, game_name, "font", choice, sizeof(choice))) {
+		if (choice[0] == '/' || strcmp(choice, "smooth") == 0 || strcmp(choice, "game") == 0)
+			snprintf(font, sizeof(font), "%s", choice);
+		else   /* a font file, relative to the games folder */
+			snprintf(font, sizeof(font), "%s/%s", games_dir, choice);
+	}
+	if (!onscripter_launch(game_dir, savedir, args, font, error, sizeof(error))) {
+		fprintf(stderr, "ONScripter: %s\n", error);
 		snprintf(notice, sizeof(notice), "%.90s", error);
 		return;
 	}

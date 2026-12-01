@@ -117,7 +117,8 @@ static int find_engine(char *out, size_t size, char *folder, size_t folder_size)
 	return access(out, X_OK) == 0;
 }
 
-int onscripter_launch(const char *dir, const char *savedir, const char *args, char *error, size_t error_size)
+int onscripter_launch(const char *dir, const char *savedir, const char *args, const char *font_choice,
+                      char *error, size_t error_size)
 {
 	char engine[600], engine_dir[600];
 	if (child > 0) {
@@ -135,9 +136,21 @@ int onscripter_launch(const char *dir, const char *savedir, const char *args, ch
 	snprintf(words, sizeof(words), "%s", args != NULL ? args : "");
 	int has_encoding = strstr(words, "--enc:") != NULL, has_font = strstr(words, "--font") != NULL;
 	int has_english = strstr(words, "--english") != NULL;
-	char font[700] = "", path[700];
-	snprintf(path, sizeof(path), "%s/default.ttf", root);
-	if (!has_font && !is_file(path)) {   /* the game has no font of its own: the engine's */
+	char font[4096] = "", path[700], own[4200];
+	snprintf(own, sizeof(own), "%s/default.ttf", root);
+	if (has_font) {
+	} else if (font_choice != NULL && strcmp(font_choice, "smooth") == 0) {
+		snprintf(path, sizeof(path), "%s/fonts/" ONSCRIPTER_SMOOTH_FONT, engine_dir);
+		if (realpath(path, font) == NULL || !is_file(font)) {   /* absolute: the engine runs in the game's folder */
+			snprintf(error, error_size, "font smooth: %.100s not found", path);
+			return 0;
+		}
+	} else if (font_choice != NULL && font_choice[0] != '\0' && strcmp(font_choice, "game") != 0) {
+		if (realpath(font_choice, font) == NULL || !is_file(font)) {
+			snprintf(error, error_size, "font %.100s not found", font_choice);
+			return 0;
+		}
+	} else if (!is_file(own)) {   /* the game has no font of its own: the engine's */
 		snprintf(font, sizeof(font), "%s/default.ttf", engine_dir);
 		if (!is_file(font)) font[0] = '\0';
 	}
@@ -184,9 +197,10 @@ int onscripter_running(int *status)
 	return 0;
 }
 #else
-int onscripter_launch(const char *dir, const char *savedir, const char *args, char *error, size_t error_size)
+int onscripter_launch(const char *dir, const char *savedir, const char *args, const char *font_choice,
+                      char *error, size_t error_size)
 {
-	(void)dir; (void)savedir; (void)args;
+	(void)dir; (void)savedir; (void)args; (void)font_choice;
 	snprintf(error, error_size, "ONScripter games play on PC only (Android to come)");
 	return 0;
 }

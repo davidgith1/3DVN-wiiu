@@ -21,9 +21,13 @@ int onscripter_is_english(const char *dir);
 
 /* Starts the engine on the game folder `dir` with its saves in `savedir` and extra options
    `args` (separated by spaces, may be empty). The engine is $VN_ONSCRIPTER, or onsyuri next
-   to this program (or in its onscripter/ folder). Returns 1 when it started; else 0 and a
-   reason. */
-int onscripter_launch(const char *dir, const char *savedir, const char *args, char *error, size_t error_size);
+   to this program (or in its onscripter/ folder). `font_choice`: NULL, "" or "game" (the game's
+   own default.ttf, else the engine's), "smooth" (ONSCRIPTER_SMOOTH_FONT in the engine's fonts/
+   folder: anti-aliased, the same character cells; platform/onscripter/make_font.py) or a font
+   file; an --font in `args` wins. Returns 1 when it started; else 0 and a reason. */
+#define ONSCRIPTER_SMOOTH_FONT "MPLUS1CodeNS-Regular.ttf"
+int onscripter_launch(const char *dir, const char *savedir, const char *args, const char *font_choice,
+                      char *error, size_t error_size);
 /* While the engine runs: 1. Once it has exited: 0 (and *status = its exit status). */
 int onscripter_running(int *status);
 

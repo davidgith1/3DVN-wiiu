@@ -71,7 +71,7 @@ GAME=... SAVES=/tmp/x platform/onscripter/test/go.sh "wait:6 shot:title click:64
 Run it in the game's folder (or pass `--font GAME/default.ttf`): ONScripter-Yuri opens
 `default.ttf` from the current folder, not from `--root`. Tsukihime's `default.ttf` is an 11 KB
 special font (Sazanami Gothic's ASCII, with `|` drawn as an ellipsis, which the patch uses for
-"..."): always use the game's own.
+"..."): use the game's own, or the smooth font made from it (below), never a plain font.
 
 3DVN's patches (`patches/`):
 
@@ -120,6 +120,9 @@ games/<name>.onscripter.txt    title Tsukihime
                                guide tsukihime           (games/tsukihime.txt; default: the converted name)
                                args --render-scale 2 --width 1280 --height 960
                                saves /path/to/old/saves  (Import saves from there instead of the game folder)
+                               font smooth               (the smooth font below; `font game`: the game's
+                                                          default.ttf, the default; `font FILE.ttf`: any font,
+                                                          relative to games/)
 ```
 
 Checked headless (`test/go3dvn.sh`, 3DVN's PC build image): the list shows "Tsukihime" and
@@ -149,6 +152,57 @@ the largest whole multiple that fits the screen, at most 3). `--sharp-pixels` (w
 scaling) instead of the engine's smoothing; text stays drawn at full resolution. To do: the
 window's own final scaling (when the window is not exactly N times the game) nearest at whole
 multiples.
+
+## Smooth font (`font smooth`)
+
+Tsukihime's `default.ttf` (Sazanami Gothic's ASCII, 2003) is a plain gothic with a hand-made
+pixel look and, below 22 px, no anti-aliasing (its `gasp` table): at 1x the text is jagged, at
+`--render-scale 2` sharp but dated. `font smooth` in `games/<name>.onscripter.txt` starts the
+engine with `--font <onsyuri's folder>/fonts/MPLUS1CodeNS-Regular.ttf` instead; without it the
+game's own font is used, as before. The engine needs no change for it: the font is made to fit.
+
+**Which font.** NScripter's 1-byte text is a grid: every character a half-width cell (17 x 17 px
+font, 8.5 px cells at 1x; Yuri's English wrap counts cells), the glyph drawn at the cell's left
+with no use of its own advance. So the replacement must be monospaced with an advance of 0.5 em
+and, to look the same size, default.ttf's proportions (cap height 0.73 em, x-height 0.52 em).
+Compared in the engine at `--render-scale 2` (notices, text pages, menus):
+
+| font (SIL OFL 1.1) | advance | cap / x-height | Japanese | look |
+|---|---|---|---|---|
+| default.ttf (Sazanami) | 0.5 | 0.73 / 0.52 | none | angular, jagged at 1x |
+| **M PLUS 1 Code** | 0.5 | 0.73 / 0.52 | kana, 5,289 kanji | clean, round, same size and weight |
+| Noto Sans Mono ExtraCondensed | 0.5 | 0.71 / 0.54 | none | close second (no Japanese, slightly lighter) |
+| Inconsolata | 0.5 | 0.62 / 0.46 | none | visibly smaller text |
+
+(Source Code Pro, Fira Mono, IBM Plex Mono, Noto Sans Mono are 0.6 em wide: they would overlap
+or have to be drawn smaller; Plex, Fira and Source also have reserved font names.) M PLUS 1 Code
+is a Japanese coding font whose Latin is exactly the shape of a Japanese half-width cell, so
+glyphs keep default.ttf's size, weight (Regular; 500 was heavier than the original) and line
+breaks, and it has the Japanese a menu may still show.
+
+**What `make_font.py` changes** (build_linux.sh runs it in the build container; the source is a
+pinned, checksummed Google Fonts file): the Regular instance, renamed "M PLUS 1 Code NS"; the
+vertical metrics of default.ttf (ascent 0.995, descent 0.203 em), so the engine's centring puts
+the baseline on the same pixel row; `gasp` smoothing at every size; and what default.ttf draws
+differently from ASCII (each of its 95 glyphs rendered and compared with a standard font):
+
+- `|` is an ellipsis there (33,001 in the script: `"Wha|"`, `"Wha||"`) -> mapped to the font's
+  half-width "…". Done in the font rather than in the engine: it applies everywhere (text,
+  lookback, menus, sprites) with no engine patch, and it is what the game's own font does.
+- `-` fills its cell there, so the script's dashes (`to----she`, 12,700 runs of 2 to 49) join into
+  one line -> mapped to the font's em dash (a whole half-width cell at hyphen height). Single
+  hyphens (`Kohaku-san`) are as long as in default.ttf.
+- `'` and `"` are drawn there as Japanese-style ’ and ″ (`` ` `` as ‘, never shown in text):
+  styles, not remaps; the new font keeps straight quotes.
+- ■ □ (Tsukihime's `savename "□■Save game■□"`; default.ttf has neither and draws its small
+  empty-glyph boxes), missing in M PLUS 1 Code -> added as plain full-width squares.
+
+Checked headless at `--render-scale 2`, old and new side by side: the notices and the terms
+choice (hover), a loaded save's text pages (`"Wha…"`, `to——she`, dialogue), the right-click
+menu, the save and load menus (■□ headings, joined `-----------` empty slots), the yes / no
+dialog: identical line breaks and positions; at 1x the new font is anti-aliased. Through 3DVN
+(`test/go3dvn.sh`): `font smooth` starts the engine with the font; without it, none is passed.
+The font is 1.6 MB (its kanji kept for other games' leftover Japanese).
 
 ## Design: save sync
 

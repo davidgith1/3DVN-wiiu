@@ -5,7 +5,7 @@ rm -f s_*.png console.log
 Xvfb :9 -screen 0 ${SCREEN}x24 >/dev/null 2>&1 & XP=$!
 sleep 2
 export DISPLAY=:9
-SDL_AUDIODRIVER=dummy $ENGINE --root /game ${SAVEOPT:---save-dir} /saves $EXTRA > console.log 2>&1 & KP=$!
+SDL_AUDIODRIVER=${AUDIO:-dummy} SDL_DISKAUDIOFILE=/t/shots/audio.raw $ENGINE --root /game ${SAVEOPT:---save-dir} /saves $EXTRA > console.log 2>&1 & KP=$!
 win() { xdotool search --pid $KP 2>/dev/null | tail -1; }
 for step in $STEPS; do
 	case $step in

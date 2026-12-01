@@ -9,5 +9,5 @@ ROOT=$(cd "$T/../../.." && pwd)
 mkdir -p "$T/shots" "${SAVES:?set SAVES to a scratch save folder}"
 podman run --rm -v "$T:/t:Z" -v "$ROOT/build-onscripter/dist:/e:ro" \
 	-v "${GAME:?set GAME to the game folder}:/game:ro" -v "$SAVES:/saves" \
-	-e STEPS="$1" -e EXTRA="$2" -e SCREEN="${SCREEN:-1280x960}" -e SAVEOPT="$SAVEOPT" -e ENGINE="${ENGINE:-/e/onsyuri}" \
+	-e STEPS="$1" -e EXTRA="$2" -e SCREEN="${SCREEN:-1280x960}" -e AUDIO="$AUDIO" -e SAVEOPT="$SAVEOPT" -e ENGINE="${ENGINE:-/e/onsyuri}" \
 	${IMAGE:-localhost/krkr-build} sh /t/run.sh

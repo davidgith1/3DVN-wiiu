@@ -26,19 +26,60 @@ Haze, Collage, Summer Cicadas and the Girl, Until We Meet Again):
 | `wump3.dll` (MP3) | to add (dr_mp3), or convert the files |
 | `krmovie.dll` (movies) | **built in** for MPEG-1 `.mpg` (pl_mpeg): `src/Movie3dvn.cpp` |
 | Windows-only plugins (DirectX, custom DLLs) | not supported: per game |
-| encrypted `.xp3` (many commercial games, G-Senjou) | unpack your own copy once (e.g. KrkrExtract), then `prepare_game.py`; CxDec (`cxdec.tpm`): **built in** (`src/CxDec3dvn.cpp`, see Fate/hollow ataraxia) |
+| encrypted `.xp3` (many commercial games) | G-Senjou's Steam release (`sys.tpm`, a checksum XOR): **built in** (`src/XorDec3dvn.cpp`, below); CxDec (`cxdec.tpm`): **built in** (`src/CxDec3dvn.cpp`, see Fate/hollow ataraxia); others: unpack your own copy once (e.g. KrkrExtract), then `prepare_game.py` |
 
 ## Status (PC, Linux)
 
 **G-Senjou no Maou (Steam, English) runs unmodified**: logos, the title screen, a new game with
-its text, art, interface and music. Built with `build_linux.sh`; the game folder laid out
-from your own unpacked archives with `prepare_game.py`:
+its text, art, interface and music. Built with `build_linux.sh`; the engine runs the Steam
+folder as it is installed (nothing unpacked or copied; it is only read):
 
 ```
 platform/kirikiri/build_linux.sh                                  # -> build-kirikiri/dist/
-python3 platform/kirikiri/prepare_game.py UNPACKED/ gsenjou/ --link
-build-kirikiri/dist/krkrsdl2 gsenjou/
+build-kirikiri/dist/krkrsdl2 "$HOME/.local/share/Steam/steamapps/common/G-senjou no Maou - The Devil on G-String/" \
+    -realfontscale=1.17
 ```
+
+(A folder laid out by `prepare_game.py` from unpacked archives, with loose `scenario/` files,
+still works the same way: `krkrsdl2 gsenjou/`.)
+
+### G-Senjou's Steam folder as installed (`src/XorDec3dvn.cpp`, `src/GameFolder3dvn.cpp`)
+
+The Steam release's archives (`data.xp3`, `patch.xp3`, `patch2.xp3`, `arc/*.xp3`) are
+protected by `plugin/sys.tpm`, which on Windows installs an XP3 extraction filter: every byte
+of a file from offset 5 on is XORed with `(adler32 >> 12) & 0xff`, the adler32 being the file's
+checksum in the archive's index (of the plain file). `src/XorDec3dvn.cpp` is that filter,
+built in (as `CxDec3dvn.cpp` stands in for `cxdec.tpm`): turned on only when it turns the
+game's own `startup.tjs` into the file its checksum describes and the plain file does not
+match (nothing game-specific is built in); `-xp3xor=no` / `yes` turns it off / forces it.
+For a folder as installed, `src/GameFolder3dvn.cpp` (`patches/krkrsdl2-gamefolder.patch`):
+
+- a folder without `startup.tjs` given to the engine starts from its `data.xp3` (else a
+  `data/` folder, else the `.exe`'s appended archive), as the `.exe` would; 3DVN's game list
+  hands the engine `data.xp3` itself;
+- the game's `<exe>.cf` (`g_senjou_no_maou.cf`: `datapath`, `drawthread`, `debugwin`) is read
+  as KiriKiri 2 on Windows reads it; its `datapath`
+  (`$(appdatapath)\AkabeiSoft2\G_Senjou_no_Maou`) is used only when no `-datapath` is given,
+  mapped to `$XDG_DATA_HOME/AkabeiSoft2/G_Senjou_no_Maou/` (`~/.local/share/...`; a save
+  folder inside a game folder that cannot be written moves to `$XDG_DATA_HOME/krkrsdl2/`).
+  3DVN always gives `-datapath=saves/kirikiri/<name>/`, so the saves stay in 3DVN's folder.
+
+Both come from the KiriKiri drop-in AppImage (`krkr-dropin`, a repository derived from 3DVN,
+same author). `plugin/*.dll` are stood in for as before (Builtin3dvn.cpp); the movie
+`video/op_movie.mpg` is a plain file in the Steam folder. `patch2.xp3` (the unrated patch:
+longer scenes in 13 chapters, e.g. `gm04.ks`) is used as the game uses it, which a prepared
+folder made from an unpacked copy without it is not.
+
+In 3DVN's game list: a link `games/g-senjou-kirikiri` -> the Steam folder and
+`games/g-senjou-kirikiri.kirikiri.txt` (example in `games/` here). `tools/xp3.py` (Python)
+and `source/xp3.c` (3DVN, for the save bridge) read the same archives.
+
+Checked headless (Xvfb in podman, the Steam folder mounted read-only, 2560x1440 with the text
+at screen resolution): logos, title, the first text, quick save and load, the opening movie
+(`-3dvn-test-eval=kag.process('title.ks','*extra_movie')` after starting a game), a voice
+and a BGM opened from `arc/voice.xp3` / `arc/bgm.xp3` with their full lengths. The title and
+first-text screenshots are the same, pixel for pixel, as the prepared folder's
+(`gsenjou-kirikiri`, which in turn is the same as with the engine before this).
 
 What 3DVN adds to Kirikiri SDL2 (`patches/`, `src/Builtin3dvn.cpp`):
 
@@ -350,7 +391,8 @@ same game shows as a separate entry. Picking one opens 3DVN's menu for it:
 - **Play (KiriKiri)**: starts `krkrsdl2` as a separate program and hides 3DVN's window until
   it exits. The engine is `$VN_KIRIKIRI`, else `krkrsdl2` next to the 3DVN program, else in
   its `kirikiri/` folder (with `libkagparser.so` and `font.ttf` beside it). It is handed the
-  game folder (prepared folder), `data.xp3` or the `.exe`, and `-datapath=`
+  game folder (prepared folder), `data.xp3` (a game folder as installed, e.g. a link to
+  G-Senjou's Steam folder) or the `.exe`, and `-datapath=`
   `saves/kirikiri/<name>/` in 3DVN's folder: every KiriKiri game keeps its saves there, in
   one place that Sync Saves syncs. (A Windows install's own `savedata/` is no longer used in
   place: Import saves copies from it.) With auto sync on, Play syncs the saves first and
@@ -957,8 +999,11 @@ in the sync step; the consoles just sync and Continue as usual.
 `core.mainConductor` (`storageName` "g01.ks", `curLabel` "*p20", `curLine`) and its flags
 become the converted game's resume, written here and uploaded:
 
-1. The label is found in `scenario/<storage>` of the KiriKiri game folder (a prepared
-   folder: the scenario files must be loose; nearest `curLine` when a label repeats).
+1. The label is found in `scenario/<storage>` of the KiriKiri game folder: loose (a prepared
+   folder), else read from the game's archives as the game finds it (`patch2.xp3` >
+   `patch.xp3` > `data.xp3`, G-Senjou's Steam folder: `source/xp3.c`, which reads the XP3
+   index, stored and zlib segments and the Steam release's checksum XOR); nearest `curLine`
+   when a label repeats.
 2. The scenario is read the way `tools/import_gsenjou.py` reads it (text split at
    `[l]` / `[wvl]` / `[np]` / `[nm]`, untranslated lines dropped) and the first line after
    the label is looked up in `ch/<storage>.3vs` by its text (`gs_find_say`'s comparison; a
@@ -976,6 +1021,9 @@ Checked on all 83 chapters (`tests/test_kirikiri_bridge.c`): of 34708 saveable l
 labels whose page has no translated text, the end of a chapter. (When a line occurs twice
 close together, the candidate whose next lines follow most closely wins; the spaced
 `[ font italic="true" ]` tags are dropped as `gsenjou-tools/fix_leaked_commands.py` does.)
+From G-Senjou's Steam folder (the scenario read from its archives, with `patch2.xp3`'s longer
+chapters) against a conversion of the same copy (`steam-build-v2`): 34854 of 34923 labels
+found, 34767 map back; all 83 chapters pass.
 
 **3DVN -> KiriKiri** (3DVN resume newer; Pull or Newest): a start request.
 
@@ -993,7 +1041,7 @@ close together, the candidate whose next lines follow most closely wins; the spa
    it is not offered again.
 
 **Limits**: G-Senjou only (the importer's text rules, the start request's set-up macros and
-`title.ks`); the scenario files must be loose (not inside an `.xp3`); only the newest save
+`title.ks`); the scenario files loose or in unprotected / Steam-XOR archives (not CxDec); only the newest save
 and the 3DVN resume are carried, not every slot; sprites, effects, voices and the BGM's
 position are not carried to KiriKiri (the scene's next commands set them); a 3DVN save in
 the middle of a label goes back to the label; a 3DVN save on a choice menu restarts at the

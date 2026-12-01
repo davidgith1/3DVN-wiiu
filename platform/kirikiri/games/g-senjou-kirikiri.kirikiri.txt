@@ -1,3 +1,6 @@
+# G-Senjou no Maou in the KiriKiri engine: games/g-senjou-kirikiri is the Steam folder as
+# installed (a link: ln -s ".../steamapps/common/G-senjou no Maou - The Devil on G-String"
+# games/g-senjou-kirikiri; only read) or a folder laid out by prepare_game.py.
 title G-Senjou no Maou
 args -realfontscale=1.17
 guide g-senjou-no-maou

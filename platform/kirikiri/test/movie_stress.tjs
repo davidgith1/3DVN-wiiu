@@ -1,0 +1,43 @@
+// movie_stress.tjs: a VideoOverlay (overlay mode) opened, played, sought, rewound, paused,
+// stopped, looped and closed every 37 ms for ~8 s, against src/Movie3dvn.cpp's decoder thread;
+// then G-Senjou's movie test label plays the movie (layer mode) as usual. Copy it next to the
+// engine (build-kirikiri/t/) and run, e.g.:
+//   sh build-kirikiri/t/cycle.sh --nobuild "wait:4 size:2560x1440 wait:4 click:1280,720 wait:3 click:1280,720 wait:20 shot:s1 wait:4 shot:s2" \
+//     "-realfontscale=1.17 -3dvn-test-eval=Scripts.execStorage('file://./t/movie_stress.tjs')"
+global.mt_v = new VideoOverlay(kag);
+global.mt_n = 0;
+global.mt_tick = function()
+{
+	var v = global.mt_v;
+	var n = global.mt_n++;
+	try
+	{
+		switch (n % 9)
+		{
+		case 0: v.close(); v.open('op_movie.mpg'); v.setPos(100, 100); v.setSize(640 - n, 360); v.visible = true; v.play(); break;
+		case 1: v.frame = (n * 97) % 2800; break;
+		case 2: v.rewind(); break;
+		case 3: v.pause(); break;
+		case 4: v.play(); break;
+		case 5: v.loop = (n % 2) == 1; v.frame = 2895; break;   // at the end: loop or stop
+		case 6: break;
+		case 7: if (n % 4 == 3) v.stop(); break;
+		case 8: v.play(); if (n % 5 == 0) v.close(); break;
+		}
+	}
+	catch (e)
+	{
+		Debug.message("(3DVN) movie stress: " + e.message);
+	}
+	if (n >= 220)
+	{
+		global.mt_t.enabled = false;
+		v.close();
+		invalidate v;
+		Debug.message("(3DVN) movie stress: done, " + n + " steps");
+		kag.process('title.ks', '*extra_movie');
+	}
+};
+global.mt_t = new Timer(mt_tick, '');
+global.mt_t.interval = 37;
+global.mt_t.enabled = true;

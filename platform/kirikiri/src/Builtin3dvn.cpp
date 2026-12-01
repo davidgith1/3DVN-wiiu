@@ -223,6 +223,16 @@ static const char TVP3dvnPrelude[] =
 	"		if(faces !== void && faces.count > 0) System.setArgument('-deffont', faces[0]);\n"
 	"	}\n"
 	"}\n"
+	"// a Japanese font (font-ja.otf next to the engine, or -fontfileja=FILE): drawn where a game\n"
+	"// names a Japanese face it does not have (MS Gothic): see patches/krkrz-fontja.patch\n"
+	"{\n"
+	"	var ja = System.getArgument('-3dvn-fontfileja');\n"
+	"	if(ja !== void && Storages.isExistentStorage(ja))\n"
+	"	{\n"
+	"		var faces = Font.addFont(ja);\n"
+	"		if(faces !== void && faces.count > 0) System.setArgument('-3dvn-deffontja', faces[0]);\n"
+	"	}\n"
+	"}\n"
 	"// every window's menu bar (window.menu): one shared root that is never shown\n"
 	"if(typeof Window.menu == 'undefined') Window.menu = new MenuItem(void, '');\n"
 	"// windowEx.dll's additions to Window (window frame handling on Windows): stand-ins for\n"
@@ -534,7 +544,9 @@ void TVP3dvnRunPrelude()
 	TVPSetCommandLine(TJS_W("-3dvn-plugindir"), TVPGetAppPath());
 	TVPSetCommandLine(TJS_W("-3dvn-fontfile"), TVPGetAppPath() + TJS_W("font.ttf"));
 	TVP3dvnStorageArgument(TJS_W("-plugindir"), TJS_W("-3dvn-plugindir"), true);
+	TVPSetCommandLine(TJS_W("-3dvn-fontfileja"), TVPGetAppPath() + TJS_W("font-ja.otf"));
 	TVP3dvnStorageArgument(TJS_W("-fontfile"), TJS_W("-3dvn-fontfile"), false);
+	TVP3dvnStorageArgument(TJS_W("-fontfileja"), TJS_W("-3dvn-fontfileja"), false);
 	extern void TVP3dvnRegisterFileFunctions();   // Kr2Plugins3dvn.cpp: Storages.fstat, dirlist ...
 	TVP3dvnRegisterFileFunctions();
 	TVPExecuteScript(ttstr(TVP3dvnPrelude), ttstr(TJS_W("3dvn-prelude.tjs")), 0);

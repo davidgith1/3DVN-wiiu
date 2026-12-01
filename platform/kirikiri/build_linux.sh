@@ -9,6 +9,7 @@
 #   krkrsdl2           the engine: krkrsdl2 GAME_FOLDER/
 #   libkagparser.so    KAGParser (loaded by the engine at start, from next to it)
 #   font.ttf           Liberation Serif (SIL OFL), the default font: games' text is drawn with it
+#   font-ja.otf        Noto Sans JP (SIL OFL): Japanese text (a game's Japanese face names)
 #
 # Sources are fetched at fixed versions (MIT: Kirikiri SDL2 / Kirikiri Z; KAGParser: W.Dee's
 # KiriKiri license). 3DVN's changes are platform/kirikiri/patches/*.patch and src/.
@@ -40,6 +41,7 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-psalpha.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-autopath.patch"   # auto path table extended, not rebuilt
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-tjsspeed.patch"   # TJS speed-ups (src/TjsSpeed3dvn.cpp)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-sjis.patch"   # text that is not UTF-8 read as Shift_JIS (CP932, user area to U+E000..)
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontja.patch"   # a Japanese face name the system lacks: font-ja.otf
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-lookups.patch"   # missing names answered from the listings
@@ -101,5 +103,6 @@ podman run --rm -v "$OUT:/b:Z" -w /b localhost/3dvn-krkr-build sh -ec '
 	rm -rf dist && mkdir dist
 	cp krkrsdl2/build/krkrsdl2 kagbuild/build/libkagparser.so dist/
 	cp /usr/share/fonts/liberation-serif-fonts/LiberationSerif-Regular.ttf dist/font.ttf
+	cp /usr/share/fonts/google-noto-sans-jp-fonts/NotoSansJP-Regular.otf dist/font-ja.otf   # Noto Sans JP (SIL OFL)
 '
 ls -la "$OUT/dist"

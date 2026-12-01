@@ -433,7 +433,8 @@ function _n(single, plural, n, domain = "default") { return __(n == 1 ? single :
 function removeAllMO() { (Dictionary.clear incontextof tvp3dvnI18n)(); }
 function tvp3dvnPoString(line)
 {
-	var a = line.indexOf('"'), b = line.lastIndexOf('"');
+	var a = line.indexOf('"'), b = line.length - 1;
+	while(b > a && line[b] != '"') b--;
 	if(a < 0 || b <= a) return "";
 	var s = line.substr(a + 1, b - a - 1), out = "";
 	for(var i = 0; i < s.length; i++)

@@ -158,7 +158,10 @@ typedef enum {
 } Wait;
 
 static float lower_h(void);
-#define SELECT_EXIT_Y (lower_h() - 40.0f)   /* the game list's Exit button */
+/* A phone upright: the bottom buttons (Exit, Game list, Close, Back) lifted off the screen's
+   bottom edge, nearer the thumb and the choices above them */
+#define TALL_LIFT (lower_h() > 240.0f ? lower_h() * 0.07f : 0.0f)
+#define SELECT_EXIT_Y (lower_h() - 40.0f - TALL_LIFT)   /* the game list's Exit button */
 /* Android: a TV remote has only the D-pad, A and Back, and START never quits there, so the
    D-pad also stops on every list's bottom button (VN_DPAD_EXTRA_BUTTON, as on the PSP): the
    game list's Exit was out of reach otherwise. Exit asks for a second press, and Back on the
@@ -4514,7 +4517,7 @@ static void draw_game_menu(void)
 static int option_rows(void);
 static int option_visible(void)
 {
-	int fit = (int)((lower_h() - 36.0f - 8.0f - 34.0f + 5.0f) / 35.0f);   /* as LIST_EXTRA_Y */
+	int fit = (int)((lower_h() - 36.0f - TALL_LIFT - 8.0f - 34.0f + 5.0f) / 35.0f);   /* as LIST_EXTRA_Y */
 	if (fit > option_rows()) fit = option_rows();
 	return fit < 6 ? 6 : fit;
 }
@@ -5466,7 +5469,7 @@ static void draw_quit_confirm(void)
 
 /* Menus as touch buttons on the bottom screen (title menu, in-game menu): `count` item
    rows under a header, plus one `extra` button (Game list / Close) at the bottom edge. */
-#define LIST_EXTRA_Y (lower_h() - 36.0f)
+#define LIST_EXTRA_Y (lower_h() - 36.0f - TALL_LIFT)
 
 /* With VN_DPAD_EXTRA_BUTTON (PSP: no touch screen) the D-pad also stops on a list's bottom
    button (Back, Close, Game list, Exit) and A presses it. A flag rather than a cursor value,
@@ -5554,12 +5557,12 @@ static int list_extra_chosen(u32 down)
 	return 0;
 }
 /* A phone upright: where a menu's block of choices ends. Not at the screen's bottom edge but about
-   three quarters down (still near the thumb), so its heading, drawn right above the choices,
+   two thirds down (still near the thumb), so its heading, drawn right above the choices,
    stays with them; a long menu takes the room down to the bottom button. `needed`: the block's
    height. */
 static float tall_block_bottom(float top, float needed, float bottom_limit)
 {
-	float bottom = lower_h() * 0.75f;
+	float bottom = lower_h() * 0.68f;
 	if (bottom < top + needed) bottom = top + needed;
 	return bottom > bottom_limit ? bottom_limit : bottom;
 }
@@ -5970,7 +5973,7 @@ static void endings_input(u32 down, u32 repeat)
 	if ((repeat & KEY_DDOWN) && ending_top < last_top) ++ending_top;
 	if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
-		if (touch.py >= LIST_EXTRA_Y) {
+		if (touch.py >= LIST_EXTRA_Y && touch.py < LIST_EXTRA_Y + 34.0f) {
 			close_panel();
 			return;
 		}
@@ -9908,7 +9911,7 @@ int main(int argc, char **argv)
 			if (down & KEY_TOUCH) {
 				touchPosition touch;
 				hidTouchRead(&touch);
-				if (touch.py >= SELECT_EXIT_Y) {
+				if (touch.py >= SELECT_EXIT_Y && touch.py < SELECT_EXIT_Y + 34.0f) {
 					start_requested = 1;   /* the Exit button */
 					down &= ~(u32)KEY_TOUCH;
 				}

@@ -23,24 +23,35 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Big buttons for touch screens in the black bars beside a KiriKiri game's picture
- * (KiriKiriActivity): a game made for a 1280x720 desktop window has buttons a few millimetres
- * tall on a phone. They send what the remote / controller mapping sends (KiriKiriInput):
+ * Big buttons for touch screens in the black bars beside the picture of a game in another
+ * engine (KiriKiriActivity, ONScripterActivity): a game made for a desktop window has buttons a
+ * few millimetres tall on a phone. They send what the remote / controller mapping sends, through
+ * the engine's Actions (KiriKiri: KiriKiriInput; ONScripter: ONScripterActivity's keys):
  *
- *   Skip     held: Ctrl while held (G-Senjou: skips, read text or not); tapped: Ctrl stays
+ *   Skip     held: Ctrl while held (G-Senjou, NScripter games: skips); tapped: Ctrl stays
  *            down (the button lit) until Skip is tapped again or the game is touched
- *   Auto     A (auto mode on / off)
- *   Log      mouse wheel up (opens the backlog; in it: one line back)
- *   Menu     Back (G-Senjou: Config; in a menu: back out; in a yes / no dialog: No)
- *   Q.Save   F4, Q.Load F5 (G-Senjou's default keys for quick save / load)
+ *   Auto     auto mode on / off
+ *   Log      the backlog (in it: further back)
+ *   Menu     as Back on a remote (G-Senjou: Config; NScripter: the right-click menu; in a menu:
+ *            back out; in a yes / no dialog: No)
+ *   Q.Save, Q.Load  (KiriKiri only: G-Senjou's F4 / F5)
  *   Quit     the game's quit question
  *
  * Shown only where the screen is wider than the game (phones; not on a 16:9 TV), clear of the
- * display cutout and the edge gestures (KiriKiriTouchLayout); dimmed while unused. Turned off,
- * forced on or rearranged by a line "touchbar ..." in the game's <name>.kirikiri.txt (or an
- * intent extra "touchbar", for tests), see KiriKiriTouchLayout.parseSetting.
+ * display cutout and the edge gestures (TouchBarLayout); dimmed while unused. Turned off,
+ * forced on or rearranged by a line "touchbar ..." in the game's settings file (<name>.kirikiri.txt,
+ * <name>.onscripter.txt; or an intent extra "touchbar", for tests), see TouchBarLayout.parseSetting.
  */
-final class KiriKiriTouchBar extends View {
+final class TouchBar extends View {
+
+    /** What the buttons do in an engine. */
+    interface Actions {
+        /** Skip held or latched: Ctrl down / up. */
+        void keyDown(int keyCode);
+        void keyUp(int keyCode);
+        /** A tap on the button `name` ("auto", "history", "menu", "qsave", "qload", "quit"). */
+        void button(String name);
+    }
 
     static final String EXTRA_TOUCHBAR = "touchbar";
 
@@ -48,8 +59,8 @@ final class KiriKiriTouchBar extends View {
     private static final long DIM_AFTER_MS = 4000;
     private static final float BRIGHT = 0.9f, DIM = 0.35f;
 
-    private final KiriKiriInput input;
-    private final KiriKiriTouchLayout.Setting setting;
+    private final Actions input;
+    private final TouchBarLayout.Setting setting;
     private final String[] names;       // left buttons, then right
     private final float density;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -58,7 +69,7 @@ final class KiriKiriTouchBar extends View {
 
     private float gameAspect = 16f / 9f;
     private int[] cutout = new int[4], gestures = new int[4];
-    private KiriKiriTouchLayout.Result layout;
+    private TouchBarLayout.Result layout;
 
     // the finger on the bar (one at a time)
     private boolean tracking, holding;
@@ -77,24 +88,26 @@ final class KiriKiriTouchBar extends View {
     }
     private final Runnable dim = () -> animate().alpha(DIM).setDuration(600);
 
-    /** The bar for this game, added over the activity's views; null when turned off. */
-    static KiriKiriTouchBar attach(Activity activity, KiriKiriInput input, String game) {
+    /** The bar for this game, added over the activity's views; null when turned off.
+     * `settings`: the game's settings file's suffix (".kirikiri.txt"); `defaults`: its buttons
+     * when the file names none ("left ... | right ..."). */
+    static TouchBar attach(Activity activity, Actions input, String game, String settings, String defaults) {
         String value = activity.getIntent().getStringExtra(EXTRA_TOUCHBAR);
-        if (value == null) value = settingLine(game, "touchbar");
-        KiriKiriTouchLayout.Setting setting = KiriKiriTouchLayout.parseSetting(value);
+        if (value == null) value = settingLine(game, settings, "touchbar");
+        TouchBarLayout.Setting setting = TouchBarLayout.parseSetting(value, defaults);
         if (setting.mode.equals("off")) return null;
         // TVs (no touch screen) have the remote / controller mapping instead
         if (!setting.mode.equals("on")
                 && !activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) {
             return null;
         }
-        KiriKiriTouchBar bar = new KiriKiriTouchBar(activity, input, setting);
+        TouchBar bar = new TouchBar(activity, input, setting);
         activity.addContentView(bar, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         return bar;
     }
 
-    private KiriKiriTouchBar(Activity activity, KiriKiriInput input, KiriKiriTouchLayout.Setting setting) {
+    private TouchBar(Activity activity, Actions input, TouchBarLayout.Setting setting) {
         super(activity);
         this.input = input;
         this.setting = setting;
@@ -175,9 +188,9 @@ final class KiriKiriTouchBar extends View {
 
     private void relayout() {
         if (getWidth() == 0 || getHeight() == 0) return;
-        layout = KiriKiriTouchLayout.compute(getWidth(), getHeight(), gameAspect, cutout, gestures,
+        layout = TouchBarLayout.compute(getWidth(), getHeight(), gameAspect, cutout, gestures,
                 density, setting.left.size(), setting.right.size(), setting.mode.equals("on"));
-        android.util.Log.i("3DVN", "KiriKiri touch bar: " + getWidth() + "x" + getHeight()
+        android.util.Log.i("3DVN", "touch bar: " + getWidth() + "x" + getHeight()
                 + " game " + layout.game + " left " + layout.leftArea + " right " + layout.rightArea);
         invalidate();
     }
@@ -235,18 +248,18 @@ final class KiriKiriTouchBar extends View {
 
     /** In a side area that has buttons (the whole bar beside the picture is the bar's). */
     private boolean onBar(float x, float y) {
-        KiriKiriTouchLayout.Result l = layout;
+        TouchBarLayout.Result l = layout;
         if (l == null || !l.visible()) return false;
         if (l.leftArea != null && x < Math.max(l.leftArea.right, l.game.left)) return true;
         return l.rightArea != null && x >= Math.min(l.rightArea.left, l.game.right);
     }
 
     private int buttonAt(float x, float y) {
-        KiriKiriTouchLayout.Result l = layout;
+        TouchBarLayout.Result l = layout;
         if (l == null) return -1;
         float grow = 4 * density;   // a little beyond the frame counts
         for (int i = 0; i < l.buttons.length; i++) {
-            KiriKiriTouchLayout.Box b = l.buttons[i];
+            TouchBarLayout.Box b = l.buttons[i];
             if (b != null && x >= b.left - grow && x < b.right + grow && y >= b.top - grow && y < b.bottom + grow) {
                 return i;
             }
@@ -264,13 +277,7 @@ final class KiriKiriTouchBar extends View {
                     input.keyDown(KeyEvent.KEYCODE_CTRL_LEFT);
                 }
                 break;
-            case "auto": input.pressKey(KeyEvent.KEYCODE_A); break;
-            case "history": input.wheel(true); break;
-            case "menu": input.menu(); break;   // as Back on a remote
-            case "qsave": input.pressKey(KeyEvent.KEYCODE_F4); break;
-            case "qload": input.pressKey(KeyEvent.KEYCODE_F5); break;
-            case "quit": input.quit(); break;
-            default: break;
+            default: input.button(name); break;
         }
     }
 
@@ -305,11 +312,11 @@ final class KiriKiriTouchBar extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        KiriKiriTouchLayout.Result l = layout;
+        TouchBarLayout.Result l = layout;
         if (l == null || !l.visible()) return;
         float radius = 10 * density;
         for (int i = 0; i < l.buttons.length; i++) {
-            KiriKiriTouchLayout.Box b = l.buttons[i];
+            TouchBarLayout.Box b = l.buttons[i];
             if (b == null) continue;
             RectF r = new RectF(b.left, b.top, b.right, b.bottom);
             r.inset(frame.getStrokeWidth() / 2, frame.getStrokeWidth() / 2);
@@ -412,14 +419,15 @@ final class KiriKiriTouchBar extends View {
 
     // ----------------------------------------------------------------------------- setting --
 
-    /** The value of a line "<key> <value>" in the game's <name>.kirikiri.txt (next to the game
-     * folder, as 3DVN reads it), or null. `game` is the folder, or its data.xp3 / .exe. */
-    static String settingLine(String game, String key) {
+    /** The value of a line "<key> <value>" in the game's <name><suffix> (<name>.kirikiri.txt next
+     * to the game folder, as 3DVN reads it), or null. `game` is the folder, or a file in it
+     * (KiriKiri's data.xp3 / .exe). */
+    static String settingLine(String game, String suffix, String key) {
         if (game == null) return null;
         File path = new File(game);
         File folder = path.isFile() ? path.getParentFile() : path;
         if (folder == null || folder.getParentFile() == null) return null;
-        File file = new File(folder.getParentFile(), folder.getName() + ".kirikiri.txt");
+        File file = new File(folder.getParentFile(), folder.getName() + suffix);
         if (!file.isFile()) return null;
         try (BufferedReader in = new BufferedReader(new InputStreamReader(
                 new FileInputStream(file), StandardCharsets.UTF_8))) {
@@ -433,7 +441,7 @@ final class KiriKiriTouchBar extends View {
                 if (word.equalsIgnoreCase(key)) return space < 0 ? "" : line.substring(space + 1).trim();
             }
         } catch (java.io.IOException failed) {
-            android.util.Log.w("3DVN", "KiriKiri: cannot read " + file, failed);
+            android.util.Log.w("3DVN", "cannot read " + file, failed);
         }
         return null;
     }

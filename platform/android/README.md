@@ -32,6 +32,11 @@ The app keeps everything in its own folder, which a PC sees over USB:
 With adb: `adb push games/mygame /sdcard/Android/data/io.github.davidgith1.threedvn/files/3dvn/games/`.
 Start the app once first, so the folder exists.
 
+NScripter games (e.g. Tsukihime) play unconverted in the ONScripter engine (its own process;
+[../onscripter/README.md](../onscripter/README.md), "Android"): their folders go in
+`3dvn/games/` or `Android/data/io.github.davidgith1.threedvn/files/onscripter/` (also on a
+drive), with an optional `<name>.onscripter.txt` next to them.
+
 ## Layouts
 
 Turn the phone to change the layout (it follows the phone's auto-rotate setting):

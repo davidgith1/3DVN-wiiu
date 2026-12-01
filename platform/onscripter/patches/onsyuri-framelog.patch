@@ -1,0 +1,45 @@
+--- a/src/onsyuri/ONScripter.cpp
++++ b/src/onsyuri/ONScripter.cpp
+@@ -881,8 +881,32 @@
+     if ( clear_dirty_flag ) dirty_rect.clear();
+ }
+ 
++// 3DVN: ONSYURI_FRAMELOG set: every 2 s, the frames shown and the time spent drawing them
++// (refresh + texture upload, before SDL_RenderPresent) and in SDL_RenderPresent.
++static void frameLog3dvn(Uint64 start, Uint64 presented, Uint64 done)
++{
++    static int on = -1;
++    if (on < 0) on = SDL_getenv("ONSYURI_FRAMELOG") != NULL;
++    if (!on) return;
++    static Uint64 since = 0, drawing = 0, presenting = 0, worst = 0;
++    static int frames = 0;
++    const double f = (double)SDL_GetPerformanceFrequency();
++    if (!since) since = start;
++    drawing += presented - start;
++    presenting += done - presented;
++    if (done - start > worst) worst = done - start;
++    frames++;
++    if (done - since >= 2 * f){
++        utils::printInfo("3dvn frames: %d in %.1f s, draw avg %.1f ms, present avg %.1f ms, worst %.1f ms\n",
++                         frames, (done - since) / f, drawing * 1000.0 / f / frames,
++                         presenting * 1000.0 / f / frames, worst * 1000.0 / f);
++        since = done; drawing = presenting = worst = 0; frames = 0;
++    }
++}
++
+ void ONScripter::flushDirect( SDL_Rect &rect, int refresh_mode )
+ {
++    Uint64 frame_start3dvn = SDL_GetPerformanceCounter(); // 3DVN: frame log
+     // printf("## flushDirect mode%d, %d %d %d %d\n", refresh_mode, rect.x, rect.y, rect.w, rect.h );
+     
+     SDL_Rect dst_rect = rect;
+@@ -931,7 +955,9 @@
+         SDL_RenderCopy(renderer, texture, NULL, &render_view_rect);
+     }
+ #endif
++    Uint64 present_start3dvn = SDL_GetPerformanceCounter();
+     SDL_RenderPresent(renderer);
++    frameLog3dvn(frame_start3dvn, present_start3dvn, SDL_GetPerformanceCounter());
+ }
+ 
+ #ifdef USE_SMPEG

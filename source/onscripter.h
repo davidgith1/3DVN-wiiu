@@ -1,13 +1,15 @@
-/* NScripter / ONScripter games next to 3DVN's own (PC; Android to come): finding them in the
-   games folders, starting the ONScripter engine (ONScripter-Yuri, platform/onscripter/) on one
-   as a separate program, and reading the global variables of its gloval.sav (endings). */
+/* NScripter / ONScripter games next to 3DVN's own (PC, Android): finding them in the games
+   folders, starting the ONScripter engine (ONScripter-Yuri, platform/onscripter/) on one as a
+   separate program (Android: ONScripterActivity, a process of its own), and reading the global
+   variables of its gloval.sav (endings). */
 #ifndef ONSCRIPTER_H
 #define ONSCRIPTER_H
 
 #include <stddef.h>
 
-/* Starting the engine: Linux / BSD / macOS PCs (a child process). Reading saves: everywhere. */
-#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__) && !defined(_WIN32) && !defined(__ANDROID__)
+/* Starting the engine: Linux / BSD / macOS PCs (a child process) and Android (ONScripterActivity,
+   platform/android, started through ThreeDvnActivity.startONScripter). Reading saves: everywhere. */
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__) && !defined(_WIN32)
 #define VN_ONSCRIPTER 1
 #endif
 
@@ -21,7 +23,8 @@ int onscripter_is_english(const char *dir);
 
 /* Starts the engine on the game folder `dir` with its saves in `savedir` and extra options
    `args` (separated by spaces, may be empty). The engine is $VN_ONSCRIPTER, or onsyuri next
-   to this program (or in its onscripter/ folder). `font_choice`: NULL, "" or "game" (the game's
+   to this program (or in its onscripter/ folder); on Android libonsyuri.so in the app, its
+   fonts/ folder the app's internal files/onscripter/fonts (from the APK). `font_choice`: NULL, "" or "game" (the game's
    own default.ttf, else the engine's), "smooth" (ONSCRIPTER_SMOOTH_FONT in the engine's fonts/
    folder: anti-aliased, the same character cells; platform/onscripter/make_font.py) or a font
    file; an --font in `args` wins. Returns 1 when it started; else 0 and a reason. */

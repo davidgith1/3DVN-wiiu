@@ -330,38 +330,88 @@ What is Tsukihime-specific: the map (it comes from Tsukihime's converter, as G-S
 from its own), the endings' variables. General for NScripter games: (a) sync, Import, endings by
 variable, `--english`, word wrap, `--render-scale`.
 
-## Design: Android
+## Android (branch `onscripter-android`)
 
-As `libkrkr.so` (platform/android): the engine as a second native library in the 3DVN app, on
-the app's SDL2 / SDL2_ttf, in an activity of its own in its own process.
+The engine is `libonsyuri.so` in the 3DVN app, on the app's own SDL2 / SDL2_ttf (no second
+SDL), loaded only by **ONScripterActivity** in a process of its own (`:onscripter`), as
+`libkrkr.so` in `:kirikiri`. 3DVN's code never links or loads it (GPL: see Licence above);
+the activity is started by an Intent with the engine's command line.
 
-- **Build**: `build_linux.sh --sources` (pinned, patched sources; its `thirdparty/port` holds the
-  library sources once fetched), then the app's `app/jni/CMakeLists.txt` adds, when present:
-  SDL2_image, SDL2_mixer (stb_vorbis, minimp3; no Opus / FLAC / MOD), Lua, libjpeg, bzip2 and
-  `onsyuri` as `libonsyuri.so`, with `ANDROID USE_GLES USE_LUA ENABLE_1BYTE_CHAR
-  SDL_JAVA_PACKAGE_PATH=io_github_davidgith1_threedvn` (Yuri's `src/onsyuri_android/app/cpp/
-  CMakeLists.txt` lists the files and flags; its SDL2 2.26.3 is replaced by the app's SDL2).
-  About 3-4 MB per ABI.
-- **ONScripterActivity** (`:onscripter` process): an `SDLActivity` loading `SDL2`, `SDL2_ttf`,
-  `lua`, `jpeg`, `bz2`, `onsyuri`; `getArguments()` = `--root <game> --save-dir
-  <3dvn/saves/onscripter/<name>> --enc:sjis [--english] --render-scale N <args>`; the callbacks
-  Yuri's native code calls on its Java class (`playVideo`, `getFD`, `mkdir`: SAF helpers, not
-  needed for the app's own folders: plain files). Started from the game list through JNI
-  (`ThreeDvnActivity.startONScripter`, `onscripterRunning`, as `startKiriKiri`); games from the
-  app's `onscripter/` or `3dvn/games/` folders (USB drives: each drive's app folder).
-  NScripter games are a few archives, no listing problem as KiriKiri's 23,000 loose files.
-- **Controls**: done in the engine (Controls, above): the remote's keys and a gamepad reach
-  `libonsyuri.so` through SDL as they are, so ONScripterActivity must **not** route them through
-  `KiriKiriInput` (which turns them into KAG's keys) and needs no key code of its own. To check
-  there: that SDLActivity hands the Shield controller's D-pad (a hat) to SDL's game controller
-  (KiriKiri had to map the hat itself because SDL opened no controllers there; ONScripter opens
-  them), that held Back arrives as AC_BACK down ... up (Android 13+'s back *gesture* is a
-  callback: a short Back only), and the media keys of the Shield remote. Touch: Yuri's own
-  (a tap is a click, a long press 1.2 s or three fingers the menu, four fingers skip, a swipe
-  the lookback). Phones: Tsukihime is 4:3, so the side bars are wide: the KiriKiri touch bar
-  (`KiriKiriTouchBar`) with these keys (Skip = Ctrl held / `s`, Auto = `a`, Log = wheel up,
-  Menu = right click, Quit = the quit question; quick save / load have no keys in NScripter:
-  the menu's Save / Load).
-- **Resolution**: `--render-scale` = the largest whole multiple of 480 that fits the screen's
-  height (1080p: 2, 4K: 4, capped at 3 until measured), then the window scaled to fit.
-- First steps: the emulator (own AVD), then measure on a Shield (render-scale 2 vs 3).
+- **Build**: `platform/onscripter/build_linux.sh --sources` (pinned, patched sources in
+  `build-onscripter/onsyuri`, with its `thirdparty/port` libraries), then `./gradlew
+  assembleDebug` in `platform/android` builds, when those sources are there,
+  `libonsyuri.so` (`USE_LUA USE_BUILTIN_LAYER_EFFECTS ENABLE_1BYTE_CHAR ANDROID USE_PARALLEL
+  USE_GLES UTF8_FILESYSTEM`, NEON blends on arm64, SSE2 on x86_64; Lua 5.4.4 and bzip2 linked
+  in) and `libSDL2_image.so` / `libSDL2_mixer.so` 2.6.3 (stb_image for JPEG / PNG; stb_vorbis,
+  dr_mp3, dr_flac, timidity, WAVE: nothing else fetched; libjpeg is not needed). arm64-v8a,
+  armeabi-v7a, x86_64. APK: +3.9 MB (libraries 2.3 MB for the three ABIs, the smooth font
+  1.6 MB); `assets/onscripter/` also holds `COPYING` (GPL-2.0) and `SOURCE.txt` (where the
+  corresponding source is).
+- `patches/onsyuri-android.patch`: Yuri's Android build reaches files through Java callbacks
+  (SAF) when `fopen` fails; 3DVN's games are plain folders, so without a Java object the
+  engine just reports the file missing (no callbacks, no Yuri Java code in the app). And
+  `exit()` ends the process at once (`_exit` after flushing): `exit()` from the engine's
+  thread while SDL's threads run crashed in static destructors.
+- `patches/onsyuri-framelog.patch`: `ONSYURI_FRAMELOG=1` logs, every 2 s, the frames shown and
+  the time spent drawing / in `SDL_RenderPresent` (logcat tag `## onsyuri`; also on PC).
+- **Games**: as on PC, any folder with an NScripter script in the app's `3dvn/games/` (internal
+  storage or a drive's `Android/data/io.github.davidgith1.threedvn/files/3dvn/games/`) or its
+  `onscripter/` folders (`Android/data/.../files/onscripter/`, internal and drives), with
+  `<name>.onscripter.txt`, `<name>.txt` (guide), `<name>.endings.txt` next to the folder.
+  Folders chosen in the folder picker cannot hold them (as KiriKiri games). The menu is the
+  PC's (`source/onscripter.c`): Play, Endings, Guide, Import saves. Saves go to the app's
+  internal `3dvn/saves/onscripter/<name>/`. A `converted <name>` whose conversion is not
+  there leaves out Endings (no list) and the Guide unless `<name>.txt` / `guide` is there.
+- **Start**: Play calls `ThreeDvnActivity.startONScripter(game, args)` through JNI (args one
+  per line, built as on PC: `--root`, `--save-dir`, `--enc:sjis`, `--english`, `--font`, the
+  `args` line); 3DVN waits (`onscripterRunning`: the `:onscripter` process alive) and is back
+  on the game's menu when the engine ends (the quit question's Yes, END GAME). On Android
+  the game's own `default.ttf` is passed as `--font` (the engine looks in the current folder,
+  `/`); `font smooth` is the APK's font, copied to the app's `files/onscripter/fonts/` on the
+  first Play.
+- **Resolution**: without `--render-scale` in `args` the activity adds `--render-scale N`
+  (the largest whole multiple of 480 that fits the screen's height, at most 3: 1080p 2,
+  1440p 3, 4K 3) and `--sharp-pixels`. A `--render-scale` in `args` (e.g. a PC settings file's
+  `args --render-scale 2 --width 1280 --height 960`) is kept as it is, without
+  `--sharp-pixels` unless given. `--width` / `--height` are always left out on Android: with
+  both the engine stretches the picture over the whole screen (`flushDirect`), without them
+  it fills the screen's height at 4:3 (1440x1080 on a 1080p TV), black bars beside.
+- **Controls**: no key code in the activity: SDL hands the remote's keys and a controller to
+  the engine, whose mapping is above (Controls). Only the Menu key (Android would open its own
+  menu) and Android 13+'s back gesture (a callback, no key: a short Back) are passed on. On
+  touch screens (`android.hardware.touchscreen`; not the Shield) the touch bar
+  (`TouchBar.java`, shared with KiriKiri) sits in the side bars: Quit, Log | Menu, Auto,
+  Skip (Quit = Back held 1 s: the quit question; Log = rewind: the lookback; Menu = Back:
+  the right-click menu; Auto = `a`; Skip = Ctrl, held or latched); `touchbar` in
+  `<name>.onscripter.txt` as for KiriKiri (`off`, `on`, the buttons). Touch on the picture is
+  Yuri's: a tap on a button highlights it, a second tap chooses it; a tap on text advances.
+- **By hand / tests**: `adb shell am start -n io.github.davidgith1.threedvn/.ONScripterActivity
+  --es game GAME_FOLDER [--es args 'LINES'] [--es env 'NAME=VALUE;...']` (game folders in the
+  app's folders only). `env` sets variables before SDL starts, e.g.
+  `SDL_AUDIODRIVER=disk;SDL_DISKAUDIOFILE=/data/data/io.github.davidgith1.threedvn/files/audio.raw`
+  (the sound as raw 44.1 kHz 16-bit stereo) or `ONSYURI_FRAMELOG=1`.
+
+Checked in the emulator (Android 14 x86_64 images: a 1920x1080 "TV" AVD and a 2400x1080 phone
+AVD; screenshots, `adb shell input keyevent`): the game list shows "Tsukihime (ONScripter)"
+from `onscripter/` and from `3dvn/games/` (the Shield's layout, with the PC's settings file);
+its menu (Play, Endings 0 / 9, Guide, Import saves: 10 files imported, dates kept); Play: the
+title screen, START GAME, Resume, the load menu with the imported saves, a save made by
+`onscripter-en` loaded, text pages in the smooth font (`"Wha…"`, `to——she`); DPAD_CENTER
+next line / choose, D-pad through menus and Yes / No, MEDIA_PLAY_PAUSE the AUTO badge,
+MEDIA_REWIND the lookback, BACK closes it / opens and closes the right-click menu, BACK held
+1.3 s (a real key hold) "Quit the game?" (`input keyevent --longpress` holds only ~0.5 s: a
+short Back, the menu), Yes returns to 3DVN's menu, Ctrl held the SKIP badge and skipping.
+Sound: with SDL's disk driver the engine wrote silence for the notices, then the title music
+(RMS ~1,200-6,000 of 32,767 from second 9). Phone: the touch bar beside the 4:3 picture,
+each button as above, taps advance the text and choose (two taps). The KiriKiri path:
+listed, its menu, Play starts `:kirikiri` and returns. Timing (indicative, emulator on a fast
+PC): `:onscripter` up and the engine's window 0.35 s after Play; Tsukihime's own logos then
+take ~8 s to the title. Frames over the logo / title fades: scale 2 (1280x960) draw 0.8 ms,
+scale 3 (1920x1440) 1.8 ms a frame (both at the display's 60 Hz), engine CPU ~35 % vs ~52 %,
+memory 160 vs 200 MB; first frame after a load 140-280 ms.
+
+To check on the Shield: the remote's keys arrive as above (centre = `SELECT`, Back held as
+AC_BACK down ... up, play / pause, rewind, fast-forward), the controller's D-pad (a hat:
+KiriKiri had to map it itself; SDL opens controllers here, "GameController found"), sound
+(real audio output), speed at render-scale 2 (1080p output) and 3 if the Shield outputs
+4K (`--es env ONSYURI_FRAMELOG=1`), that no touch bar shows, the game on the USB drive.

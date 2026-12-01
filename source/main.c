@@ -184,7 +184,7 @@ static unsigned char game_is_kirikiri[MAX_GAMES];
 static int kirikiri_game;      /* the chosen game is a KiriKiri game */
 static int kirikiri_playing;   /* the engine runs (3DVN's window is hidden meanwhile) */
 static char *kirikiri_system_save;   /* its system save (the "sf" flags) as text, or NULL */
-/* NScripter / ONScripter games (PC): a folder with an NScripter script (nscript.dat, 0.txt,
+/* NScripter / ONScripter games (PC, Android): a folder with an NScripter script (nscript.dat, 0.txt,
    ...), played in the ONScripter engine (a separate program, see onscripter.h), with 3DVN's
    menu as for KiriKiri games. games/<name>.onscripter.txt (optional): "title ...", "args ..."
    (engine options), "guide <name>", "converted <name>" (its 3DVN conversion: the guide and
@@ -2887,9 +2887,11 @@ static void play_onscripter(void)
 	audio_stop_music(0.0f);
 	audio_stop_sfx();
 	onscripter_playing = 1;
+#ifndef __ANDROID__   /* Android: the game's activity covers 3DVN's */
 	vn_hide_windows(1);
+#endif
 #else
-	snprintf(notice, sizeof(notice), "ONScripter games play on PC");
+	snprintf(notice, sizeof(notice), "ONScripter games play on PC and Android");
 #endif
 }
 
@@ -2903,7 +2905,7 @@ static int onscripter_wait(void)
 		return 1;
 	}
 	onscripter_playing = 0;
-#ifdef VN_ONSCRIPTER
+#if defined(VN_ONSCRIPTER) && !defined(__ANDROID__)
 	vn_hide_windows(0);
 #endif
 	onscripter_load_globals();   /* endings seen meanwhile */

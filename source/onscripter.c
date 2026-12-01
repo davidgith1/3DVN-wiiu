@@ -7,7 +7,11 @@
 #include <strings.h>
 #include <sys/stat.h>
 
-#ifdef VN_ONSCRIPTER
+#if defined(VN_ONSCRIPTER) && defined(__ANDROID__)
+#include <SDL.h>
+#include <jni.h>
+#include <unistd.h>
+#elif defined(VN_ONSCRIPTER)
 #include <errno.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -90,6 +94,83 @@ int onscripter_read_globals(const char *path, int border, int *values, int count
 }
 
 #ifdef VN_ONSCRIPTER
+#ifdef __ANDROID__
+/* Android: the engine is libonsyuri.so in ONScripterActivity, a process of its own, started by
+   the app's activity (ThreeDvnActivity.startONScripter / onscripterRunning, through JNI). Its
+   "folder" (fonts/) is files/onscripter in the app's internal storage, where the activity puts
+   the smooth font from the APK before starting the game. */
+static int launched;
+
+static int find_engine(char *out, size_t size, char *folder, size_t folder_size)
+{
+	const char *files = SDL_AndroidGetInternalStoragePath();
+	if (files == NULL) return 0;
+	snprintf(out, size, "libonsyuri.so");
+	snprintf(folder, folder_size, "%s/onscripter", files);
+	return 1;
+}
+
+/* Hands the engine's arguments (one per line) to ThreeDvnActivity.startONScripter. */
+static int start_engine(const char *root, char *const *argv, char *error, size_t error_size)
+{
+	static char lines[8192];
+	size_t used = 0;
+	lines[0] = '\0';
+	for (int i = 1; argv[i] != NULL; ++i) {   /* argv[0]: the engine */
+		int n = snprintf(lines + used, sizeof(lines) - used, "%s%s", i > 1 ? "\n" : "", argv[i]);
+		if (n < 0 || (size_t)n >= sizeof(lines) - used) break;
+		used += (size_t)n;
+	}
+	JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+	jobject activity = (jobject)SDL_AndroidGetActivity();
+	if (env == NULL || activity == NULL) {
+		snprintf(error, error_size, "cannot start the ONScripter engine here");
+		return 0;
+	}
+	jclass type = (*env)->GetObjectClass(env, activity);
+	jmethodID start = (*env)->GetMethodID(env, type, "startONScripter",
+		"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+	jstring failed = NULL;
+	if (start != NULL) {
+		jstring g = (*env)->NewStringUTF(env, root), a = (*env)->NewStringUTF(env, lines);
+		failed = (jstring)(*env)->CallObjectMethod(env, activity, start, g, a);
+		(*env)->DeleteLocalRef(env, g);
+		(*env)->DeleteLocalRef(env, a);
+	}
+	int ok = start != NULL && !(*env)->ExceptionCheck(env) && failed == NULL;
+	(*env)->ExceptionClear(env);
+	if (!ok) {
+		const char *why = failed != NULL ? (*env)->GetStringUTFChars(env, failed, NULL) : NULL;
+		snprintf(error, error_size, "%s", why != NULL ? why : "cannot start the ONScripter engine");
+		if (why != NULL) (*env)->ReleaseStringUTFChars(env, failed, why);
+	}
+	if (failed != NULL) (*env)->DeleteLocalRef(env, failed);
+	(*env)->DeleteLocalRef(env, type);
+	(*env)->DeleteLocalRef(env, activity);
+	launched = ok;
+	return ok;
+}
+
+int onscripter_running(int *status)
+{
+	if (!launched) return 0;
+	JNIEnv *env = (JNIEnv *)SDL_AndroidGetJNIEnv();
+	jobject activity = (jobject)SDL_AndroidGetActivity();
+	int running = 0;
+	if (env != NULL && activity != NULL) {
+		jclass type = (*env)->GetObjectClass(env, activity);
+		jmethodID check = (*env)->GetMethodID(env, type, "onscripterRunning", "()Z");
+		running = check != NULL && (*env)->CallBooleanMethod(env, activity, check);
+		(*env)->ExceptionClear(env);
+		(*env)->DeleteLocalRef(env, type);
+		(*env)->DeleteLocalRef(env, activity);
+	}
+	if (running) return 1;
+	launched = 0;
+	if (status != NULL) *status = 0;
+	return 0;
+}
+#else
 static pid_t child = -1;
 
 /* The engine: $VN_ONSCRIPTER, else onsyuri next to this program or in its onscripter/ folder.
@@ -117,11 +198,41 @@ static int find_engine(char *out, size_t size, char *folder, size_t folder_size)
 	return access(out, X_OK) == 0;
 }
 
+/* Starts the engine as a child process in the game's folder. */
+static int start_engine(const char *root, char *const *argv, char *error, size_t error_size)
+{
+	fflush(NULL);
+	pid_t pid = fork();
+	if (pid < 0) {
+		snprintf(error, error_size, "could not start the ONScripter engine: %s", strerror(errno));
+		return 0;
+	}
+	if (pid == 0) {
+		if (chdir(root) != 0) _exit(126);   /* the game's own default.ttf, as on Windows */
+		execv(argv[0], argv);
+		_exit(127);
+	}
+	child = pid;
+	return 1;
+}
+
+int onscripter_running(int *status)
+{
+	if (child <= 0) return 0;
+	int result = 0;
+	pid_t done = waitpid(child, &result, WNOHANG);
+	if (done == 0) return 1;
+	child = -1;
+	if (status != NULL) *status = WIFEXITED(result) ? WEXITSTATUS(result) : -1;
+	return 0;
+}
+#endif
+
 int onscripter_launch(const char *dir, const char *savedir, const char *args, const char *font_choice,
                       char *error, size_t error_size)
 {
 	char engine[600], engine_dir[600];
-	if (child > 0) {
+	if (onscripter_running(NULL)) {
 		snprintf(error, error_size, "the ONScripter engine is already running");
 		return 0;
 	}
@@ -141,10 +252,14 @@ int onscripter_launch(const char *dir, const char *savedir, const char *args, co
 	if (has_font) {
 	} else if (font_choice != NULL && strcmp(font_choice, "smooth") == 0) {
 		snprintf(path, sizeof(path), "%s/fonts/" ONSCRIPTER_SMOOTH_FONT, engine_dir);
+#ifdef __ANDROID__   /* put there by ThreeDvnActivity.startONScripter (it checks) */
+		snprintf(font, sizeof(font), "%s", path);
+#else
 		if (realpath(path, font) == NULL || !is_file(font)) {   /* absolute: the engine runs in the game's folder */
 			snprintf(error, error_size, "font smooth: %.100s not found", path);
 			return 0;
 		}
+#endif
 	} else if (font_choice != NULL && font_choice[0] != '\0' && strcmp(font_choice, "game") != 0) {
 		if (realpath(font_choice, font) == NULL || !is_file(font)) {
 			snprintf(error, error_size, "font %.100s not found", font_choice);
@@ -153,6 +268,10 @@ int onscripter_launch(const char *dir, const char *savedir, const char *args, co
 	} else if (!is_file(own)) {   /* the game has no font of its own: the engine's */
 		snprintf(font, sizeof(font), "%s/default.ttf", engine_dir);
 		if (!is_file(font)) font[0] = '\0';
+#ifdef __ANDROID__
+	} else {   /* the engine looks for default.ttf in the current folder, not the game's */
+		snprintf(font, sizeof(font), "%s", own);
+#endif
 	}
 	char *argv[32];
 	int argc = 0;
@@ -171,37 +290,14 @@ int onscripter_launch(const char *dir, const char *savedir, const char *args, co
 		argv[argc++] = word;
 	}
 	argv[argc] = NULL;
-	fflush(NULL);
-	pid_t pid = fork();
-	if (pid < 0) {
-		snprintf(error, error_size, "could not start the ONScripter engine: %s", strerror(errno));
-		return 0;
-	}
-	if (pid == 0) {
-		if (chdir(root) != 0) _exit(126);   /* the game's own default.ttf, as on Windows */
-		execv(engine, argv);
-		_exit(127);
-	}
-	child = pid;
-	return 1;
-}
-
-int onscripter_running(int *status)
-{
-	if (child <= 0) return 0;
-	int result = 0;
-	pid_t done = waitpid(child, &result, WNOHANG);
-	if (done == 0) return 1;
-	child = -1;
-	if (status != NULL) *status = WIFEXITED(result) ? WEXITSTATUS(result) : -1;
-	return 0;
+	return start_engine(root, argv, error, error_size);
 }
 #else
 int onscripter_launch(const char *dir, const char *savedir, const char *args, const char *font_choice,
                       char *error, size_t error_size)
 {
 	(void)dir; (void)savedir; (void)args; (void)font_choice;
-	snprintf(error, error_size, "ONScripter games play on PC only (Android to come)");
+	snprintf(error, error_size, "ONScripter games play on PC and Android");
 	return 0;
 }
 

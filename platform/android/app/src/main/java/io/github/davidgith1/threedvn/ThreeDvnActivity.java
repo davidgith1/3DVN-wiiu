@@ -79,6 +79,9 @@ public class ThreeDvnActivity extends SDLActivity {
             if (kirikiriSeen && kirikiriStarted != 0 && hasWindowFocus() && kirikiriProcessAlive()) {
                 startActivity(new Intent(this, KiriKiriActivity.class));
             }
+            if (onscripterSeen && onscripterStarted != 0 && hasWindowFocus() && processAlive(":onscripter")) {
+                startActivity(new Intent(this, ONScripterActivity.class));
+            }
         }, 1500);
     }
 
@@ -122,20 +125,96 @@ public class ThreeDvnActivity extends SDLActivity {
     }
 
     private boolean kirikiriProcessAlive() {
+        return processAlive(":kirikiri");
+    }
+
+    /** Whether this app's process named "<app><suffix>" runs. */
+    private boolean processAlive(String suffix) {
         android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
         java.util.List<android.app.ActivityManager.RunningAppProcessInfo> processes =
                 manager != null ? manager.getRunningAppProcesses() : null;
         for (int i = 0; processes != null && i < processes.size(); ++i) {
-            if (processes.get(i).processName.endsWith(":kirikiri")) return true;
+            if (processes.get(i).processName.endsWith(suffix)) return true;
         }
         return false;
+    }
+
+    // ---- NScripter games (platform/onscripter), started from 3DVN's game list ----
+
+    private volatile long onscripterStarted;   // when Play started one (0: none playing)
+    private volatile boolean onscripterSeen;   // its process has been seen running
+
+    /** Called by the engine (source/onscripter.c, on its thread): ONScripterActivity on the
+     * game folder with the engine's arguments `args` (one per line). Returns null, or why it
+     * could not start. */
+    public String startONScripter(String game, String args) {
+        if (args.contains(ONSCRIPTER_FONT) && installONScripterFont() == null) {
+            return "font smooth: cannot copy " + ONSCRIPTER_FONT;
+        }
+        Intent intent = new Intent(this, ONScripterActivity.class)
+                .putExtra(ONScripterActivity.EXTRA_GAME, game)
+                .putExtra(ONScripterActivity.EXTRA_ARGS, args);
+        onscripterSeen = false;
+        onscripterStarted = android.os.SystemClock.uptimeMillis();
+        try {
+            startActivity(intent);
+        } catch (Exception failed) {
+            onscripterStarted = 0;
+            return "cannot start the ONScripter engine: " + failed.getMessage();
+        }
+        return null;
+    }
+
+    /** Called by the engine while an NScripter game plays: true until the game's process
+     * (":onscripter", which ends with the game) is gone. */
+    public boolean onscripterRunning() {
+        if (onscripterStarted == 0) return false;
+        if (processAlive(":onscripter")) {
+            onscripterSeen = true;
+            return true;
+        }
+        if (!onscripterSeen && android.os.SystemClock.uptimeMillis() - onscripterStarted < 15000) {
+            return true;   // still starting
+        }
+        onscripterStarted = 0;
+        return false;
+    }
+
+    /** The smooth font for NScripter games ("font smooth": M PLUS 1 Code made to fit Tsukihime's
+     * cells, SIL OFL; platform/onscripter/make_font.py), from the APK's assets/onscripter/fonts/
+     * to files/onscripter/fonts/, where source/onscripter.c names it (again when the APK's copy
+     * differs in size). Its path, or null if that fails. */
+    static final String ONSCRIPTER_FONT = "MPLUS1CodeNS-Regular.ttf";
+
+    private synchronized String installONScripterFont() {
+        final String asset = "onscripter/fonts/" + ONSCRIPTER_FONT;
+        File dir = new File(getFilesDir(), "onscripter/fonts");
+        File out = new File(dir, ONSCRIPTER_FONT);
+        try (android.content.res.AssetFileDescriptor fd = getAssets().openFd(asset)) {
+            if (out.isFile() && out.length() == fd.getLength()) return out.getAbsolutePath();
+        } catch (java.io.IOException compressed) {
+            if (out.isFile() && out.length() > 0) return out.getAbsolutePath();
+        }
+        dir.mkdirs();
+        File tmp = new File(dir, "font.tmp");
+        try (java.io.InputStream in = getAssets().open(asset);
+             java.io.OutputStream os = new java.io.FileOutputStream(tmp)) {
+            byte[] buf = new byte[65536];
+            for (int n; (n = in.read(buf)) > 0; ) os.write(buf, 0, n);
+        } catch (java.io.IOException failed) {
+            android.util.Log.w("3DVN", "ONScripter: cannot copy the smooth font", failed);
+            tmp.delete();
+            return null;
+        }
+        return tmp.renameTo(out) ? out.getAbsolutePath() : null;
     }
 
     /** VN_GAMES_DIRS: the game folders on removable drives, ";"-separated: the links to the
      * folders chosen in the folder picker (see linkPickedGames), then each drive's own app
      * folder (Android/data/<app>/files/3dvn/games, readable without any permission); then the
-     * kirikiri/ folders (KiriKiri games, internal storage and drives: Android/data/<app>/files/
-     * kirikiri), where KiriKiriActivity also takes games from. */
+     * kirikiri/ and onscripter/ folders (KiriKiri and NScripter games, internal storage and
+     * drives: Android/data/<app>/files/kirikiri, .../onscripter), where KiriKiriActivity and
+     * ONScripterActivity also take games from. */
     private void publishGameFolders() {
         StringBuilder dirs = new StringBuilder();
         File links = linkPickedGames();
@@ -150,6 +229,10 @@ public class ThreeDvnActivity extends SDLActivity {
         for (File appDir : appDirs) {
             File kirikiri = appDir != null ? new File(appDir, "kirikiri") : null;
             if (kirikiri != null && kirikiri.isDirectory()) append(dirs, kirikiri);
+        }
+        for (File appDir : appDirs) {
+            File onscripter = appDir != null ? new File(appDir, "onscripter") : null;
+            if (onscripter != null && onscripter.isDirectory()) append(dirs, onscripter);
         }
         SDLActivity.nativeSetenv("VN_GAMES_DIRS", dirs.toString());
     }

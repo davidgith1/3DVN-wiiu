@@ -1,7 +1,7 @@
 package io.github.davidgith1.threedvn;
 
 /**
- * Where KiriKiriTouchBar's buttons go (plain Java, no Android classes: checked on the PC too).
+ * Where TouchBar's buttons go (plain Java, no Android classes: checked on the PC too).
  *
  * The engine draws the game letterboxed in the middle of the screen (SDL's logical size): on a
  * screen wider than the game (a 20:9 phone and a 16:9 game) black bars are left and right. The
@@ -10,7 +10,7 @@ package io.github.davidgith1.threedvn;
  * buttons hands them to the other side; with neither, there is no bar (unless forced: then the
  * columns lie over the picture's edges).
  */
-final class KiriKiriTouchLayout {
+final class TouchBarLayout {
 
     /** Sizes in dp (multiplied by the screen's density). */
     static final float MIN_WIDTH_DP = 36;       // narrower than this: no buttons on that side
@@ -158,6 +158,13 @@ final class KiriKiriTouchLayout {
      * buttons are shared out, the first half left. Unknown words are ignored.
      */
     static Setting parseSetting(String value) {
+        return parseSetting(value, null);
+    }
+
+    /** As parseSetting(value), with the engine's own buttons when the value names none
+     * (`defaults`: "left ... | right ...", as a setting line; null: KiriKiri's DEFAULT_LEFT /
+     * DEFAULT_RIGHT). */
+    static Setting parseSetting(String value, String defaults) {
         Setting setting = new Setting();
         java.util.List<String> left = new java.util.ArrayList<>(), right = new java.util.ArrayList<>();
         boolean bar = false;
@@ -178,8 +185,14 @@ final class KiriKiriTouchLayout {
             }
         }
         if (left.isEmpty() && right.isEmpty()) {
-            left.addAll(java.util.Arrays.asList(DEFAULT_LEFT.split(" ")));
-            right.addAll(java.util.Arrays.asList(DEFAULT_RIGHT.split(" ")));
+            if (defaults == null) {
+                left.addAll(java.util.Arrays.asList(DEFAULT_LEFT.split(" ")));
+                right.addAll(java.util.Arrays.asList(DEFAULT_RIGHT.split(" ")));
+            } else {
+                Setting fallback = parseSetting(defaults, null);
+                left.addAll(fallback.left);
+                right.addAll(fallback.right);
+            }
         } else if (!bar) {   // no "|": first half left, the rest right
             int half = (left.size() + 1) / 2;
             right.addAll(left.subList(half, left.size()));

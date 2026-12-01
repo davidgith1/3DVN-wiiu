@@ -1055,7 +1055,7 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 			for (tTJSNI_BaseLayer *c = l; c; c = c->Parent)
 			{
 				if (!c->Visible) { ok = false; note(l, c == l ? "hidden" : "parent hidden"); break; }
-				if (c->GetCacheEnabled()) { ok = false; note(l, "cached"); break; }
+				if (c->GetCacheEnabled()) { ok = false; note(l, c == l ? "cached" : c->InTransition ? "parent cached (transition)" : "parent cached"); break; }
 				if (c == p) break;
 				if (!TypeOk(c->DisplayType)) { ok = false; note(l, "layer type"); break; }
 				opa = opa * c->Opacity / 255;
@@ -1346,6 +1346,17 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 			W = new tTVPBaseBitmap(lw, lh, 32);
 		}
 		swapIn(Rcov, true);
+		// The text layers (and their parents) composed at full opacity here: a text layer fading by
+		// its own opacity (G-Senjou's music title fades in and out) let what is under it into its
+		// marker, which then counted as covered: its text was shown as the game's (scaled) for the
+		// fade, and the text changed shape and place when the fade began. The overlay is drawn at
+		// the layers' opacity anyway; what is above them still covers. (Set without Update: put
+		// back right after; nothing else reads it in between.)
+		std::vector<std::pair<tTJSNI_BaseLayer *, tjs_int>> opas;
+		for (size_t i = 0; i < shown.size(); i++)
+			for (tTJSNI_BaseLayer *c = shown[i].layer; c && c != primary; c = c->Parent)
+				if (c->Opacity != 255) { opas.push_back(std::make_pair(c, c->Opacity)); c->Opacity = 255; }
+		auto opasBack = [&]() { for (size_t i = opas.size(); i-- > 0; ) opas[i].first->Opacity = opas[i].second; };
 		try
 		{
 			tGDrawable d(W);
@@ -1355,9 +1366,11 @@ bool tTVP3dvnHires::Impl::Present(SDL_Renderer *ren, SDL_Texture *tex, SDL_Surfa
 		}
 		catch (...)
 		{
+			opasBack();
 			swapOut();
 			throw;
 		}
+		opasBack();
 		swapOut();
 		tjs_int uw0 = U.get_width();
 		// (a pixel that is a marker colour exactly is that layer's, unless an earlier marker is near

@@ -39,9 +39,9 @@ Checked: `--only g01` (which reaches all 83 chapters) from the install folder wr
 same files, byte for byte, as from `steam-work` unpacked by `extract_steam.py` (scripts,
 pictures, `hd/`, voices and sounds, `conversion-report.txt`; `diff -r`: no difference).
 Time on a Ryzen 7700X: 16m52s from the install folder (the TLG pictures are decoded one
-after the other while converting), against 7m59s from `steam-work` plus the unpacking by
-`extract_steam.py`, which also decodes every picture (in parallel) and writes the unpacked
-copy (several GB) first. `tests/test_xp3.py` checks the reader and `ArchiveFiles` on a small
+after the other while converting), against 7m59s from `steam-work` plus 4m02s for
+`extract_steam.py` to unpack it first (decoding every picture in parallel, 3.4 GB written):
+about 12 minutes and 3.4 GB of disk the other way. `tests/test_xp3.py` checks the reader and `ArchiveFiles` on a small
 game folder it builds.
 
 Useful options:

@@ -151,8 +151,10 @@ public class ONScripterActivity extends SDLActivity {
         if (!scale) {
             args.add("--render-scale");
             args.add(String.valueOf(renderScale()));
-            if (!args.contains("--sharp-pixels")) args.add("--sharp-pixels");
         }
+        // sharp pixels also with a scale from the settings file: smooth enlargement lets the
+        // neighbouring cell of a button image bleed in (a thin line above Tsukihime's menu entries)
+        if (!args.contains("--sharp-pixels")) args.add("--sharp-pixels");
         android.util.Log.i("3DVN", "ONScripter: " + args);
         return args.toArray(new String[0]);
     }

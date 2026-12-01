@@ -537,6 +537,17 @@ it off, `KRKR_HIRES_DEBUG=1` logs per layer why its text is or isn't shown. As b
   the overlay only where it has text. `KRKR_HIRES_PROF=1` logs per-phase ms every 2 s (also with
   `-hirestext=no`); `KRKR_HIRES_DUMP` also checks each partial present against a whole one.
   Untracked: a change of the layers under the text wholly hidden under opaque text pixels.
+  Cheaper on ARM (branch `kirikiri-hiresarm`): the game's picture is compared with the last one
+  only in the window's changed rectangle (`krkrsdl2-upload.patch` hands it over), text layers not
+  shown are verified only when shown again (a hidden history page's text box was compared every
+  present), G is redone and uploaded only where text is or was covered (G-Senjou's music title
+  has a layer above it: all of U went up every frame), the masks / covered map are compared and
+  reset only where they can change. PC, C routines, 2x, perf over 100 s of play: hi-res present
+  2.54 % -> 1.54 % of the process (memcmp in it 0.79 -> 0.12 %), main thread 6.9 -> 6.0 %.
+- A text layer fading by its own opacity (G-Senjou's music title) stays hi-res: the covered-text
+  test composes the text layers' chains at full opacity (else the fade counted as covered and the
+  text switched to the game's scaled glyphs on the first fade frame). While the box slides in,
+  the scene's transition caches its parent: shown scaled then, hi-res from the end of the slide.
 - The overlay on the GPU (whole multiples: 2x, 3x; render targets and custom blend modes): each
   run's picture is a texture of its own, uploaded once (premultiplied); G has a texture of its own
   (the window's texture keeps the game's picture: nothing put back, nothing uploaded when nothing

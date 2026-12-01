@@ -33,6 +33,7 @@
 #include "kirikiri_bridge.h"
 #include "onscripter.h"
 #include "engine_saves.h"
+#include "onscripter_bridge.h"
 #ifdef VN_ONSCRIPTER
 #include <sys/time.h>
 #endif
@@ -5998,6 +5999,7 @@ static SyncItem sync_items[SYNC_ITEMS_MAX > SAVE_SLOTS + 1 ? SYNC_ITEMS_MAX : SA
 #define ESYNC_BRIDGE (-100)
 static int esync_import = -1, esync_import_count, esync_then_play;
 static char esync_imported[160];   /* what the import on Play did (play_engine) */
+static char esync_note[160];       /* the review's remark (why there is no 3DVN row) */
 static u32 esync_launch_at;        /* the engine's start, delayed for that notice (now_ms) */
 static void esync_launch(void);
 static void sync_start(int work, const char *message);
@@ -6054,6 +6056,7 @@ static void sync_save_config(void)
 
 static void sync_free_items(void)
 {
+	esync_note[0] = '\0';
 	for (int i = 0; i < sync_item_count; ++i) free(sync_items[i].remote);
 	memset(sync_items, 0, sizeof(sync_items));
 	sync_item_count = 0;
@@ -6580,10 +6583,12 @@ static TjsValue *ksync_parse(const unsigned char *data, size_t size)
 	return tree;
 }
 
-/* The game's conversion: its name and folder (or .3vp archive's folder), 1 if listed. */
+/* The game's conversion ("converted <name>" in its .kirikiri.txt / .onscripter.txt): its
+   name and folder (or .3vp archive's folder), 1 if listed. */
 static int bridge_converted(char *name, size_t name_size, char *dir, size_t dir_size)
 {
-	if (!kirikiri_setting(games_dir, game_name, "converted", name, name_size)) return 0;
+	if (!engine_setting(games_dir, game_name, kirikiri_game ? ".kirikiri.txt" : ".onscripter.txt", "converted", name,
+		name_size)) return 0;
 	for (int i = 0; i < game_count; ++i) {
 		if (!strcmp(game_names[i], name) && !game_is_kirikiri[i] && !game_is_onscripter[i]) {
 			snprintf(dir, dir_size, "%s/%s", game_bases[i], name);
@@ -7098,6 +7103,7 @@ static const EngineSaves kirikiri_saves = {
    (pictures and music seen) are merged both ways (engine_saves.h: never anything taken
    away); envdata (the engine's settings: window, volume) stays each device's own. */
 static char *osync_times;   /* the server's times.txt, from the scan */
+static void obridge_scan(FtpConn *ftp);
 
 static void onscripter_sync_scan(FtpConn *ftp)
 {
@@ -7130,6 +7136,7 @@ static void onscripter_sync_scan(FtpConn *ftp)
 		item->remote_time = engine_times_get(osync_times, name);
 	}
 	esync_compare(ftp);
+	obridge_scan(ftp);
 	esync_scan_done(ftp, "Merging the game's progress...");
 }
 
@@ -7163,18 +7170,10 @@ static int esync_merge(FtpConn *ftp, const char *name, unsigned char *(*merge)(c
 	return changed;
 }
 
-/* The ONScripter game's 3DVN conversion ("converted <name>" in its .onscripter.txt, listed
-   in the game list too): its name and folder (or .3vp archive's folder). 1 if there. */
+/* The ONScripter game's 3DVN conversion: bridge_converted. */
 static int onscripter_converted(char *name, size_t name_size, char *dir, size_t dir_size)
 {
-	if (!onscripter_setting(games_dir, game_name, "converted", name, name_size)) return 0;
-	for (int i = 0; i < game_count; ++i) {
-		if (!strcmp(game_names[i], name) && !game_is_kirikiri[i] && !game_is_onscripter[i]) {
-			snprintf(dir, dir_size, "%s/%s", game_bases[i], name);
-			return 1;
-		}
-	}
-	return 0;
+	return bridge_converted(name, name_size, dir, dir_size);
 }
 
 /* Endings and the other global flags shared with the 3DVN conversion (README "Save sync",
@@ -7275,10 +7274,251 @@ static int onscripter_share_progress(FtpConn *ftp, int *failed)
 	return count + changed;
 }
 
+/* ---- ONScripter <-> the 3DVN conversion (README "Save sync" (b); onscripter_bridge.c) ----
+   With "converted <name>" and the conversion's onscripter.map (import_tsukihime.py writes
+   it), the review has a 3DVN row, as KiriKiri's: the newest saveN.dat (here or on the
+   server) against the conversion's resume (here or on the server). ONScripter newer: the
+   resume is made from that save. 3DVN newer: a saveN.dat is made from the resume (the newest
+   saveN.dat as the template) in a free slot (the same one the next time), dated with the
+   resume's time; ONScripter's Load lists it. */
+
+/* The conversion's map and the game's script (nscript.dat decoded), if they belong
+   together; else NULL and why. */
+static OnsMap *obridge_map(const char *dir, char **script, size_t *script_size, char *why, size_t why_size)
+{
+	char *text = bridge_text(dir, "onscripter.map"), path[600];
+	OnsMap *map = text != NULL ? ons_map_parse(text) : NULL;
+	free(text);
+	if (map == NULL) {
+		snprintf(why, why_size, "the conversion has no onscripter.map (convert it again)");
+		return NULL;
+	}
+	size_t size = 0;
+	snprintf(path, sizeof(path), "%s/nscript.dat", game_dir);
+	unsigned char *data = kirikiri_read_file(path, &size);
+	if (data == NULL || (long)size != ons_map_script_size(map)) {
+		snprintf(why, why_size, data == NULL ? "no nscript.dat in the game" : "the conversion is of another nscript.dat");
+		free(data);
+		ons_map_free(map);
+		return NULL;
+	}
+	for (size_t i = 0; i < size; ++i) data[i] ^= 0x84;
+	*script = (char *)data;
+	*script_size = size;
+	return map;
+}
+
+static GsProgram *obridge_part(const char *part, void *context)
+{
+	return bridge_chapter((const char *)context, part);
+}
+
+/* The conversion's save fingerprint: main.3vs and its includes (as start_game counts them). */
+static unsigned obridge_hash;
+static char *obridge_hash_load(const char *name, void *context)
+{
+	char *text = bridge_load(name, context);
+	for (const char *p = text; p != NULL && *p; ++p) obridge_hash = (obridge_hash ^ (unsigned char)*p) * 16777619u;
+	return text;
+}
+
+static unsigned obridge_script_hash(const char *dir)
+{
+	char path[600], error[GS_TEXT_LEN];
+	struct stat info;
+	size_t size = 0;
+	snprintf(path, sizeof(path), "%s" PACK_SUFFIX, dir);
+	int packed = stat(path, &info) == 0 && pack_open(path, dir, stat(dir, &info) == 0 && S_ISDIR(info.st_mode));
+	snprintf(path, sizeof(path), "%s/" SCRIPT_FILE, dir);
+	unsigned char *source = read_file(path, &size);
+	obridge_hash = 2166136261u;
+	for (size_t i = 0; source != NULL && i < size; ++i) obridge_hash = (obridge_hash ^ source[i]) * 16777619u;
+	GsProgram *program_main = source != NULL ? gs_compile_ex((const char *)source, obridge_hash_load, (void *)dir, error, sizeof(error)) : NULL;
+	gs_free(program_main);
+	free(source);
+	if (packed) pack_close();
+	return obridge_hash;
+}
+
+/* The newest saveN.dat here: its name (and time); 0 if none. */
+static int obridge_newest(char *name, size_t size, long long *when)
+{
+	char folder[400], path[700];
+	onscripter_savedir(folder, sizeof(folder));
+	DIR *dir = opendir(folder);
+	struct dirent *entry;
+	long long best = -1;
+	while (dir != NULL && (entry = readdir(dir)) != NULL) {
+		if (nscripter_slot_number(entry->d_name) < 0) continue;
+		snprintf(path, sizeof(path), "%s/%s", folder, entry->d_name);
+		long long time = engine_file_time(path);
+		if (time > best) {
+			best = time;
+			snprintf(name, size, "%s", entry->d_name);
+		}
+	}
+	if (dir != NULL) closedir(dir);
+	if (when != NULL) *when = best;
+	return best >= 0;
+}
+
+/* The 3DVN row (after the slots were compared), or why there is none (esync_note). */
+static void obridge_scan(FtpConn *ftp)
+{
+	char name[64], dir[300], *script = NULL;
+	size_t script_size = 0;
+	esync_note[0] = '\0';
+	if (ftp == NULL || !bridge_converted(name, sizeof(name), dir, sizeof(dir))) return;
+	OnsMap *map = obridge_map(dir, &script, &script_size, esync_note, sizeof(esync_note));
+	if (map != NULL) bridge_scan(ftp);
+	ons_map_free(map);
+	free(script);
+}
+
+/* A whole 3DVN save file: the main block, then the loop block and the variables past it. */
+static int decode_save_file(const unsigned char *data, size_t size, SaveData *save)
+{
+	if (!save_decode(data, size, save)) return 0;
+	if (size <= SAVE_FILE_SIZE + 4) return 1;
+	const unsigned char *rest = data + SAVE_FILE_SIZE;
+	size_t loop = !memcmp(rest, "BGL1", 4) ? GS_BGLOOP_V1_SAVE_SIZE : !memcmp(rest, "BGL2", 4) ? GS_BGLOOP_SAVE_SIZE : 0;
+	if (loop == 0 || SAVE_FILE_SIZE + loop > size) return 1;
+	return save_decode_vars(rest + loop, size - SAVE_FILE_SIZE - loop, save) >= 0;
+}
+
+/* ONScripter -> 3DVN: the newest saveN.dat here as the conversion's resume (here and on the
+   server). 1 done; else 0 and why. */
+static int obridge_to_3dvn(FtpConn *ftp, char *why, size_t why_size)
+{
+	char name[64], dir[300], slot[64], path[600], *script = NULL;
+	size_t script_size = 0, size = 0;
+	long long when = 0;
+	if (!bridge_converted(name, sizeof(name), dir, sizeof(dir)) || !obridge_newest(slot, sizeof(slot), &when)) return 0;
+	OnsMap *map = obridge_map(dir, &script, &script_size, why, why_size);
+	if (map == NULL) return 0;
+	esync_local_path(slot, path, sizeof(path));
+	unsigned char *data = kirikiri_read_file(path, &size);
+	esync_local_path("gloval.sav", path, sizeof(path));
+	size_t globals_size = 0;
+	unsigned char *globals_data = kirikiri_read_file(path, &globals_size);
+	static int globals[ONSCRIPTER_GLOBALS];
+	int count = nscripter_globals_read(globals_data, globals_size, ONSCRIPTER_GLOBAL_BORDER, globals, ONSCRIPTER_GLOBALS);
+	if (count > ONSCRIPTER_GLOBALS) count = ONSCRIPTER_GLOBALS;
+	NscripterSave ns;
+	SaveData *save = calloc(1, sizeof(SaveData));
+	NvlPage *page = malloc(sizeof(NvlPage));
+	int ok = 0;
+	if (save == NULL || page == NULL) {
+		snprintf(why, why_size, "out of memory");
+	} else if (!nscripter_save_read(data, size, &ns)) {
+		snprintf(why, why_size, "%s can't be read", slot);
+	} else if (ons_to_3dvn(map, &ns, script, script_size, obridge_part, dir, globals, count > 0 ? count : 0,
+		obridge_script_hash(dir), when, save, page, why, why_size)) {
+		size_t total = 0;
+		unsigned char *encoded = ons_encode_3vsav(save, page, &total);
+		snprintf(path, sizeof(path), SAVES_DIR "/%s_resume" SAVE_EXT, name);
+		ok = encoded != NULL && write_local(path, encoded, total) == 0;
+		if (ok && ftp != NULL) {
+			snprintf(path, sizeof(path), "%s/saves", sync_folder);
+			ftp_mkdir(ftp, path);
+			snprintf(path, sizeof(path), "%s/saves/%s_resume" SAVE_EXT, sync_folder, name);
+			ok = ftp_put(ftp, path, encoded, total) == 0;
+		}
+		if (!ok) snprintf(why, why_size, "could not write the 3DVN resume");
+		vn_log("bridge: %s line %d -> %s pc %d \"%.40s\"", slot, ns.line + 1, gs_variable_text(&save->state, "_script"),
+			save->state.pc, save->event.text);
+		free(encoded);
+	}
+	free(page);
+	free(save);
+	free(globals_data);
+	free(data);
+	free(script);
+	ons_map_free(map);
+	return ok;
+}
+
+/* The game's save slots (NScripter's savenumber, default 9). */
+static int obridge_slots(const char *script)
+{
+	const char *at = script != NULL ? strstr(script, "savenumber ") : NULL;
+	int count = at != NULL ? atoi(at + 11) : 0;
+	return count > 0 && count <= 99 ? count : 9;
+}
+
+/* 3DVN -> ONScripter: a saveN.dat from the conversion's resume (data), dated `when`, here;
+   *slot its file name. 1 done; else 0 and why. */
+static int obridge_from_3dvn(const unsigned char *data, size_t data_size, long long when, char *slot, size_t slot_size,
+	char *why, size_t why_size)
+{
+	char name[64], dir[300], newest[64], path[600], *script = NULL;
+	size_t script_size = 0, template_size = 0;
+	if (!bridge_converted(name, sizeof(name), dir, sizeof(dir))) return 0;
+	if (!obridge_newest(newest, sizeof(newest), NULL)) {
+		snprintf(why, why_size, "no ONScripter save to start from yet (save once in the game)");
+		return 0;
+	}
+	OnsMap *map = obridge_map(dir, &script, &script_size, why, why_size);
+	if (map == NULL) return 0;
+	esync_local_path(newest, path, sizeof(path));
+	unsigned char *template_data = kirikiri_read_file(path, &template_size), *out = NULL;
+	SaveData *save = calloc(1, sizeof(SaveData));
+	size_t size = 0;
+	int ok = 0;
+	if (save == NULL || !decode_save_file(data, data_size, save)) {
+		snprintf(why, why_size, "the 3DVN resume can't be read");
+	} else if ((out = ons_from_3dvn(map, template_data, template_size, save, obridge_part, dir, script, script_size,
+		&size, why, why_size)) != NULL) {
+		/* the slot: the one it wrote the last time, else the first free one */
+		int number = 0, slots = obridge_slots(script);
+		esync_local_path("3dvn-slot.txt", path, sizeof(path));
+		FILE *file = fopen(path, "rb");
+		if (file != NULL) {
+			if (fscanf(file, "%d", &number) != 1) number = 0;
+			fclose(file);
+		}
+		for (int n = 1; number <= 0 && n <= slots; ++n) {
+			char candidate[32];
+			snprintf(candidate, sizeof(candidate), "save%d.dat", n);
+			esync_local_path(candidate, path, sizeof(path));
+			int taken = engine_file_time(path) > 0;
+			for (int i = 0; i < sync_item_count && !taken; ++i) taken = !strcmp(sync_items[i].file, candidate);
+			if (!taken) number = n;
+		}
+		if (number <= 0) {
+			snprintf(why, why_size, "no free save slot (1-%d)", slots);
+		} else {
+			snprintf(slot, slot_size, "save%d.dat", number);
+			esync_local_path(slot, path, sizeof(path));
+			ok = kirikiri_write_file(path, out, size) == 0;
+			if (ok) {
+				engine_set_file_time(path, when);
+				esync_local_path("3dvn-slot.txt", path, sizeof(path));
+				file = fopen(path, "wb");
+				if (file != NULL) {
+					fprintf(file, "%d\n", number);   /* the bridge's slot, used again next time */
+					fclose(file);
+				}
+				vn_log("bridge: 3DVN %s pc %d \"%.40s\" -> %s", gs_variable_text(&save->state, "_script"), save->state.pc,
+					save->event.text, slot);
+			} else {
+				snprintf(why, why_size, "could not write %s", slot);
+			}
+		}
+	}
+	free(out);
+	free(save);
+	free(template_data);
+	free(script);
+	ons_map_free(map);
+	return ok;
+}
+
 static void onscripter_sync_apply(int work, FtpConn *ftp)
 {
-	char path[600], remote_path[600];
+	char path[600], remote_path[600], note[160];
 	if (ftp == NULL) return;   /* Import saves copies directly (onscripter_import) */
+	snprintf(note, sizeof(note), "%s", esync_note);
 	esync_server_folders(ftp);
 	EsyncCopied copied;
 	esync_copy(work, ftp, &copied);
@@ -7298,7 +7538,34 @@ static void onscripter_sync_apply(int work, FtpConn *ftp)
 			times = next;
 		}
 	}
-	if (copied.pushed > 0 && times != NULL) {
+	/* the 3DVN row: the newest save continued on the other side */
+	int bridged = 0, times_changed = copied.pushed > 0;
+	char why[160] = "";
+	for (int i = 0; i < sync_item_count; ++i) {
+		SyncItem *item = &sync_items[i];
+		if (item->slot != ESYNC_BRIDGE || item->status == SYNC_SAME) continue;
+		if (item->status == SYNC_LOCAL_NEWER && work != WORK_PULL) bridged = obridge_to_3dvn(ftp, why, sizeof(why)) ? 1 : -1;
+		if (item->status == SYNC_REMOTE_NEWER && work != WORK_PUSH) {
+			char slot[64];
+			bridged = obridge_from_3dvn(item->remote, item->remote_size, item->remote_time, slot, sizeof(slot), why,
+				sizeof(why)) ? 2 : -1;
+			if (bridged == 2) {   /* the new slot on the server too */
+				size_t size = 0;
+				esync_local_path(slot, path, sizeof(path));
+				unsigned char *data = read_local(path, &size);
+				esync_remote_path(slot, remote_path, sizeof(remote_path));
+				if (data == NULL || ftp_put(ftp, remote_path, data, size) != 0) ++failed;
+				free(data);
+				char *next = engine_times_set(times, slot, item->remote_time);
+				if (next != NULL) {
+					free(times);
+					times = next;
+					times_changed = 1;
+				}
+			}
+		}
+	}
+	if (times_changed && times != NULL) {
 		esync_remote_path("times.txt", remote_path, sizeof(remote_path));
 		if (ftp_put(ftp, remote_path, (const unsigned char *)times, strlen(times)) != 0) ++failed;
 	}
@@ -7325,6 +7592,18 @@ static void onscripter_sync_apply(int work, FtpConn *ftp)
 	if (shared > 0) {
 		size_t length = strlen(sync_message);
 		snprintf(sync_message + length, sizeof(sync_message) - length, " Endings shared with 3DVN.");
+	}
+	if (bridged != 0) {
+		size_t length = strlen(sync_message);
+		if (bridged > 0) {
+			snprintf(sync_message + length, sizeof(sync_message) - length, "%s", bridged == 1
+				? " The newest save continues in 3DVN (its resume)." : " The 3DVN resume is a save in ONScripter's Load.");
+		} else {
+			snprintf(sync_message + length, sizeof(sync_message) - length, " Not carried over to 3DVN / ONScripter: %.100s.", why);
+		}
+	} else if (note[0]) {   /* why the newest save is not carried over */
+		size_t length = strlen(sync_message);
+		snprintf(sync_message + length, sizeof(sync_message) - length, " Not carried over to 3DVN: %.100s.", note);
 	}
 	sync_step = SYNC_DONE;
 }
@@ -7927,7 +8206,8 @@ static void draw_sync_top(void)
 #ifdef VN_NO_TOUCH
 	if (sync_step == SYNC_REVIEW) {   /* no lower screen: the table and the choices together */
 		char line[128];
-		snprintf(line, sizeof(line), "%.90s - %d slot(s) differ", esync_import >= 0 ? esync_source : sync_address, sync_differ);
+		snprintf(line, sizeof(line), "%.60s - %d slot(s) differ%s%.60s", esync_import >= 0 ? esync_source : sync_address,
+			sync_differ, esync_note[0] ? ". 3DVN: " : "", esync_note);
 		draw_line(line, x, 30, 0.42f, dim, Z_OVERLAY_TEXT, 352.0f);
 		const float columns[4] = {0.0f, 40.0f, 130.0f, 220.0f};
 		const char *heads[3] = {"Slot", "Here", esync_import >= 0 ? "Import" : "Server"};
@@ -7971,7 +8251,8 @@ static void draw_sync_top(void)
 #endif
 	if (sync_step == SYNC_REVIEW) {
 		char line[128];
-		snprintf(line, sizeof(line), "%.90s - %d slot(s) differ", esync_import >= 0 ? esync_source : sync_address, sync_differ);
+		snprintf(line, sizeof(line), "%.60s - %d slot(s) differ%s%.60s", esync_import >= 0 ? esync_source : sync_address,
+			sync_differ, esync_note[0] ? ". 3DVN: " : "", esync_note);
 		draw_line(line, x, 32, 0.42f, dim, Z_OVERLAY_TEXT, 352.0f);
 		const float columns[4] = {0.0f, 40.0f, 130.0f, 220.0f};
 		const char *heads[4] = {"Slot", "Here", esync_import >= 0 ? "Import" : "Server", ""};
@@ -7987,12 +8268,14 @@ static void draw_sync_top(void)
 			for (int c = 0; c < 4; ++c) draw_line(cells[c], x + columns[c], 66 + row * 15, 0.42f, color, Z_OVERLAY_TEXT, 0.0f);
 		}
 		if (sync_item_count == 0) draw_line("No saves here or on the server yet.", x, 70, 0.45f, theme_text(), Z_OVERLAY_TEXT, 0.0f);
-		draw_wrapped(esync_import >= 0 ? "Import: these saves replace the same slots here (kept as .bak); "
+		char help[400];
+		snprintf(help, sizeof(help), "%s%s%s", esync_import >= 0 ? "Import: these saves replace the same slots here (kept as .bak); "
 			"endings and read marks are merged. The folder they come from is not changed."
 			: esync_engine() != NULL ? esync_engine()->review_help
 			: "Pull: the server's saves replace yours. Push: yours replace the server's. Endings and "
 			"read lines are merged either way. Replaced files are kept as .bak.",
-			x, 204, 352.0f, 0.36f, dim, Z_OVERLAY_TEXT);
+			esync_note[0] ? " No 3DVN row: " : "", esync_note);
+		draw_wrapped(help, x, 204, 352.0f, 0.36f, dim, Z_OVERLAY_TEXT);
 		return;
 	}
 	draw_wrapped(sync_message, x, 60, 352.0f, 0.5f, theme_text(), Z_OVERLAY_TEXT);

@@ -36,6 +36,8 @@ DEC = """\
 [000000b0]  7: goto7 000000ff (0003)
 [000000b6]  a: condJump 00 VAR_(28_1e)_a1_0b (28) != (15) (80)->0 (15) (08) && VAR_(28_1e)_a1_0c (28) == (15) (81)->1 (15) (00)  * 00000010 (0004)
 [000000c0]  4: jump staffroll
+[000000c8]  1: cmd1 13
+[000000cc]  1: cmd1 25
 [000000d0] 22: movie end1
 [000000e0]  4: jump L1D4A
 """
@@ -65,6 +67,7 @@ class TranslateTests(unittest.TestCase):
         self.assertEqual(self.out[-1], "label L000000ff")           # past the end
         self.assertIn("jump l1d4a.scr", self.out)
         self.assertIn("text <<Bad End>>", self.out)                 # staffroll
+        self.assertIn("gsetvar ybadend = 1", self.out)              # Yuka's route: her bad end
         self.assertIn("jump hcyari.scr", self.out)                  # call and return
         self.assertIn('setvar RETFILE = "yl2d7.scr"', self.out)
 
@@ -82,6 +85,21 @@ class TranslateTests(unittest.TestCase):
         self.assertIn("video end_y", self.out)                      # Yuka's ending
         self.assertEqual(self.tr.movies["end_y"][0], "movie/psp/end_y.ogv")
 
+    def test_effects(self):
+        self.assertIn("shake 2.5 4", self.out)                      # mild earthquake
+        self.assertFalse(any(l.startswith("shake") and l != "shake 2.5 4" for l in self.out))
+        self.assertEqual(self.tr.command_dec(["ibadendb"], "ibadendb"), ["gsetvar ibadendb = 1"])
+        il = n7.DecTranslator(Sprites(), "c_il2d6", "pc", {})
+        self.assertIn("gsetvar icbadend = 1", il.command_dec(["jump", "staffroll"], "jump staffroll"))
+
+    def test_endings_list(self):
+        text = n7.endings_list(True)
+        lines = [l for l in text.splitlines() if not l.startswith("#")]
+        self.assertEqual(len(lines), 18)                            # the Steam clear list
+        self.assertIn("Yuka - good end = g_v_a0_cb", lines)
+        self.assertIn("Yuka Cure - bad end = g_ycbadend", lines)
+        self.assertEqual(len([l for l in n7.endings_list(False).splitlines() if "=" in l]), 15)
+
     def test_variable_operations(self):
         self.assertEqual(self.tr.varop("varop VAR_(28_0a)_a1_48 (14) |= (00) VAR_(28_0a)_a0_cb".split()),
                          ["if v_a0_cb != 0", "    setvar v_a1_48 = 1", "fi"])
@@ -96,7 +114,7 @@ class TranslateTests(unittest.TestCase):
         self.assertIn("setimg yu02aan.png 50 0", out)
         self.assertIn("setimg sa01aa.png 450 0", out)
         self.assertEqual(out[out.index("choice A|B") + 1:][:2], ["setvar seldt = selected", "setvar seldt - 1"])
-        self.assertEqual(out[-2:], ["text <<Bad End>>", "jump main.scr"])
+        self.assertEqual(out[-3:], ["gsetvar ycbadend = 1", "text <<Bad End>>", "jump main.scr"])
         title = n7.title_script(True)
         self.assertIn("choice Start Game|Append Story", title)
         self.assertIn("    jump c_yuka0.scr", title)

@@ -1,0 +1,76 @@
+diff --git a/src/onsyuri/ONScripter.cpp b/src/onsyuri/ONScripter.cpp
+index 051ebb7..18c1127 100644
+--- a/src/onsyuri/ONScripter.cpp
++++ b/src/onsyuri/ONScripter.cpp
+@@ -200,10 +200,10 @@ void ONScripter::initSDL()
+     }
+ 
+     // use hardware scaling
+-    screen_ratio1 = 1;
++    screen_ratio1 = render_scale; // 3DVN: --render-scale
+     screen_ratio2 = 1;
+-    screen_width  = script_h.screen_width;
+-    screen_height = script_h.screen_height;
++    screen_width  = script_h.screen_width * render_scale;
++    screen_height = script_h.screen_height * render_scale;
+     screen_scale_ratio1 = (float)screen_width / screen_device_width;
+     screen_scale_ratio2 = (float)screen_height / screen_device_height;
+ 
+@@ -473,6 +473,13 @@ void ONScripter::setSharpness(float sharpness)
+     this->sharpness = utils::clamp(sharpness, 0.0f, 1.0f);
+ }
+ 
++// 3DVN: the game drawn at `scale` times its size (screen_ratio1 / screen_ratio2, as ONScripter's
++// PDA builds draw it smaller): pictures enlarged when loaded, text drawn by FreeType at that size.
++void ONScripter::setRenderScale(int scale)
++{
++    render_scale = scale < 1 ? 1 : scale > 4 ? 4 : scale;
++}
++
+ void ONScripter::setVsyncOff() {
+     vsync = false;
+ }
+diff --git a/src/onsyuri/ONScripter.h b/src/onsyuri/ONScripter.h
+index 82f30f8..38b7b44 100644
+--- a/src/onsyuri/ONScripter.h
++++ b/src/onsyuri/ONScripter.h
+@@ -113,6 +113,7 @@ public:
+     void setWindowWidth(int width);
+     void setWindowHeight(int height);
+     void setSharpness(float sharpness);
++    void setRenderScale(int scale); // 3DVN
+     int  getWidth(){ return screen_width;};
+     int  getHeight(){return screen_height;};
+     ButtonState &getCurrentButtonState(){return current_button_state;};
+@@ -807,6 +808,7 @@ private:
+ 
+     int force_window_width, force_window_height;
+     float sharpness = NAN;
++    int render_scale = 1; // 3DVN: --render-scale
+ 
+     void setwindowCore();
+     
+diff --git a/src/onsyuri/onscripter_main.cpp b/src/onsyuri/onscripter_main.cpp
+index ea714f7..b7ab845 100644
+--- a/src/onsyuri/onscripter_main.cpp
++++ b/src/onsyuri/onscripter_main.cpp
+@@ -73,6 +73,7 @@ void optionHelp()
+     printf( "      --fullscreen\tstart in fullscreen mode (alt+f or alt+enter)\n");
+     printf( "      --fullscreen2\tstart in fullscreen mode with stretch (f10 toggle stretch)\n");
+     printf( "      --sharpness 3.1 \t use gles to make image sharp\n");
++    printf( "      --render-scale 2\tdraw the game at 2 (3, ...) times its size: text drawn sharp at that size\n");
+     printf( "      --no-video\tdo not decode video\n");
+     printf( "      --no-vsync\tturn off vsync\n\n");
+     
+@@ -420,6 +421,11 @@ void parseOption(int argc, char *argv[]) {
+                 argv++;
+                 ons.setSharpness(atof(argv[0]));
+             }
++            else if ( !strcmp( argv[0]+1, "-render-scale" ) ){ // 3DVN
++                argc--;
++                argv++;
++                ons.setRenderScale(atoi(argv[0]));
++            }
+             else if (!strcmp(argv[0]+1, "-no-video")){
+ 			    ons.setVideoOff();
+ 			}

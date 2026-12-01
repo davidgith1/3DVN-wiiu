@@ -28,7 +28,7 @@ git -C "$SRC" checkout -q "$ONSYURI_COMMIT"
 git -C "$SRC" checkout -q -- .
 for patch in "$HERE"/patches/*.patch; do
 	[ -e "$patch" ] || continue
-	git -C "$SRC" apply "$patch"
+	git -C "$SRC" apply "$patch"   # in name order: onsyuri-english, onsyuri-renderscale
 done
 
 if [ "$1" = "--sources" ]; then

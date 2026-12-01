@@ -1,0 +1,33 @@
+--- a/src/core/sdl2/SDLApplication.cpp
++++ b/src/core/sdl2/SDLApplication.cpp
+@@ -1823,7 +1823,9 @@
+ 			if (this->renderer)
+ 			{
+ #if defined(KRKRSDL2_ENABLE_ZOOM) || defined(KRKRSDL2_RENDERER_FULL_UPDATES)
+-				SDL_RenderFillRect(this->renderer, nullptr);
++				// 3DVN: a clear (glClear: next to free on GPUs) instead of a black rectangle drawn
++				// over the screen (a pass over every pixel: 8.3 million at 4K, each frame)
++				SDL_RenderClear(this->renderer);
+ #else
+ 				SDL_Rect logical_rect;
+ 				SDL_RenderGetLogicalSize(this->renderer, &(logical_rect.w), &(logical_rect.h));
+@@ -1871,8 +1873,6 @@
+ 					bool hires = TVP3dvnHiresPresent(this->renderer, this->texture, this->surface, &hiresfull);
+ 					if (hires || hiresfull)
+ 					{
+-						SDL_Rect lr;
+-						SDL_RenderGetLogicalSize(this->renderer, &(lr.w), &(lr.h));
+ #if defined(KRKRSDL2_RENDERER_FULL_UPDATES)
+ 						const int passes = 1;   // every frame is drawn whole anyway
+ #else
+@@ -1880,9 +1880,7 @@
+ #endif
+ 						for (int pass = 0; pass < passes; pass++)
+ 						{
+-							SDL_RenderSetLogicalSize(this->renderer, 0, 0);
+-							SDL_RenderFillRect(this->renderer, nullptr);
+-							SDL_RenderSetLogicalSize(this->renderer, lr.w, lr.h);
++							SDL_RenderClear(this->renderer);   // (the whole screen, as a clear: see above)
+ 							SDL_RenderCopy(this->renderer, this->texture, nullptr, nullptr);
+ 							if (hires) TVP3dvnHiresDrawOverlay(this->renderer);
+ 							if (pass == 0) { extern void TVP3dvnFrameDump(SDL_Renderer *); TVP3dvnFrameDump(this->renderer); }   // debug: KRKR_FRAME_DUMP

@@ -201,8 +201,8 @@ Checked headless at `--render-scale 2`, old and new side by side: the notices an
 choice (hover), a loaded save's text pages (`"Wha…"`, `to——she`, dialogue), the right-click
 menu, the save and load menus (■□ headings, joined `-----------` empty slots), the yes / no
 dialog: identical line breaks and positions; at 1x the new font is anti-aliased. Through 3DVN
-(`test/go3dvn.sh`): `font smooth` starts the engine with the font; without it, none is passed. 1.6 MB (its
-kanji kept for other games' leftover Japanese).
+(`test/go3dvn.sh`): `font smooth` starts the engine with the font; without it, none is passed.
+The font is 1.6 MB (its kanji kept for other games' leftover Japanese).
 
 ## Design: save sync
 

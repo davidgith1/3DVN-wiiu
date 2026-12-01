@@ -16,6 +16,7 @@
 set -e
 KRKRSDL2_COMMIT=16a55558a7ef7b00cf8ba64db13dffdc5af93271
 KAGPARSER_COMMIT=b26f476
+LIBATRAC9_COMMIT=efca2e3af35562a09a9bb6deed90e45b4b824dc4   # ATRAC9 decoder (MIT), 2025-03-14
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT="$ROOT/build-kirikiri"
@@ -42,6 +43,7 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-autopath.patch"   # auto
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-tjsspeed.patch"   # TJS speed-ups (src/TjsSpeed3dvn.cpp)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-sjis.patch"   # text that is not UTF-8 read as Shift_JIS (CP932, user area to U+E000..)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontja.patch"   # a Japanese face name the system lacks: font-ja.otf
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-moviealias.patch"   # a missing .mp4 movie: the .mpg of that name
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-lookups.patch"   # missing names answered from the listings
@@ -62,6 +64,7 @@ echo src/3dvn/Tlg3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/TjsSpeed3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/CxDec3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/Kr2Plugins3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
+echo src/3dvn/Atrac9Dec3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 mkdir -p "$SRC/src/3dvn"
 cp "$HERE/src/Builtin3dvn.cpp" "$HERE/src/HiresText3dvn.cpp" "$SRC/src/3dvn/"
 cp "$HERE/src/Effects3dvn.cpp" "$HERE/src/Neon3dvn.cpp" "$HERE/src/GpuTrans3dvn.cpp" "$SRC/src/3dvn/"
@@ -69,6 +72,17 @@ cp "$HERE/src/Profile3dvn.cpp" "$HERE/src/Profile3dvn.h" "$SRC/src/3dvn/"
 cp "$HERE/src/Tlg3dvn.cpp" "$HERE/src/TjsSpeed3dvn.cpp" "$SRC/src/3dvn/"
 cp "$HERE/src/CxDec3dvn.cpp" "$HERE/src/Kr2Plugins3dvn.cpp" "$SRC/src/3dvn/"   # cxdec.tpm stand-in (CxEncryption)
 cp "$ROOT/source/stb_vorbis.h" "$SRC/src/3dvn/"
+# ATRAC9 (.at9 voices, kratrac9.dll): LibAtrac9's C decoder (MIT, Alex Barney) into src/3dvn/atrac9/
+if [ ! -d "$OUT/LibAtrac9/.git" ]; then
+	git clone -q https://github.com/Thealexbarney/LibAtrac9.git "$OUT/LibAtrac9"
+fi
+git -C "$OUT/LibAtrac9" checkout -q "$LIBATRAC9_COMMIT"
+rm -rf "$SRC/src/3dvn/atrac9" && mkdir -p "$SRC/src/3dvn/atrac9"
+cp "$OUT/LibAtrac9/C/src/"*.c "$OUT/LibAtrac9/C/src/"*.h "$OUT/LibAtrac9/LICENSE" "$SRC/src/3dvn/atrac9/"
+for f in "$OUT/LibAtrac9/C/src/"*.c; do
+	echo "src/3dvn/atrac9/$(basename "$f")" >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
+done
+cp "$HERE/src/Atrac9Dec3dvn.cpp" "$SRC/src/3dvn/"
 # movies (VideoOverlay, in place of Kirikiri SDL2's VideoOvlImpl.cpp): MPEG-1 through pl_mpeg
 cp "$HERE/src/Movie3dvn.cpp" "$HERE/src/Yuv3dvn.h" "$ROOT/third_party/pl_mpeg/pl_mpeg.h" "$SRC/src/3dvn/"
 

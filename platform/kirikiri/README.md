@@ -90,6 +90,7 @@ fate-hollow-ataraxia/           (e.g. games/fate-hollow-ataraxia in 3DVN's folde
   cxdec.tpm                    -> DISC/setup/cxdec.tpm   (read for its control block)
   FateFD.exe                   -> DISC/setup/FateFD.exe  (read for its embedded options)
   patch.xp3 patch2.xp3 patch3.xp3 patch_lang_english.xp3 settings.tjs   (English patch: optional)
+  patch_voice.xp3 patch_vita.xp3 patch_op.xp3 patch_decensor.xp3       (its optional parts)
 ```
 
 Known limit: the game's first start writes `config.ksc` with the save folder's full path (its
@@ -139,7 +140,8 @@ origin. `test/cxdec_proto.py` is the same in Python (decrypts one archive member
 | `extrans.dll`, `wuvorbis.dll` | built in already |
 | `wumsadp.dll`, `wutcwf.dll` (MS-ADPCM / TCWF sound) | not needed: all 695 sounds in `sound.xp3` are PCM |
 | English patch: `fstat.dll`, `scriptsEx.dll`, `kri18n.dll`, `addFont.dll` | `Storages.fstat` / `dirlist` / `isExistentDirectory` / `createDirectory` / `deleteFile` / `moveFile` / `copyFile`, `Scripts.getObjectKeys` (C++); translations read from the `.po` beside each `.mo`; `System.addFont` |
-| English patch: `KAGParser.dll`, `menu.dll`, `win32dialog.dll`, `kropus.dll`, `kratrac9.dll` | built in (libkagparser), prelude's MenuItem; nothing; nothing (Opus / ATRAC9 voices: the voice patch only) |
+| English patch: `KAGParser.dll`, `menu.dll`, `win32dialog.dll` | built in (libkagparser), the prelude's MenuItem (the menu bar: F10, below); nothing |
+| English patch: `kratrac9.dll` (or Sony's `libatrac9.dll`), `kropus.dll` | ATRAC9 voices (`.at9`): built in, `src/Atrac9Dec3dvn.cpp` on LibAtrac9 (MIT); Ogg Opus (`.opus`): Kirikiri Z's own decoder (opusfile), always there |
 
 **Movies**: `video.xp3`'s `fd_op01.mpg` / `fd_op02.mpg` are MPEG-1 (system stream, MP2 sound,
 800x608): Movie3dvn (pl_mpeg) plays them. The English patch brings subtitled copies.
@@ -154,13 +156,48 @@ decrypts every archive the same way), so the same filter reads them. Its scripts
 written for Kirikiroid2); `Android/xp3filter.tjs` (Kirikiroid2's decryption in TJS) is not used.
 Needed: `patch.xp3`, `patch2.xp3` (TYPE-MOON's official patches), `patch3.xp3` (the patch's
 core), `patch_lang_english.xp3` (the translation; its font `calibri.ttf` is in it),
-`settings.tjs`. Not set up: `patch_voice.xp3`, `patch_vita.xp3`, `patch_op.xp3` (voices and
-movies from the console releases): the game runs without them (it plays the PC openings; the
-voice codec plugins are stand-ins). Saves of the patched game live in the same
-`FateHA_Savedata` (the patch's `config.ksc` for Kirikiroid2 names `FateHA_Savedata_krkrz`).
+`settings.tjs`. Saves of the patched game live in the same `FateHA_Savedata` (the patch's
+`config.ksc` for Kirikiroid2 names `FateHA_Savedata_krkrz`).
+
+Optional, from the same package ("Voice Patch v1.0.1"; its `README-patch.html` lists them),
+each found by `patch3.xp3` next to the game and switched in the patch's menu (below):
+
+| archive | what | here |
+|---|---|---|
+| `patch_voice.xp3` (1.6 GB) | Japanese voices from the PS Vita release (24157 `.at9`: ATRAC9, RIFF, 48 kHz mono) and the PSP hanafuda (4679 `.opus`: Ogg Opus, 48 kHz) | both decoded (table above); per-character volume (Config > Voices), voice stop on click and its switch, history replay as the game does them |
+| `patch_vita.xp3` | Vita content: censored H images (`censored_h/`, on by default: Patch > Censor), mature-content images, H-alt scene, wallpapers, about page, credits, `bgm101b.ogg` | loads; its images are found from its folders |
+| `patch_op.xp3` | the Vita openings `psvita_op1.mpg` / `psvita_op2.mpg` (MPEG-1 960x544 30 fps, MP2 48 kHz stereo) + menu pictures | Movie3dvn plays them: in the movie menu (once seen) and in the game ("Play Vita OP in-game", on by default) |
+| `patch_decensor.xp3` | decensored H images (`decensored/`) | Patch > Censor > Decensor H content |
+
+Two things the patch's Kirikiri Z path needed:
+
+- **MP4 names**: on Kirikiri Z its scripts ask for `psvita_op1.mp4` (Kirikiroid2's copies) where
+  `patch_op.xp3` has the `.mpg`: a missing `.mp4` is answered with the `.mpg` of that name
+  (`patches/krkrz-moviealias.patch`, in `TVPGetPlacedPath`, logged "(3DVN) movie X.mp4 not there").
+- **Full screen**: its window code (`ZOOM_WINDOW`) refuses a second `fullScreen` change until an
+  idle AsyncTrigger ran, and the wide opening in full screen changes it twice in a row
+  (Kirikiroid2 is always full screen, so it never met that): the KAG window's
+  `screenModeChangedTrigger` runs at once here (`TVP3dvnScreenModeScript`, `src/Builtin3dvn.cpp`).
+
+**The menu bar.** KiriKiri 2 on Windows shows the window's menu (`Window.menu`); the patch puts
+its options there only (Patch > Censor: Censor / Uncensor / Decensor H content, Censor mature
+content; Voice: unmatched voices, custom wait-voice tags, fade BGM with voice, custom replay
+icons, don't stop the voice on click, typing SE; Vita Additions; Options), next to KAG's own
+(System, Display, Language, Help). Kirikiri SDL2 has no menu bar: **F10** (on Android: Menu
+held, or L3, in a game with `quicksave off`) shows it as a list over the game, one level at a
+time (mouse / touch, ↑ ↓, Enter / →, Esc / ← / Back / right click back a level; a leaf does
+what the menu item does and the list closes). `TVP3dvnMenuBarScript`; the prelude's MenuItem
+also unchecks the other radio items of a group, as Windows does. Picture:
+`build-kirikiri/shots/` of a test run (not in the repository).
 
 Tested headless with `tests/fha/` (podman, Xvfb; `en.sh NAME "STEPS"` / `ja.sh`: a fresh
-save folder per run, window at 2x).
+save folder per run, window at 2x; the game folder of links in `build-kirikiri/fha/game`, or
+`FHA=`; `AUDIO=disk` writes the sound to `audio.raw`, 48 kHz stereo float). Voices checked
+by that output: the prologue's lines (真・冒頭-08, page 47 on) played and matched ffmpeg's
+decoding of the same `.at9` (correlation 0.99999+), Makidera's voice silent after her volume
+went to 0 in Config > Voices, a line replayed from the history. `test/atrac9_test.sh FILES.at9`
+checks the decoder alone against ffmpeg (300 of the patch's voices: 99-111 dB SNR; LibAtrac9's
+polarity is ffmpeg's inverted, which is inaudible) and its seeking.
 
 ### Controls (remote, controller, touch)
 
@@ -176,9 +213,10 @@ Save&Title / Save&Exit (a "ticket"); Continue on the title resumes. So its
   the game's own menu / back key, instead of G-Senjou's right click at the top middle (which
   this game ignores there). In `TVP3dvnPadScript` (`src/Builtin3dvn.cpp`); without the option
   nothing changes.
-- `quicksave off` (Android app): Menu held, play / pause held and L3 / R3 send nothing more
-  (they were G-Senjou's F4 / F5); Menu and play / pause are plain Back and auto; the touch bar
-  has no Q.Save / Q.Load (`quit history | menu auto skip`). `KiriKiriInput` / `KiriKiriActivity`.
+- `quicksave off` (Android app): Menu held and L3 are F10, the game's menu bar (they were
+  G-Senjou's F4 quick save); play / pause held and R3 send nothing more (F5); Menu and play /
+  pause are plain Back and auto; the touch bar has no Q.Save / Q.Load
+  (`quit history | menu auto skip`). `KiriKiriInput` / `KiriKiriActivity`.
 
 Everything else is the shared mapping (picture: `docs/fha-shield-controls.png`): centre / A
 next and press the focused button, D-pad the arrow keys (in the game ↑ history, ↓ next; in
@@ -216,6 +254,8 @@ is replaced by one built on [pl_mpeg](../../third_party/pl_mpeg/) (MIT): MPEG-1 
 sound in `.mpg` files, which is what KiriKiri 2 games of that era ship. Same code on Linux,
 Windows and Android, no FFmpeg. Other codecs (WMV, MPEG-4) are not supported: such a game
 would need its movies converted (`ffmpeg -i in.wmv -c:v mpeg1video -q:v 2 -c:a mp2 out.mpg`).
+A movie asked for as `.mp4` that is not there is the `.mpg` of the same name, when there is one
+(scripts written for Kirikiri Z / Kirikiroid2: Fate/hollow ataraxia's Vita openings).
 
 - **layer mode** (KAG `[video mode=layer]` + `[videolayer]`): every frame is drawn into the
   game's layer, as krmovie does; **overlay / mixer modes**: into a layer of our own on top

@@ -192,8 +192,18 @@ static const char TVP3dvnPrelude[] =
 	"// the Windows menu bar: built and kept, never shown (Kirikiri SDL2 has none)\n"
 	"class MenuItem\n"
 	"{\n"
-	"	var caption = '', checked = false, enabled = true, visible = true, group = 0;\n"
-	"	var radio = false, shortcut = '', children = [], parent, owner;\n"
+	"	var caption = '', enabled = true, visible = true, group = 0;\n"
+	"	var radio = false, shortcut = '', children = [], parent, owner, tvp3dvnChecked = false;\n"
+	"	// a radio item checked: the others of its group (same parent) unchecked, as on Windows\n"
+	"	property checked {\n"
+	"		getter() { return tvp3dvnChecked; }\n"
+	"		setter(v) {\n"
+	"			tvp3dvnChecked = !!v;\n"
+	"			if(!v || !radio || group == 0 || parent === void) return;\n"
+	"			var c = parent.children;\n"
+	"			for(var i = 0; i < c.count; i++) if(c[i] !== this && c[i].radio && c[i].group == group) c[i].tvp3dvnChecked = false;\n"
+	"		}\n"
+	"	}\n"
 	"	function MenuItem(owner, caption) { this.owner = owner; this.caption = caption === void ? '' : caption; }\n"
 	"	function finalize() {}\n"
 	"	function add(item) { children.add(item); item.parent = this; }\n"
@@ -455,6 +465,253 @@ tvp3dvnPadWait.enabled = true;
 )TJS";
 
 //---------------------------------------------------------------------------
+// The game's menu bar (KAG games; run with the prelude): KiriKiri 2 on Windows shows the
+// window's menu (Window.menu, MenuItem objects: the prelude's stand-in keeps them, Kirikiri SDL2
+// has no menu bar). F10 (Windows' menu bar key) shows it here as a list over the game, one level
+// at a time: Fate/hollow ataraxia's English patch has its options only there (Patch > Censor,
+// Voice, Vita Additions, Options). Mouse / touch: a row opens its submenu or does what the item
+// does (its onClick, as a click in the menu bar; the list then closes), a right click or the
+// title row goes back a level. Keys: up / down, Enter / right, Esc / left / BackSpace back;
+// F10 closes. Captions as the game gives them (its translation), without the "&" accelerators.
+//---------------------------------------------------------------------------
+static const char TVP3dvnMenuBarScript[] = R"TJS(
+class Tvp3dvnMenuBar extends Layer
+{
+	var win, path, rows = [], sel = -1, rowH, panelX, panelW, panelY, lastFocus;
+
+	function Tvp3dvnMenuBar(w)
+	{
+		super.Layer(w, w.primaryLayer);
+		win = w;
+		name = '3DVN menu bar';
+		type = ltAlpha;
+		setSize(w.primaryLayer.width, w.primaryLayer.height);
+		absolute = 9000000;
+		hitType = htMask;
+		hitThreshold = 0;
+		focusable = true;
+		var ja = System.getArgument('-3dvn-deffontja');
+		if(ja !== void && ja != '') font.face = ja;
+		lastFocus = w.focusedLayer;
+		path = [w.menu];
+		visible = true;
+		build();
+		focus();
+	}
+	function caption(item)
+	{
+		// "Censor &H content", "Very Short(&1)", "&Console\tShift+F4": the text shown
+		var s = item.caption, out = '';
+		var tab = s.indexOf('\t');
+		if(tab >= 0) s = s.substring(0, tab);
+		for(var i = 0; i < s.length; i++)
+		{
+			var c = s[i];
+			if(c == '(' && i + 3 < s.length + 1 && s[i + 1] == '&' && s[i + 3] == ')') { i += 3; continue; }
+			if(c == '&') { if(i + 1 < s.length && s[i + 1] == '&') { out += '&'; i++; } continue; }
+			out += c;
+		}
+		return out;
+	}
+	function build()
+	{
+		var menu = path[path.count - 1];
+		rows = [];
+		for(var i = 0; i < menu.children.count; i++)
+		{
+			var c = menu.children[i];
+			if(!c.visible) continue;
+			if(c.caption == '-') { if(rows.count && rows[rows.count - 1] !== void) rows.add(void); continue; }
+			rows.add(c);
+		}
+		if(rows.count && rows[rows.count - 1] === void) rows.count = rows.count - 1;
+		sel = -1;
+		for(var i = 0; i < rows.count; i++) if(selectable(i)) { sel = i; break; }
+		draw();
+	}
+	function selectable(i) { return i >= 0 && i < rows.count && rows[i] !== void && rows[i].enabled; }
+	function title()
+	{
+		if(path.count == 1) return 'Menu';
+		var t = '';
+		for(var i = 1; i < path.count; i++) t += (i > 1 ? ' > ' : '') + caption(path[i]);
+		return t;
+	}
+	function draw()
+	{
+		var W = width, H = height, k = H / 600;
+		fillRect(0, 0, W, H, 0xa0000000);
+		var n = rows.count + 1;
+		rowH = (int)(34 * k);
+		if(n * rowH > H - 20 * k) rowH = (int)((H - 20 * k) / n);
+		font.height = (int)(rowH * 0.56);
+		panelW = (int)(W * 0.62);
+		panelX = (W - panelW) \ 2;
+		panelY = (H - n * rowH) \ 2;
+		fillRect(panelX, panelY, panelW, n * rowH, 0xf0202838);
+		fillRect(panelX, panelY, panelW, rowH, 0xff3a4a6a);
+		var pad = (int)(rowH * 0.45), ty = (rowH - font.height) \ 2;
+		drawText(panelX + pad, panelY + ty, (path.count > 1 ? '< ' : '') + title(), 0xffffff);
+		var close = 'F10 / Esc';
+		drawText(panelX + panelW - pad - font.getTextWidth(close), panelY + ty, close, 0x9fb0d0);
+		for(var i = 0; i < rows.count; i++)
+		{
+			var y = panelY + (i + 1) * rowH, it = rows[i];
+			if(it === void) { fillRect(panelX + pad, y + rowH \ 2, panelW - 2 * pad, 1, 0xff606880); continue; }
+			if(i == sel) fillRect(panelX + 2, y + 1, panelW - 4, rowH - 2, 0xff4a6aa0);
+			var col = it.enabled ? 0xffffff : 0x707890;
+			// check box (radio items: a round-ish mark), drawn: fonts may lack the symbols
+			var b = (int)(font.height * 0.7), bx = panelX + pad, by = y + (rowH - b) \ 2;
+			if(it.checked)
+			{
+				if(it.radio) fillRect(bx + b \ 5, by + b \ 5, b - 2 * (b \ 5), b - 2 * (b \ 5), 0xff000000 | col);
+				else
+				{
+					fillRect(bx, by, b, 2, 0xff000000 | col); fillRect(bx, by + b - 2, b, 2, 0xff000000 | col);
+					fillRect(bx, by, 2, b, 0xff000000 | col); fillRect(bx + b - 2, by, 2, b, 0xff000000 | col);
+					fillRect(bx + 4, by + 4, b - 8, b - 8, 0xff000000 | col);
+				}
+			}
+			drawText(bx + b + pad \ 2, y + ty, caption(it), col);
+			if(it.children.count) drawText(panelX + panelW - pad - font.getTextWidth('>'), y + ty, '>', col);
+		}
+		update();
+	}
+	function rowAt(y)
+	{
+		if(rowH === void || y < panelY) return -2;
+		var r = (int)((y - panelY) / rowH) - 1;
+		return r < rows.count ? r : -2;
+	}
+	function close()
+	{
+		var w = win, f = lastFocus;
+		global.tvp3dvnMenuBarShown = void;
+		invalidate this;
+		try { if(f !== null && f !== void && isvalid f && f.visible) f.focus(); else w.focusedLayer = null; } catch(e) {}
+	}
+	function back()
+	{
+		if(path.count > 1)
+		{
+			var from = path[path.count - 1];
+			path.count = path.count - 1;
+			build();
+			var i = rows.find(from);   // the submenu left: selected again
+			if(i >= 0 && selectable(i)) { sel = i; draw(); }
+		}
+		else close();
+	}
+	function activate(i)
+	{
+		if(i == -1) { back(); return; }
+		if(!selectable(i)) return;
+		var it = rows[i];
+		if(it.children.count) { path.add(it); build(); return; }
+		close();
+		try { it.onClick(); } catch(e) { Debug.message('(3DVN) menu bar: ' + it.caption + ': ' + e.message); }
+	}
+	function move(d)
+	{
+		for(var j = 1; j <= rows.count; j++)
+		{
+			var i = (sel + d * j + rows.count * 4) % rows.count;
+			if(selectable(i)) { sel = i; draw(); return; }
+		}
+	}
+	function onKeyDown(key, shift, process)
+	{
+		if(key == VK_UP) move(-1);
+		else if(key == VK_DOWN) move(1);
+		else if(key == VK_RETURN || key == VK_SPACE || key == VK_RIGHT) { if(key != VK_RIGHT || (selectable(sel) && rows[sel].children.count)) activate(sel); }
+		else if(key == VK_ESCAPE || key == VK_LEFT || key == VK_BACK || key == 0xA6) back();   // 0xA6: Android's Back
+		// F10: the window's key hook below (the engine gives the focused layer the key too)
+	}
+	function onKeyUp() {}
+	function onKeyPress() {}
+	function onMouseMove(x, y, shift)
+	{
+		var r = rowAt(y);
+		if(x >= panelX && x < panelX + panelW && selectable(r) && r != sel) { sel = r; draw(); }
+	}
+	function onMouseDown(x, y, button, shift)
+	{
+		if(button == mbRight) { back(); return; }
+		if(button != mbLeft) return;
+		var r = rowAt(y);
+		if(x < panelX || x >= panelX + panelW || r == -2) { close(); return; }
+		activate(r);
+	}
+	function onMouseUp() {}
+	function onMouseWheel() {}
+	function onClick() {}
+	function onDoubleClick() {}
+}
+global.tvp3dvnMenuBarShown = void;
+function tvp3dvnMenuBarHas(m)
+{
+	for(var i = 0; i < m.children.count; i++) if(m.children[i].visible && m.children[i].caption != '-') return true;
+	return false;
+}
+// opens the menu bar's list (F10, or a call: tvp3dvnMenuBarOpen(kag))
+function tvp3dvnMenuBarOpen(w)
+{
+	if(tvp3dvnMenuBarShown !== void && isvalid tvp3dvnMenuBarShown) { tvp3dvnMenuBarShown.close(); return; }
+	if(typeof w.menu == 'undefined' || !tvp3dvnMenuBarHas(w.menu)) return;
+	global.tvp3dvnMenuBarShown = new Tvp3dvnMenuBar(w);
+}
+var tvp3dvnMenuBarWait = new Timer(function() {
+	try {
+		if(typeof global.kag == 'undefined' || global.kag === null || !isvalid global.kag) return;
+		if(typeof kag.conductor == 'undefined') return;   // not a KAG window
+		tvp3dvnMenuBarWait.enabled = false;
+		global.tvp3dvnMenuBarKey = kag.onKeyDown;
+		kag.onKeyDown = function(key, shift)
+		{
+			if(key == VK_F10 && !(shift & (ssShift | ssAlt | ssCtrl)))
+			{
+				try { tvp3dvnMenuBarOpen(this); } catch(e) { Debug.message('(3DVN) menu bar: ' + e.message); }
+				return;
+			}
+			// the list shown: keys are its own (the engine passes them to it, the focused layer)
+			if(tvp3dvnMenuBarShown !== void && isvalid tvp3dvnMenuBarShown) return;
+			tvp3dvnMenuBarKey(...);
+		} incontextof kag;
+	} catch(e) { tvp3dvnMenuBarWait.enabled = false; Debug.message('(3DVN) menu bar: ' + e.message); }
+}, '');
+tvp3dvnMenuBarWait.interval = 200;
+tvp3dvnMenuBarWait.enabled = true;
+)TJS";
+
+//---------------------------------------------------------------------------
+// KAG windows with Kirikiri Z's zoom / fullscreen code (ZOOM_WINDOW: Fate/hollow ataraxia's
+// English patch on Kirikiri Z): their fullScreen setter refuses a second change until an idle
+// AsyncTrigger (screenModeChangedTrigger) has run screenModeChanged. Kirikiroid2, which the
+// patch targets, never leaves full screen, so it never meets that; here the patch's wide movie
+// in full screen (fullScreen = false, setInnerSize, fullScreen = true: the Vita opening)
+// stopped the game with "Cant set fullScreen, changed trigger not completed". The trigger is
+// replaced by one that runs screenModeChanged at once (what the idle event would do next).
+//---------------------------------------------------------------------------
+static const char TVP3dvnScreenModeScript[] = R"TJS(
+var tvp3dvnScreenModeWait = new Timer(function() {
+	try {
+		if(typeof global.kag == 'undefined' || global.kag === null || !isvalid global.kag) return;
+		if(typeof kag.conductor == 'undefined') return;   // not a KAG window
+		tvp3dvnScreenModeWait.enabled = false;
+		if(typeof kag.screenModeChanged == 'undefined') return;
+		var old = typeof kag.screenModeChangedTrigger != 'undefined' ? kag.screenModeChangedTrigger : void;
+		var t = %[ cached:true, mode:atmAtIdle, trigged:false, maximize:void, resetIcon:void, callResize:void, windowPos:void, win:kag ];
+		t.trigger = function() { if(this.trigged) this.win.screenModeChanged(); } incontextof t;
+		kag.screenModeChangedTrigger = t;
+		if(old !== void && old instanceof 'AsyncTrigger') { try { kag.remove(old); } catch(e) {} invalidate old; }
+		Debug.message('(3DVN) screen mode changes: done at once (ZOOM_WINDOW fullScreen)');
+	} catch(e) { tvp3dvnScreenModeWait.enabled = false; Debug.message('(3DVN) screen mode trigger: ' + e.message); }
+}, '');
+tvp3dvnScreenModeWait.interval = 200;
+tvp3dvnScreenModeWait.enabled = true;
+)TJS";
+
+//---------------------------------------------------------------------------
 // A click in auto mode reads on at once (KAG games; run with the prelude, it waits for the
 // game's KAG window). With G-Senjou's "Cancel automode by left click" off
 // (sysAutoModeClickNoStop true) its onPrimaryClick only completes the line being typed: during
@@ -557,5 +814,7 @@ void TVP3dvnRunPrelude()
 	TVPExecuteScript(ttstr(TVP3dvnPrelude), ttstr(TJS_W("3dvn-prelude.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnPadScript), ttstr(TJS_W("3dvn-pad.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnAutoClickScript), ttstr(TJS_W("3dvn-autoclick.tjs")), 0);
+	TVPExecuteScript(ttstr(TVP3dvnMenuBarScript), ttstr(TJS_W("3dvn-menubar.tjs")), 0);
+	TVPExecuteScript(ttstr(TVP3dvnScreenModeScript), ttstr(TJS_W("3dvn-screenmode.tjs")), 0);
 	TVPAddLog(TJS_W("(3DVN) compatibility prelude loaded"));
 }

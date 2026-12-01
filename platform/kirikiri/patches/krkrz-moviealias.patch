@@ -1,0 +1,29 @@
+diff --git a/base/StorageIntf.cpp b/base/StorageIntf.cpp
+--- a/base/StorageIntf.cpp
++++ b/base/StorageIntf.cpp
+@@ -1345,6 +1345,25 @@ ttstr TVPGetPlacedPath(const ttstr & name)
+ 		return found;
+ 	}
+ 
++	// 3DVN (patches/krkrz-moviealias.patch): a movie named ".mp4" that is not there is answered
++	// by the ".mpg" of the same name. Scripts written for Kirikiri Z / Kirikiroid2 ask for MP4
++	// movies (which this engine does not play) where KiriKiri 2's MPEG-1 copies are what a game
++	// ships (Fate/hollow ataraxia's English patch: patch_op.xp3 has psvita_op1.mpg only).
++	{
++		ttstr ext = TVPExtractStorageExt(normalized);
++		if(ext.GetLen() == 4 && ext.AsLowerCase() == TJS_W(".mp4"))
++		{
++			ttstr mpg = TVPChopStorageExt(name) + TJS_W(".mpg");
++			ttstr alt = TVPGetPlacedPath(mpg);
++			if(!alt.IsEmpty())
++			{
++				TVPAddLog(TJS_W("(3DVN) movie ") + name + TJS_W(" not there: ") + alt + TJS_W(" instead"));
++				TVPAutoPathCache.Add(name, alt);
++				return alt;
++			}
++		}
++	}
++
+ 	// not found
+ 	TVPAutoPathCache.Add(name, ttstr());
+ 	return ttstr();

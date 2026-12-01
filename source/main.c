@@ -32,6 +32,7 @@
 #include "kirikiri.h"
 #include "kirikiri_bridge.h"
 #include "onscripter.h"
+#include "engine_saves.h"
 #ifdef VN_ONSCRIPTER
 #include <sys/time.h>
 #endif
@@ -2664,6 +2665,7 @@ static void start_kirikiri_menu(void)
 }
 
 static void esync_begin(int then_play);
+static void esync_exited(void);
 static void play_engine(void);
 static void kirikiri_start_request_done(void);
 
@@ -2710,7 +2712,7 @@ static int kirikiri_wait(void)
 	kirikiri_load_system_save();   /* endings seen meanwhile */
 	kirikiri_start_request_done();
 	if (status != 0) snprintf(notice, sizeof(notice), "The KiriKiri engine stopped (%d)", status);
-	if (sync_configured()) esync_begin(0);   /* the saves made meanwhile */
+	esync_exited();   /* the saves made meanwhile */
 	return 0;
 }
 
@@ -2769,30 +2771,29 @@ static void onscripter_endings_load(void)
    kidoku.dat, NScrflog.dat) in the game folder (Windows NScripter, ONScripter run there)
    or the folder named by "saves" in <name>.onscripter.txt, that are not here or older here.
    The source is only read; a replaced file is kept as NAME.bak; dates are kept (the
-   engine's save list shows them). Returns how many there are (copy = 1: copies them). */
-static int onscripter_is_save_file(const char *name)
+   engine's save list shows them, and the sync compares them). Returns how many there are
+   (copy = 1: copies them; *slots: how many of them are saveN.dat). */
+static int onscripter_import_from(char *from, size_t from_size)
 {
-	size_t length = strlen(name);
-	if (!strcasecmp(name, "gloval.sav") || !strcasecmp(name, "envdata") || !strcasecmp(name, "kidoku.dat")
-		|| !strcasecmp(name, "NScrflog.dat")) return 1;
-	if (length < 9 || strncasecmp(name, "save", 4) != 0 || strcasecmp(name + length - 4, ".dat") != 0) return 0;
-	for (size_t i = 4; i < length - 4; ++i) {
-		if (name[i] < '0' || name[i] > '9') return 0;
+	if (!onscripter_setting(games_dir, game_name, "saves", from, from_size)) {
+		snprintf(from, from_size, "%s", game_dir);
+		return 0;
 	}
 	return 1;
 }
 
-static int onscripter_import(int copy, char *message, size_t message_size)
+static int onscripter_import(int copy, char *message, size_t message_size, int *slots)
 {
 	char from[400], to[400];
-	if (!onscripter_setting(games_dir, game_name, "saves", from, sizeof(from))) snprintf(from, sizeof(from), "%s", game_dir);
+	onscripter_import_from(from, sizeof(from));
 	onscripter_savedir(to, sizeof(to));
+	if (slots != NULL) *slots = 0;
 	DIR *dir = opendir(from);
 	if (dir == NULL) return 0;
 	int count = 0, failed = 0;
 	struct dirent *entry;
 	while ((entry = readdir(dir)) != NULL) {
-		if (!onscripter_is_save_file(entry->d_name)) continue;
+		if (!nscripter_is_save_file(entry->d_name)) continue;
 		char source[700], target[700];
 		struct stat theirs, ours;
 		snprintf(source, sizeof(source), "%s/%s", from, entry->d_name);
@@ -2806,10 +2807,8 @@ static int onscripter_import(int copy, char *message, size_t message_size)
 		if (data == NULL || kirikiri_write_file(target, data, size) != 0) {
 			++failed;
 		} else {
-#ifdef VN_ONSCRIPTER
-			struct timeval times[2] = {{theirs.st_mtime, 0}, {theirs.st_mtime, 0}};
-			utimes(target, times);
-#endif
+			engine_set_file_time(target, (long long)theirs.st_mtime);
+			if (slots != NULL && nscripter_slot_number(entry->d_name) >= 0) ++*slots;
 		}
 		free(data);
 	}
@@ -2819,6 +2818,29 @@ static int onscripter_import(int copy, char *message, size_t message_size)
 		else snprintf(message, message_size, "Imported %d save files from %.60s", count, from);
 	}
 	return count;
+}
+
+/* Play with an empty save folder (never played here, or the saves only in the game's
+   folder): its saves imported first, as Import saves does. How many saves (slots). */
+static int onscripter_auto_import(char *message, size_t size)
+{
+	char folder[400], from[400];
+	onscripter_savedir(folder, sizeof(folder));
+	DIR *dir = opendir(folder);
+	struct dirent *entry;
+	int any = 0;
+	while (dir != NULL && !any && (entry = readdir(dir)) != NULL) any = nscripter_is_save_file(entry->d_name);
+	if (dir != NULL) closedir(dir);
+	if (any) return 0;
+	int named = onscripter_import_from(from, sizeof(from)), slots = 0;
+	char why[160];
+	int files = onscripter_import(1, why, sizeof(why), &slots);
+	if (files <= 0) return 0;
+	if (strstr(why, "failed")) snprintf(message, size, "%s", why);
+	else if (slots > 0) snprintf(message, size, "Imported %d save%s from %.80s", slots, slots == 1 ? "" : "s", named ? from : "the game folder");
+	else snprintf(message, size, "Imported the game's progress from %.80s", named ? from : "the game folder");
+	vn_log("onscripter: %s (%d files)", message, files);
+	return files;
 }
 
 /* The ONScripter game's menu in 3DVN (the title screen's place): play, endings, guide. */
@@ -2850,8 +2872,9 @@ static void start_onscripter_menu(void)
 	mode = MODE_TITLE;
 }
 
-/* Play: the ONScripter engine on the game, in its own window; 3DVN waits, hidden. */
-static void play_onscripter(void)
+/* Play (play_engine): the ONScripter engine on the game, in its own window; 3DVN waits,
+   hidden. */
+static void launch_onscripter(void)
 {
 #ifdef VN_ONSCRIPTER
 	char savedir[400], args[256] = "", font[400] = "", error[160];
@@ -2900,6 +2923,7 @@ static int onscripter_wait(void)
 	onscripter_load_globals();   /* endings seen meanwhile */
 	build_title_items();         /* Import saves may be gone */
 	if (status != 0) snprintf(notice, sizeof(notice), "The ONScripter engine stopped (%d)", status);
+	esync_exited();   /* the saves made meanwhile */
 	return 0;
 }
 
@@ -3000,7 +3024,7 @@ static void build_title_items(void)
 		if (ending_count > 0) title_items[title_count++] = TITLE_ENDINGS;
 		if (guide_file[0] != '\0') title_items[title_count++] = TITLE_GUIDE;
 #ifdef VN_ONSCRIPTER
-		if (onscripter_import(0, NULL, 0) > 0) title_items[title_count++] = TITLE_ONSCRIPTER_IMPORT;
+		if (onscripter_import(0, NULL, 0, NULL) > 0) title_items[title_count++] = TITLE_ONSCRIPTER_IMPORT;
 #endif
 		title_cursor = 0;
 		return;
@@ -4735,8 +4759,12 @@ static void draw_title_menu(void)
 			title_item_label(title_items[index]), index == title_cursor);
 		hot_add(40, first + (float)index * spacing, TOP_W - 80, 22, &title_cursor, index);
 	}
-	draw_line(HINT("D-pad choose   A confirm   B game list"), 40, 224, 0.4f,
-		C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
+	if (notice[0] != '\0' && vn_desktop_mode()) {   /* one screen: the notice where the hint was */
+		draw_line(notice, 40, 224, 0.4f, C2D_Color32(255, 200, 120, 255), Z_OVERLAY_TEXT, TOP_W - 80);
+	} else {
+		draw_line(HINT("D-pad choose   A confirm   B game list"), 40, 224, 0.4f,
+			C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
+	}
 }
 
 #if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
@@ -5963,6 +5991,9 @@ static SyncItem sync_items[SYNC_ITEMS_MAX > SAVE_SLOTS + 1 ? SYNC_ITEMS_MAX : SA
    computer). The bridge row: its newest save against the converted game's resume. */
 #define ESYNC_BRIDGE (-100)
 static int esync_import = -1, esync_import_count, esync_then_play;
+static char esync_imported[160];   /* what the import on Play did (play_engine) */
+static u32 esync_launch_at;        /* the engine's start, delayed for that notice (now_ms) */
+static void esync_launch(void);
 static void sync_start(int work, const char *message);
 static void open_panel(Panel which);
 static char esync_source[400], ksync_prefix[64];
@@ -6326,12 +6357,12 @@ typedef struct {
 	int (*auto_import)(char *message, size_t size);   /* saves imported into an empty save folder */
 	const char *review_help;                  /* the review's explanation (server) */
 } EngineSaves;
-static const EngineSaves kirikiri_saves;
+static const EngineSaves kirikiri_saves, onscripter_saves;
 
 /* The game being played in its own engine: its adapter; NULL for 3DVN's own games. */
 static const EngineSaves *esync_engine(void)
 {
-	return kirikiri_game ? &kirikiri_saves : NULL;
+	return kirikiri_game ? &kirikiri_saves : onscripter_game ? &onscripter_saves : NULL;
 }
 
 static void esync_local_path(const char *name, char *out, size_t size)
@@ -7045,29 +7076,104 @@ static void kirikiri_sync_apply(int work, FtpConn *ftp)
 	sync_step = SYNC_DONE;
 }
 
+static int kirikiri_auto_import(char *message, size_t size);
 static const EngineSaves kirikiri_saves = {
-	"kirikiri", kirikiri_sync_scan, kirikiri_sync_apply, launch_kirikiri, NULL,
+	"kirikiri", kirikiri_sync_scan, kirikiri_sync_apply, launch_kirikiri, kirikiri_auto_import,
 	"Pull: the server's saves replace yours. Push: yours replace the server's. Endings and "
 	"read marks are merged either way. 3DVN: the newest save, continued on the other side.",
+};
+
+/* ONScripter's adapter (platform/onscripter/README.md, "Save sync"). */
+static const EngineSaves onscripter_saves = {
+	"onscripter", NULL, NULL, launch_onscripter, onscripter_auto_import, "",
 };
 
 /* The sync around Play (then_play: before it; else after the engine exits). */
 static void esync_begin(int then_play)
 {
+	char message[300];
 	open_panel(PANEL_SYNC);
 	esync_then_play = then_play;
-	sync_start(WORK_SCAN, then_play ? "Syncing saves before playing..." : "Syncing the saves just made...");
+	snprintf(message, sizeof(message), "%s%s%s", then_play && esync_imported[0] ? esync_imported : "",
+		then_play && esync_imported[0] ? ".\n\n" : "",
+		then_play ? "Syncing saves before playing..." : "Syncing the saves just made...");
+	sync_start(WORK_SCAN, message);
 }
 
-/* Play, for a game in its own engine: with auto sync on, the game's saves are synced first
-   (and again when the engine exits); then the engine. */
+/* The engine has exited: with auto sync on, the saves made meanwhile are synced. */
+static void esync_exited(void)
+{
+	if (sync_configured() && esync_engine()->scan != NULL) esync_begin(0);
+}
+
+/* Play, for a game in its own engine: with an empty save folder, the saves in the game's
+   folder are imported first (said for a moment before the engine covers the screen); with
+   auto sync on, the game's saves are synced (and again when the engine exits); then the
+   engine. */
 static void play_engine(void)
 {
-	if (sync_configured()) {
+	const EngineSaves *engine = esync_engine();
+	esync_imported[0] = '\0';
+	if (engine->auto_import != NULL && engine->auto_import(esync_imported, sizeof(esync_imported)) <= 0) {
+		esync_imported[0] = '\0';
+	} else if (engine->auto_import != NULL) {
+		build_title_items();   /* Import saves may be gone */
+	}
+	if (sync_configured() && engine->scan != NULL) {
 		esync_begin(1);
 		return;
 	}
+	esync_launch();
+}
+
+/* The engine starts now, or after the import's notice has been seen. */
+static void esync_launch(void)
+{
+	if (esync_imported[0]) {
+		snprintf(notice, sizeof(notice), "%.90s", esync_imported);
+		esync_imported[0] = '\0';
+		esync_launch_at = now_ms() + 2500;
+		if (esync_launch_at == 0) esync_launch_at = 1;
+		return;
+	}
 	esync_engine()->launch();
+}
+
+/* Each frame: the engine's delayed start (esync_launch). */
+static void esync_launch_poll(void)
+{
+	if (esync_launch_at == 0 || (int)(now_ms() - esync_launch_at) < 0) return;
+	esync_launch_at = 0;
+	if (esync_engine() != NULL) esync_engine()->launch();
+}
+
+/* Play with an empty save folder: the game's own saves (a Windows install's savedata/, or
+   "saves FOLDER" in its .kirikiri.txt) imported first, as Import saves does. How many. */
+static int kirikiri_import_source(const char *dir, char *prefix, size_t size);
+static int kirikiri_auto_import(char *message, size_t size)
+{
+	static KirikiriFolder here;
+	char own[400], places[2][400], prefix[64], why[200];
+	kirikiri_datapath(own, sizeof(own));
+	if (kirikiri_folder_scan(own, NULL, &here) > 0) return 0;   /* saves here: never */
+	int count = 0;
+	snprintf(places[count++], sizeof(places[0]), "%s/savedata", game_dir);
+	if (kirikiri_setting(games_dir, game_name, "saves", places[count], sizeof(places[0]))) ++count;
+	for (int i = 0; i < count; ++i) {
+		if (!kirikiri_import_source(places[i], prefix, sizeof(prefix))) continue;
+		int copied = kirikiri_import(places[i], own, prefix, why, sizeof(why));
+		if (copied < 0) {
+			snprintf(message, size, "%.150s", why);
+		} else if (copied > 0) {
+			snprintf(message, size, "Imported %d save%s from %.80s", copied, copied == 1 ? "" : "s", i == 0 ? "the game folder" : places[i]);
+		} else {
+			snprintf(message, size, "Imported the game's progress from %.80s", i == 0 ? "the game folder" : places[i]);
+		}
+		vn_log("kirikiri: %s", message);
+		kirikiri_load_system_save();
+		return copied != 0 ? (copied < 0 ? 1 : copied) : 1;
+	}
+	return 0;
 }
 
 /* Folders with this game's saves to import: the game's own savedata/ (a Windows install),
@@ -8295,6 +8401,7 @@ static void autosync_poll(void);
 
 static void leave_game(void)
 {
+	esync_launch_at = 0;   /* a Play that has not started the engine yet */
 	if (onscripter_game) {
 		onscripter_game = 0;
 		ending_count = 0;
@@ -8395,7 +8502,7 @@ static void close_panel(void)
 	if (play) {
 		esync_then_play = 0;
 		if (sync_step == SYNC_DONE) snprintf(notice, sizeof(notice), "%.90s", sync_message);
-		esync_engine()->launch();
+		esync_launch();
 	}
 }
 
@@ -8433,10 +8540,10 @@ static void choose_title_item(void)
 		play_engine();
 		break;
 	case TITLE_ONSCRIPTER:
-		play_onscripter();
+		play_engine();
 		break;
 	case TITLE_ONSCRIPTER_IMPORT:
-		onscripter_import(1, notice, sizeof(notice));
+		onscripter_import(1, notice, sizeof(notice), NULL);
 		onscripter_load_globals();
 		build_title_items();
 		break;
@@ -9106,6 +9213,7 @@ int main(int argc, char **argv)
 	float notice_age = 0.0f;
 	u32 last = now_ms();
 	while (aptMainLoop()) {
+		esync_launch_poll();
 		if (kirikiri_wait()) continue;   /* a KiriKiri game is being played */
 		if (onscripter_wait()) continue;   /* an ONScripter game is being played */
 		hidScanInput();

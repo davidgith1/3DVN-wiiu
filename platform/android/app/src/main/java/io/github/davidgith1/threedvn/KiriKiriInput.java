@@ -22,7 +22,7 @@ import org.libsdl.app.SDLActivity;
  * game KAG takes it as a click, so a swipe up there gives one step only, unless the backlog
  * was opened in the last minute).
  *
- * The touch bar beside the picture (KiriKiriTouchBar) sends its actions through the methods
+ * The touch bar beside the picture (TouchBar) sends its actions through the methods
  * under "actions" below.
  *
  * Keys (KAG 3's own: Enter next / choose, A auto mode, F skip to the next choice, held Ctrl
@@ -48,7 +48,7 @@ import org.libsdl.app.SDLActivity;
  * Controllers' buttons are turned into these keys too (instead of SDL's controller buttons), so
  * every device behaves the same; the sticks still reach SDL.
  */
-final class KiriKiriInput {
+final class KiriKiriInput implements TouchBar.Actions {
 
     private static final int BUTTON_PRIMARY = MotionEvent.BUTTON_PRIMARY;
     private static final int BUTTON_SECONDARY = MotionEvent.BUTTON_SECONDARY;
@@ -196,7 +196,7 @@ final class KiriKiriInput {
     }
 
     // ----------------------------------------------------------------------------- actions --
-    // (KiriKiriTouchBar's buttons; the keys are G-Senjou's defaults, see the README)
+    // (TouchBar's buttons; the keys are G-Senjou's defaults, see the README)
 
     /** One step of the mouse wheel, where the mouse is. Kirikiri SDL2 hands SDL's wheel amount
      * to the scripts as it is, while KAG counts in Windows' units (120 a notch: the backlog
@@ -217,12 +217,28 @@ final class KiriKiriInput {
         press(keyCode);
     }
 
-    void keyDown(int keyCode) {
+    @Override
+    public void keyDown(int keyCode) {
         SDLActivity.onNativeKeyDown(keyCode);
     }
 
-    void keyUp(int keyCode) {
+    @Override
+    public void keyUp(int keyCode) {
         SDLActivity.onNativeKeyUp(keyCode);
+    }
+
+    /** The touch bar's buttons (Skip is keyDown / keyUp of Ctrl). */
+    @Override
+    public void button(String name) {
+        switch (name) {
+            case "auto": pressKey(KeyEvent.KEYCODE_A); break;
+            case "history": wheel(true); break;
+            case "menu": menu(); break;   // as Back on a remote
+            case "qsave": pressKey(KeyEvent.KEYCODE_F4); break;
+            case "qload": pressKey(KeyEvent.KEYCODE_F5); break;
+            case "quit": quit(); break;
+            default: break;
+        }
     }
 
     /** The game's own quit question (as closing its window on a PC). */

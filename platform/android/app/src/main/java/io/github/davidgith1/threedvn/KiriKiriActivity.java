@@ -23,7 +23,7 @@ public class KiriKiriActivity extends SDLActivity {
     public static final String EXTRA_ARGS = "args";           // more options, separated by spaces
 
     private KiriKiriInput input;
-    private KiriKiriTouchBar touchBar;   // big buttons in the side bars (phones), or null
+    private TouchBar touchBar;   // big buttons in the side bars (phones), or null
 
     @Override
     protected String[] getLibraries() {
@@ -35,7 +35,7 @@ public class KiriKiriActivity extends SDLActivity {
         debugSwitches(getIntent().getStringExtra(EXTRA_ARGS));   // before the engine is loaded
         super.onCreate(savedInstanceState);
         input = new KiriKiriInput(this);
-        touchBar = KiriKiriTouchBar.attach(this, input, getIntent().getStringExtra(EXTRA_GAME));
+        touchBar = TouchBar.attach(this, input, getIntent().getStringExtra(EXTRA_GAME), ".kirikiri.txt", null);
         // Android 13+ hands Back to the app as a callback (no key event): the game's back / menu
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(

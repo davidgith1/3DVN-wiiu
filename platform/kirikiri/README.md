@@ -97,6 +97,19 @@ would need its movies converted (`ffmpeg -i in.wmv -c:v mpeg1video -q:v 2 -c:a m
   `test/movie_stress.tjs` opens / plays / seeks / rewinds / pauses / stops / closes a movie every
   37 ms, then plays G-Senjou's movie. The MP2 sound is decoded on the sound thread (the
   WaveSoundBuffer's decoder), ~1-2 ms a second.
+
+  Cost per picture of `op_movie.mpg` (PC: Ryzen 7700X, `-krkrprof`'s `movie prof` line; arm64:
+  instructions executed under qemu, 8 pictures from 0:30):
+
+  | | PC before | PC after | arm64 instructions |
+  |---|---|---|---|
+  | decoding (pl_mpeg) | 4.05 ms, main thread | 4.4 ms, decoder thread | 32.6 M |
+  | YUV -> RGB | 1.63 ms + 0.29 ms copy, main | 1.06 ms into the layer, main | 22.4 M (pl_mpeg C) -> 2.4 M (NEON) |
+  | movie on the main thread | ~180 ms/s | ~31 ms/s | ~55 M -> ~2.4 M |
+
+  On the Shield (Cortex-A57, 1.9 GHz) that is roughly 30-40 ms of the main thread per picture
+  before (more than a 30 fps picture's 33 ms: the movie fell behind and input and drawing
+  waited) and ~2-3 ms after, with 15-25 ms per picture on the decoder thread's own core.
 - Not done: play rate, the mixer's picture/colour controls, seeking the sound to other than
   the start (`frame=` on a playing movie keeps the sound going).
 

@@ -22,6 +22,7 @@
 #include "tjsCommHead.h"
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <vector>
@@ -46,6 +47,23 @@
 //---------------------------------------------------------------------------
 // pl_mpeg reading from a KiriKiri storage (archives included)
 //---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
+// timings for the profiler (-krkrprof): one line per movie when it ends or is closed
+//---------------------------------------------------------------------------
+struct tTVP3dvnMovieStat
+{
+	double Sum = 0, Max = 0;
+	int Count = 0;
+	void Add(double ms) { Sum += ms; Count++; if (ms > Max) Max = ms; }
+	ttstr Text(const tjs_char *name) const
+	{
+		char buf[96];
+		snprintf(buf, sizeof buf, " avg %.2f max %.2f ms (%d)", Count ? Sum / Count : 0.0, Max, Count);
+		return ttstr(name) + ttstr(buf);
+	}
+};
+static std::atomic<long long> TVP3dvnMovieAudioNs(0);   // MP2 decoding, all threads
+
 static void TVP3dvnMpegLoad(plm_buffer_t *self, void *user)
 {
 	tTJSBinaryStream *stream = (tTJSBinaryStream *)user;
@@ -124,6 +142,7 @@ public:
 		tjs_int16 *out = (tjs_int16 *)buf;
 		tjs_uint done = 0;
 		TVP3dvnProfScope prof(TVP3DVN_PROF_MOVIE);
+		double t0 = TVP3dvnProfOn ? TVP3dvnProfNow() : 0;
 		while (done < bufsamplelen)
 		{
 			if (PendingPos * 2 >= Pending.size())
@@ -144,6 +163,7 @@ public:
 			PendingPos += n;
 		}
 		rendered = done;
+		if (TVP3dvnProfOn) TVP3dvnMovieAudioNs += (long long)((TVP3dvnProfNow() - t0) * 1e6);
 		return done == bufsamplelen;
 	}
 	bool SetPosition(tjs_uint64 samplepos)
@@ -234,8 +254,20 @@ struct tTVP3dvnMovie : public tTVPContinuousEventCallbackIntf
 
 	std::function<void()> Tick;
 
+	// profiler: per frame (video decode, YUV -> RGB, into the layer), per tick (main thread)
+	tTVP3dvnMovieStat StDecode, StConvert, StDraw, StTick;
+	void PrintStats()
+	{
+		if (!TVP3dvnProfOn || StTick.Count == 0) return;
+		TVPAddImportantLog(ttstr(TJS_W("(3DVN) movie prof: ")) + StDecode.Text(TJS_W("decode")) +
+			StConvert.Text(TJS_W(", convert")) + StDraw.Text(TJS_W(", draw")) + StTick.Text(TJS_W(", main tick")) +
+			TJS_W(", sound decode ") + ttstr((tjs_int)(TVP3dvnMovieAudioNs.exchange(0) / 1000000)) + TJS_W(" ms"));
+		StDecode = StConvert = StDraw = StTick = tTVP3dvnMovieStat();
+	}
+
 	~tTVP3dvnMovie()
 	{
+		PrintStats();
 		SetRunning(false);
 		TVP3dvnRelease(Audio, true);
 		TVP3dvnRelease(OverlayLayer, true);
@@ -540,9 +572,17 @@ void tTJSNI_VideoOverlay::Open(const ttstr &_name)
 		plm_frame_t *frame = NULL;
 		bool ended = false;
 		TVP3dvnProfScope prof(TVP3DVN_PROF_MOVIE);   // decoding, converting, drawing (Profile3dvn.h)
+		struct TickTime
+		{
+			tTVP3dvnMovie *M; double T0;
+			TickTime(tTVP3dvnMovie *m) : M(m), T0(TVP3dvnProfOn ? TVP3dvnProfNow() : 0) {}
+			~TickTime() { if (TVP3dvnProfOn) M->StTick.Add(TVP3dvnProfNow() - T0); }
+		} ticktime(m);
 		for (int budget = 8; m->Decoded <= target && budget > 0; budget--)
 		{
+			double t0 = TVP3dvnProfOn ? TVP3dvnProfNow() : 0;
 			plm_frame_t *f = plm_decode_video(m->Plm);
+			if (TVP3dvnProfOn) m->StDecode.Add(TVP3dvnProfNow() - t0);
 			if (!f) { ended = true; break; }
 			frame = f;
 			m->Decoded++;
@@ -556,7 +596,10 @@ void tTJSNI_VideoOverlay::Open(const ttstr &_name)
 				FirePeriodEvent(perSegLoop);
 				return;
 			}
+			double t0 = TVP3dvnProfOn ? TVP3dvnProfNow() : 0;
 			m->ToPixels(frame);
+			double t1 = TVP3dvnProfOn ? TVP3dvnProfNow() : 0;
+			if (TVP3dvnProfOn) m->StConvert.Add(t1 - t0);
 			m->Shown = number;
 			if (Mode == vomLayer)
 			{
@@ -570,6 +613,7 @@ void tTJSNI_VideoOverlay::Open(const ttstr &_name)
 					tTJSNC_Layer::ClassID, (iTJSNativeInstance**)&l)))
 					m->Draw(l, Rect.get_width(), Rect.get_height());
 			}
+			if (TVP3dvnProfOn) m->StDraw.Add(TVP3dvnProfNow() - t1);
 			FireFrameUpdateEvent(number);
 			if (TVP3dvnMovieOf(this) != m) return;
 			if (IsPrepare)
@@ -603,6 +647,7 @@ void tTJSNI_VideoOverlay::Open(const ttstr &_name)
 				m->StopAudio();
 				TVPAddLog(ttstr(TJS_W("(3DVN) movie: played to the end, ")) + ttstr(m->Decoded) +
 					TJS_W(" frames in ") + ttstr((tjs_int)(m->Now() * 1000)) + TJS_W(" ms"));
+				m->PrintStats();
 				SetStatusAsync(tTVPVideoOverlayStatus::Stop);   // all played
 			}
 		}

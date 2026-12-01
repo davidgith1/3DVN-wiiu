@@ -85,6 +85,9 @@ special font (Sazanami Gothic's ASCII, with `|` drawn as an ellipsis, which the 
     game gets Japanese menus with full-width digits, which Tsukihime's font cannot draw (the
     load menu showed only "Memory" and boxes).
 - `onsyuri-renderscale.patch`: `--render-scale N`, `--sharp-pixels` (below).
+- `onsyuri-windowscale.patch`: `--render-scale auto`, the window's last scaling step,
+  `--integer-fit` (below).
+- `onsyuri-timing.patch`: the frame log's blending time (with `onsyuri-framelog.patch`).
 - `onsyuri-tvcontrols.patch`: the TV remote / game controller mapping, D-pad navigation, the
   AUTO / SKIP badge (Controls, below).
 
@@ -121,6 +124,7 @@ games/<name>.onscripter.txt    title Tsukihime
                                converted tsukihime       (3DVN conversion: guide, endings; save bridge later)
                                guide tsukihime           (games/tsukihime.txt; default: the converted name)
                                args --render-scale 2 --width 1280 --height 960
+                                                         (without a --render-scale: auto, from the screen)
                                saves /path/to/old/saves  (Import saves from there instead of the game folder)
                                font smooth               (the smooth font below; `font game`: the game's
                                                           default.ttf, the default; `font FILE.ttf`: any font,
@@ -148,12 +152,50 @@ load menu, yes / no dialog, text, sprites, right-click menu, all in place, text 
 than the scaled 1x picture.
 
 Costs: every picture and effect is N² the pixels (CPU blending; 4x of 640x480 = 2560x1920 is
-~5 M pixels, ~20 MB a full-screen picture); fine on PC, to be measured on the Shield (pick N as
-the largest whole multiple that fits the screen, at most 3). `--sharp-pixels` (with
+~5 M pixels, ~20 MB a full-screen picture); measured below (4K). `--sharp-pixels` (with
 `--render-scale`) enlarges pictures with sharp pixels (each an N x N block, as KiriKiri's sharp
-scaling) instead of the engine's smoothing; text stays drawn at full resolution. To do: the
-window's own final scaling (when the window is not exactly N times the game) nearest at whole
-multiples.
+scaling; once, when the picture is loaded) instead of the engine's smoothing (which let a
+button image's neighbouring cell bleed in: a thin line above Tsukihime's option entries);
+text stays drawn at full resolution.
+
+**Choosing N and the last step** (`onsyuri-windowscale.patch`):
+
+- `--render-scale auto`: the largest whole N with 480 N within the screen's usable height (less
+  40 px for the title bar on PC), at most 4: a 1080p screen 2 (a 1280x960 window, as the
+  settings above), 1440p 3, 4K 4 (2560x1920); without `--width` / `--height` the window opens
+  at that size. 3DVN passes `--render-scale auto` when the settings file has no scale (PC and
+  Android; an explicit `--render-scale 2 --width 1280 --height 960` stays as it is on PC).
+- The picture to the window: SDL's default was *nearest* at any size (960 -> 1080 doubled
+  every 8th row); now nearest only at whole multiples, linear otherwise (e.g. 2560x1920 to a
+  4K screen's 2880x2160, a 1.125 step). The engine logs it: `3dvn output 3840x2160: the
+  2560x1920 picture shown at 2880x2160 (linear)`.
+- `--integer-fit`: the picture at the largest whole multiple instead (4K: 2560x1920 at 1:1,
+  black bars 120 px above and below, 640 px beside), every pixel sharp but 11 % smaller.
+- Compared on a 3840x2160 screen (emulator and PC, zoomed crops of title, Graphic Mode, Ending
+  List, load menu, text): scale 4 + the 1.125 linear step keeps the font's text clearly sharp
+  (it is drawn 4x, then barely softened) and the art's sharp pixels; `--integer-fit` is a little
+  crisper but smaller. Default: filled (the linear step); `--integer-fit` in `args` for 1:1.
+  Also tried: drawing at 4.5 (ratio 9 / 2, the engine allows halves), text at the final pixel
+  size: a little crisper still, but rectangles of half pixels (a button cell cut from a larger
+  picture) drew a stray 1-px line in Graphic Mode, so whole scales only.
+
+**Speed at 4K** (Android emulator, x86_64 on a Ryzen 7 7700X, 3840x2160 screen, `ONSYURI_FRAMELOG=1`;
+per frame during the opening logos' fades, all at the display's 60 Hz):
+
+| scale | picture | blend (effects) | draw (refresh + texture upload) | engine CPU skipping text (peak, one core) | memory (PSS) |
+|---|---|---|---|---|---|
+| 2 | 1280x960 | 0.3 ms | 0.3 ms | 20 % of a core | 84 MB |
+| 3 | 1920x1440 | 0.8 ms | 1.0 ms | 36 % | 120 MB |
+| 4 | 2560x1920 | 1.5 ms | 1.8 ms | 48 % | 196 MB |
+
+The hot paths (simpleperf, scale 4): the effects' blending (already SIMD, NEON on arm64, split
+over a thread pool: `USE_PARALLEL`), the texture upload (only the changed rectangle each
+frame; a fade changes all of it, ~20 MB) and, on the emulator only, its GPU pipe. Pictures are
+enlarged once when loaded (now a row widened once and copied N times). A Shield's Cortex-A57
+is roughly 5-7 times slower a core than this PC: a full-screen fade at scale 4 may need ~15-25
+ms a frame there (fewer frames during the fade; effects are timed, so they keep their length),
+reading pages costs little (only the text's rectangle changes). To check on the Shield; if fades
+stutter, `args --render-scale 3` (below) is 44 % fewer pixels.
 
 ## Smooth font (`font smooth`)
 
@@ -353,7 +395,8 @@ the activity is started by an Intent with the engine's command line.
   `exit()` ends the process at once (`_exit` after flushing): `exit()` from the engine's
   thread while SDL's threads run crashed in static destructors.
 - `patches/onsyuri-framelog.patch`: `ONSYURI_FRAMELOG=1` logs, every 2 s, the frames shown and
-  the time spent drawing / in `SDL_RenderPresent` (logcat tag `## onsyuri`; also on PC).
+  the time spent drawing / in `SDL_RenderPresent` / blending effects (`onsyuri-timing.patch`)
+  (logcat tag `## onsyuri`; also on PC).
 - **Games**: as on PC, any folder with an NScripter script in the app's `3dvn/games/` (internal
   storage or a drive's `Android/data/io.github.davidgith1.threedvn/files/3dvn/games/`) or its
   `onscripter/` folders (`Android/data/.../files/onscripter/`, internal and drives), with
@@ -369,13 +412,27 @@ the activity is started by an Intent with the engine's command line.
   the game's own `default.ttf` is passed as `--font` (the engine looks in the current folder,
   `/`); `font smooth` is the APK's font, copied to the app's `files/onscripter/fonts/` on the
   first Play.
-- **Resolution**: without `--render-scale` in `args` the activity adds `--render-scale N`
-  (the largest whole multiple of 480 that fits the screen's height, at most 3: 1080p 2,
-  1440p 3, 4K 3) and `--sharp-pixels`. A `--render-scale` in `args` (e.g. a PC settings file's
-  `args --render-scale 2 --width 1280 --height 960`) is kept as it is, without
-  `--sharp-pixels` unless given. `--width` / `--height` are always left out on Android: with
-  both the engine stretches the picture over the whole screen (`flushDirect`), without them
-  it fills the screen's height at 4:3 (1440x1080 on a 1080p TV), black bars beside.
+- **Resolution**: a TV box may run apps at 1080p on a 4K TV and upscale the whole screen: the
+  Shield reports (`adb shell wm size`) physical 3840x2160, override 1920x1080. The engine's
+  surface then gets buffers of the display mode's real size (`SurfaceHolder.setFixedSize`;
+  the size from `Display.getMode().getPhysicalWidth/Height()`, or for TVs whose mode reports
+  the UI's size the `vendor.display-size` / `sys.display-size` property, as androidx's
+  `DisplayCompat` does), when it is larger than the apps' size: Android's documentation of
+  `Display.Mode` ("applications running on a 4K display may have their UI laid out and
+  rendered in 1080p and then scaled up. Applications can take advantage of the extra
+  resolution by rendering content through a SurfaceView using full size buffers"), and what
+  Kodi does for its 4K GUI (`ANativeWindow_setBuffersGeometry` with the mode's physical size,
+  `xbmc/windowing/android/AndroidUtils.cpp`). SDL then sees a 3840x2160 window; touch and mouse
+  positions (the view's, 1080p) are scaled to it. 1080p TVs and phones (no larger mode) are
+  left as before. The activity adds `--render-scale N` from that height (480 N within it, at
+  most 4: 1080p 2, 1440p 3, 4K 4) and `--sharp-pixels`; the engine shows the picture filled to
+  the height (4K: 2560x1920 at 2880x2160, linear; above). A `--render-scale` in `args` counts
+  only without `--width` / `--height`: with them it is a PC window's (the PC settings file's
+  `args --render-scale 2 --sharp-pixels --width 1280 --height 960` gives 4 on a 4K TV); alone
+  it is used on Android too (e.g. `args --render-scale 3` for a slow box). `--width` /
+  `--height` are always left out on Android: with both the engine stretches the picture over
+  the whole screen (`flushDirect`), without them it fills the screen's height at 4:3, black
+  bars beside. `--integer-fit` in `args` shows it at a whole multiple (1:1 at 4K, a border).
 - **Controls**: no key code in the activity: SDL hands the remote's keys and a controller to
   the engine, whose mapping is above (Controls). Only the Menu key (Android would open its own
   menu) and Android 13+'s back gesture (a callback, no key: a short Back) are passed on. On
@@ -389,7 +446,8 @@ the activity is started by an Intent with the engine's command line.
   --es game GAME_FOLDER [--es args 'LINES'] [--es env 'NAME=VALUE;...']` (game folders in the
   app's folders only). `env` sets variables before SDL starts, e.g.
   `SDL_AUDIODRIVER=disk;SDL_DISKAUDIOFILE=/data/data/io.github.davidgith1.threedvn/files/audio.raw`
-  (the sound as raw 44.1 kHz 16-bit stereo) or `ONSYURI_FRAMELOG=1`.
+  (the sound as raw 44.1 kHz 16-bit stereo), `ONSYURI_FRAMELOG=1` or `ONSCRIPTER_RENDER_SCALE=3`
+  (that scale, whatever the screen).
 
 Checked in the emulator (Android 14 x86_64 images: a 1920x1080 "TV" AVD and a 2400x1080 phone
 AVD; screenshots, `adb shell input keyevent`): the game list shows "Tsukihime (ONScripter)"
@@ -413,5 +471,17 @@ memory 160 vs 200 MB; first frame after a load 140-280 ms.
 To check on the Shield: the remote's keys arrive as above (centre = `SELECT`, Back held as
 AC_BACK down ... up, play / pause, rewind, fast-forward), the controller's D-pad (a hat:
 KiriKiri had to map it itself; SDL opens controllers here, "GameController found"), sound
-(real audio output), speed at render-scale 2 (1080p output) and 3 if the Shield outputs
-4K (`--es env ONSYURI_FRAMELOG=1`), that no touch bar shows, the game on the USB drive.
+(real audio output), that no touch bar shows, the game on the USB drive. 4K: logcat shows
+`ONScripter: surface 3840x2160 (apps get 1920x1080)`, SDL's `Window size: 3840x2160` and the
+engine's `3dvn output 3840x2160: the 2560x1920 picture shown at 2880x2160 (linear)`; text
+visibly sharper than before; speed of fades at 4 and 3 (`--es env
+'ONSYURI_FRAMELOG=1;ONSCRIPTER_RENDER_SCALE=3'`, the opening logos and a skip through a
+scene: frames per 2 s near 120 while fading, blend + draw well under 16 ms).
+
+Checked in the emulator for 4K (December 2026): an Android 14 x86_64 AVD with a 3840x2160
+screen and `wm size 1920x1080` (the Shield's setup; no Android TV x86_64 image), the PC's
+settings file (`args --render-scale 2 --sharp-pixels --width 1280 --height 960`, `font
+smooth`): surface 3840x2160, scale 4, the title, Option, Graphic Mode, Ending List (no stray
+lines), the load menu, a loaded save's text pages, by keys and taps (positions scaled); the
+screenshots compared at the screen's real size (`adb emu screenrecord screenshot`: `screencap`
+gives the 1080p UI size). A 1920x1080 AVD: no fixed size, scale 2, as before.

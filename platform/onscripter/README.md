@@ -85,9 +85,11 @@ special font (Sazanami Gothic's ASCII, with `|` drawn as an ellipsis, which the 
     game gets Japanese menus with full-width digits, which Tsukihime's font cannot draw (the
     load menu showed only "Memory" and boxes).
 - `onsyuri-renderscale.patch`: `--render-scale N`, `--sharp-pixels` (below).
+- `onsyuri-tvcontrols.patch`: the TV remote / game controller mapping, D-pad navigation, the
+  AUTO / SKIP badge (Controls, below).
 
 Not yet checked: sound (headless runs use SDL's dummy driver; `CD/trackNN.ogg` is found
-through the engine's case-insensitive lookup), effects one by one, auto mode, the
+through the engine's case-insensitive lookup), effects one by one, the
 whole game, its gallery / Eclipse extras.
 
 ## In 3DVN's game list (PC)
@@ -204,6 +206,87 @@ dialog: identical line breaks and positions; at 1x the new font is anti-aliased.
 (`test/go3dvn.sh`): `font smooth` starts the engine with the font; without it, none is passed.
 The font is 1.6 MB (its kanji kept for other games' leftover Japanese).
 
+## Controls: TV remote and game controller
+
+The mapping is in the engine (`patches/onsyuri-tvcontrols.patch`, `ONScripter_event.cpp`), the
+same on PC (any SDL game controller, in 3DVN's `onsyuri` or alone) and on Android, where SDL
+delivers a TV remote's keys as SDL keys and a gamepad as an SDL game controller: the future
+ONScripterActivity needs nothing of its own for them. It replaces Yuri's controller table (A
+Enter, B Esc, X / LS Ctrl, Y space, Back `0`, Guide F10, Start `a`, LB `o`, RB `s`; no
+long press, no lookback). Picture: [controls.png](controls.png) ([svg](controls.svg)).
+
+| remote (Android key → SDL key) | controller (SDL button) | does (as NScripter's key / mouse) |
+|---|---|---|
+| centre (DPAD_CENTER → `SELECT`), Enter | A | Enter: next line; press the highlighted entry |
+| Back (`AC_BACK`), Menu (`MENU`) | B, BACK (Share), START (Options) | right click: the right-click menu; closes it, the save / load menu, the lookback, the hidden text; No in a yes / no |
+| ... held 0.8 s | ... held 0.8 s | the quit question ("Quit the game?"; Yes ends the engine → 3DVN) |
+| D-pad (`UP` ...) | D-pad | arrow keys: to the nearest choice / entry / button that way; up in the text: lookback |
+| rewind (`AUDIOREWIND`) | X | wheel up: the lookback, a page further back each press |
+| play / pause (`AUDIOPLAY`) | Y | `a`: auto mode on / off |
+| fast-forward (`AUDIOFASTFORWARD`), held | RB, right trigger, held | Ctrl: skips while held |
+| next track (`AUDIONEXT`) | LB, left trigger | `s`: skip to the next choice (the menu's "Progress to Next Choice"; any press stops it) |
+| | L3 (left stick pressed) | hide / show the text window (the menu's windowerase) |
+| | Guide, R3, sticks | nothing (Guide: the system's) |
+
+Keyboard and mouse are unchanged, but for: up / down / left / right move by position as the
+D-pad (Yuri's up / down went through the list in its own order; left / right did nothing in a
+yes / no), Enter in auto mode as A, and the badge.
+
+What the engine does for it (all in the patch):
+
+- **D-pad between buttons** (`moveCursorOnButton3dvn`): up / down to the nearest button in the
+  same column (round to the other end at the end of a list), left / right in the same row (no
+  wrap: Yes / No); with nothing highlighted any direction highlights the first (the first
+  choice, menu entry, Yes). It highlights by itself, not only through the mouse it warps there
+  (Yuri's way), as on Android the warped mouse sends no motion. `btn` buttons with nothing to
+  show (Tsukihime's title logo, a secret button: its picture lies outside the button image) are
+  passed over; the mouse still finds them. Choices (`select`), the right-click menu, save / load
+  (20 slots), yes / no dialogs, the lookback, the title's `btnwait` menus: all the same code.
+- **Right click** (B / Back): the engine's own right click where the mouse is (the menu, Esc
+  in its dialogs). While a line is typed (no menu there in NScripter) it opens at the end of the
+  line.
+- **Held Back / B (0.8 s)**: a timer event, so the question comes while the button is still
+  held; from an open menu, the lookback or a yes / no it first backs out (one right click per
+  wait), then asks at the game's next wait (as the `end` system call; English text from
+  `--english`). A release before 0.8 s is the right click.
+- **Auto mode**: NScripter ends auto mode on any key or click. Enter / space / A / centre now
+  go on at once (the rest of the line, the next line) and **auto mode stays on** (as 3DVN's
+  KiriKiri change); Ctrl leaves it on too; other keys, clicks and Y end it, as before.
+- **AUTO / SKIP badge**: ONScripter shows nothing in auto mode or while skipping (`s`, the
+  menu's skip, Ctrl held). A small "AUTO" / "SKIP" box at the picture's bottom right (scaled
+  with `--render-scale`), drawn into the texture only: screenshots, effects and saves do not
+  see it.
+- **Lookback**: up / down page it (up: further back, down: forward, past the end it closes),
+  Enter / A closes it, as does B.
+- **Android**: the engine sets `SDL_HINT_ANDROID_TRAP_BACK_BUTTON`, so Back reaches the game
+  instead of closing the activity.
+
+Quick save / load: NScripter has no keys for them (only the menu's Save / Load, and the
+`savegame` / `loadgame` commands a script may bind). A 3DVN quick slot would be small to add
+in the engine (`writeSaveFile(N)` / `loadSaveFile(N)` on, e.g., L3 / R3 held, into a slot the
+game's menu does not show, e.g. `save99.dat`; NScripter's `savenumber` caps the menu at 20),
+but it bypasses the game's `saveon` / `saveoff` guards and `loadgosub`: left out for now.
+
+**Tests** (headless, `test/go.sh`): `TESTPAD=1` starts the engine with `ONSYURI_TEST_PAD`, which
+attaches an SDL virtual game controller (`SDL_JoystickAttachVirtual`) and turns keypad keys into
+its buttons, so the real controller path runs (`pad:BUTTON`, `padhold:BUTTON:SECONDS`,
+`paddown:` / `padup:` steps; BUTTON `a b x y back start lb rb lt rt l3 r3 up down left right`).
+The remote's keys are sent as keys (`key:XF86Back`, `XF86AudioRewind`, `XF86AudioPlay`,
+`XF86AudioForward`). Checked on Tsukihime with screenshots, controller only from the title:
+title menu up / down (round, the hidden logo button passed over), START GAME → its sub-menu →
+Resume → the load menu (D-pad over 20 slots, A on a slot) → "Load from slot Memory 14?" (left /
+right between Yes / No, B = No, Yes loads), A advances text, Y → AUTO badge and auto mode, A
+in auto mode goes on and auto stays on, Y off, B / Start / Back open and close the right-click
+menu, D-pad through it (round), Save → the save menu → a new slot saved (`save11.dat`), X / up
+→ lookback, X / up again further back, down forward, A / B close it, RB held → SKIP badge and
+skipping (gone on release), LB / left trigger → skip to the next choice (the badge until the
+choice), D-pad through the choice and A takes "2. Don't skip", L3 hides / shows the text (also
+pressed while a line is typed), Back / B held from the text, the save menu, the lookback and
+"Return to the title?" → "Quit the game?" (No → back to the text; Yes → the engine ends), B
+while typing → the menu after the line, the remote's keys as above, and all at
+`--render-scale 2`. Not checked: a physical pad (no hardware here), Android (no ONScripter
+activity yet).
+
 ## Design: save sync
 
 What an NScripter game keeps in its save folder:
@@ -266,13 +349,18 @@ the app's SDL2 / SDL2_ttf, in an activity of its own in its own process.
   (`ThreeDvnActivity.startONScripter`, `onscripterRunning`, as `startKiriKiri`); games from the
   app's `onscripter/` or `3dvn/games/` folders (USB drives: each drive's app folder).
   NScripter games are a few archives, no listing problem as KiriKiri's 23,000 loose files.
-- **Controls** (Yuri already maps an SDL game controller and turns a long press into the menu):
-  D-pad -> arrow keys (ONScripter moves through choices and menus with them), centre / A ->
-  Enter, Back / B / Menu -> right click (the right-click menu; Esc in a yes / no dialog = No),
-  Back held -> the quit question, right shoulder held -> Ctrl (skip), Y -> `a` (auto mode),
-  X / rewind -> wheel up (lookback). Phones: Tsukihime is 4:3, so the side bars are wide: the
-  KiriKiri touch bar (`KiriKiriTouchBar`) with these keys (Skip, Auto, Log, Menu, Quit; quick
-  save / load have no keys in NScripter: the menu's Save / Load).
+- **Controls**: done in the engine (Controls, above): the remote's keys and a gamepad reach
+  `libonsyuri.so` through SDL as they are, so ONScripterActivity must **not** route them through
+  `KiriKiriInput` (which turns them into KAG's keys) and needs no key code of its own. To check
+  there: that SDLActivity hands the Shield controller's D-pad (a hat) to SDL's game controller
+  (KiriKiri had to map the hat itself because SDL opened no controllers there; ONScripter opens
+  them), that held Back arrives as AC_BACK down ... up (Android 13+'s back *gesture* is a
+  callback: a short Back only), and the media keys of the Shield remote. Touch: Yuri's own
+  (a tap is a click, a long press 1.2 s or three fingers the menu, four fingers skip, a swipe
+  the lookback). Phones: Tsukihime is 4:3, so the side bars are wide: the KiriKiri touch bar
+  (`KiriKiriTouchBar`) with these keys (Skip = Ctrl held / `s`, Auto = `a`, Log = wheel up,
+  Menu = right click, Quit = the quit question; quick save / load have no keys in NScripter:
+  the menu's Save / Load).
 - **Resolution**: `--render-scale` = the largest whole multiple of 480 that fits the screen's
   height (1080p: 2, 4K: 4, capped at 3 until measured), then the window scaled to fit.
 - First steps: the emulator (own AVD), then measure on a Shield (render-scale 2 vs 3).

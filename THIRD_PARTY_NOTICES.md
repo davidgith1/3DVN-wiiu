@@ -40,6 +40,24 @@ licenses. No game content is included anywhere in this repository or its release
 - **pl_mpeg** (`third_party/pl_mpeg/pl_mpeg.h`, by Dominic Szablewski; MPEG-1 video and MP2
   audio for KiriKiri games' movies, compiled into the engine): MIT license (text in
   `third_party/pl_mpeg/README.md`). No FFmpeg is used.
+- **LibAtrac9** (<https://github.com/Thealexbarney/LibAtrac9>, C decoder, fetched at commit
+  efca2e3 by `platform/kirikiri/build_linux.sh`; ATRAC9 voices, `.at9`, e.g. Fate/hollow
+  ataraxia's voice patch): MIT license, Copyright (c) 2018 Alex Barney. Permission is hereby
+  granted, free of charge, to any person obtaining a copy of this software and associated
+  documentation files (the "Software"), to deal in the Software without restriction, including
+  without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+  and/or sell copies of the Software, and to permit persons to whom the Software is furnished
+  to do so, subject to the following conditions: The above copyright notice and this
+  permission notice shall be included in all copies or substantial portions of the Software.
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+  INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+  PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR
+  ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+  ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+- **libopus** and **opusfile** (Xiph.Org; Ogg Opus voices, `.opus`): part of Kirikiri Z's
+  sources (`external/krkrz/external/opus`, `opusfile`) and built into the engine as they are;
+  BSD 3-clause licenses (texts: `COPYING` in each of those folders).
 - **Liberation Serif** 2.1 (the engine's default font: `font.ttf` next to the PC build, and
   `platform/android/app/src/main/assets/kirikiri/LiberationSerif-Regular.ttf` in the APK):
   SIL Open Font License 1.1, Digitized data copyright (c) 2010 Google Corporation with Reserved

@@ -718,6 +718,14 @@ a byte order mark, which KiriKiri reads like its own encodings), merges and impo
 
 ## Save sync (PC)
 
+The engine-independent part of this sync is shared with ONScripter games ("engine saves" in
+`source/main.c`: `EngineSaves`, one adapter per engine; platform/onscripter/README.md "Save
+sync"): the save folder `saves/<engine>/<name>/`, the server's `/3dvn/<engine>/<name>/`, the
+review, copying slots whole, the sync around Play and after the engine exits. **Play with an
+empty save folder** first imports the game's own saves (its `savedata/` or the `saves FOLDER`
+of its `.kirikiri.txt`), as Import saves does, and says so for a moment ("Imported 2 saves
+from the game folder") before the engine starts.
+
 ### (a) KiriKiri saves through the sync server
 
 **Sync Saves** in a KiriKiri game's menu, and around **Play** when auto sync is on (before

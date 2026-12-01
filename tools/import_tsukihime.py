@@ -8,7 +8,8 @@ GAME_DIR  the folder with nscript.dat, arc.sar, arc.nsa, arc1.nsa and CD/track*.
 OUT_DIR   the 3DVN game folder to write (pack it with make_pack.py)
 --script-only  only the scripts (pictures and sound already converted)
 
-Saves and progress: tsukihime_saves.py, after this.
+Saves and progress: tsukihime_saves.py, after this; or 3DVN's own Sync Saves of the
+ONScripter game, through onscripter.map (written here too).
 
 Output: bg/ (320x240, the 640x480 picture at half size) and hd/bg/ (640x480), sprites/ and
 hd/sprites/ (characters, their NScripter masks turned into alpha), audio/ (music from CD/,
@@ -934,6 +935,43 @@ def translate(folder, out_dir, assets, log=print, translator=None):
     return t
 
 
+def write_onscripter_map(game, out_dir, t, assets):
+    """onscripter.map: what 3DVN's in-app save bridge (source/onscripter_bridge.c; the
+    ONScripter game's Sync Saves, platform/onscripter/README.md "Save sync" (b)) needs to
+    carry a saveN.dat to this conversion and back without the translator:
+      onscripter-map 1
+      script SIZE           nscript.dat's size (the map belongs to that script)
+      place SRC_W SRC_H SCREEN_X SCALE   where `ld` puts a standing picture (Translator.place)
+      L NS PART LINE        NScripter line NS (1-based) on (until the next L): the first 3DVN
+                            line placed at or after it is line LINE (0-based) of ch/partPART.3vs
+      I STEM KIND MASKED TINT W H PATH   a picture: its 3DVN name, bg / sprite, NScripter
+                            mask (0/1), monocro tint (or -), size in the original (0 0 if not
+                            known), archive path"""
+    import bisect
+    placed = sorted(t.part_lines)
+    lines = ["onscripter-map 1",
+             "script %d" % os.path.getsize(os.path.join(game, "nscript.dat")),
+             "place %d %d %d %g" % (SRC_W, SRC_H, SCREEN_X, SCALE)]
+    previous = None
+    for number in sorted(t.line_map):
+        at = bisect.bisect_left(placed, t.line_map[number])
+        if at >= len(placed):
+            break
+        name, line = t.part_lines[placed[at]]
+        value = (int(name[len("ch/part"):]), line)
+        if value != previous:
+            lines.append("L %d %d %d" % (number, value[0], value[1]))
+            previous = value
+    for (path, kind, masked, tint), stem in sorted(assets.wanted.items(), key=lambda kv: kv[1]):
+        size = assets.sizes.get((path.lower(), masked)) if kind == "sprite" else None
+        w, h = size if size else (0, 0)
+        lines.append("I %s %s %d %s %d %d %s" % (stem, kind, 1 if masked else 0, tint or "-", w, h,
+                                                path.replace("/", "\\")))
+    with open(os.path.join(out_dir, "onscripter.map"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+    return len(lines)
+
+
 # Labels main.3vs and extras.3vs start the story at.
 ENTRY_LABELS = ("L_f20", "L_openning", "L_eclipse", "L_mmstaffroom")
 
@@ -1028,6 +1066,7 @@ def main():
     assets = Assets(files, args.out)
     t = translate(args.game, args.out, assets)
     write_entry_files(args.out, t.label_file)
+    print("onscripter.map: %d lines" % write_onscripter_map(args.game, args.out, t, assets))
     if not args.script_only:
         done, missing = assets.convert()
         print("pictures: %d converted, %d missing" % (done, missing))

@@ -106,6 +106,10 @@ int gs_find_say(const GsProgram *program, const char *text, int near_pc);
    its key as gs_find_say compares them. Number of instructions. A text's key. */
 const char *gs_say_text(const GsProgram *program, int pc, char *key, size_t key_size);
 int gs_code_count(const GsProgram *program);
+/* Instruction pc's kind (GS_CODE_*; -1 if pc is out of range) and, when line is given, the
+   line of its source file (1-based; of the included file for an included instruction). */
+enum { GS_CODE_OTHER, GS_CODE_SAY, GS_CODE_CALL, GS_CODE_PAGE };
+int gs_code_info(const GsProgram *program, int pc, int *line);
 void gs_text_key(const char *text, char *key, size_t key_size);
 
 /* Advances a background fade and returns the elapsed time after it finished. */

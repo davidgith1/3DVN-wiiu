@@ -1725,6 +1725,15 @@ int gs_code_count(const GsProgram *program)
 	return program != NULL ? program->code_count : 0;
 }
 
+int gs_code_info(const GsProgram *program, int pc, int *line)
+{
+	if (program == NULL || pc < 0 || pc >= program->code_count) return -1;
+	const Instr *instr = &program->code[pc];
+	if (line != NULL) *line = instr->line;
+	return instr->op == OP_SAY ? GS_CODE_SAY : instr->op == OP_CALL ? GS_CODE_CALL
+		: instr->op == OP_PAGE ? GS_CODE_PAGE : GS_CODE_OTHER;
+}
+
 void gs_text_key(const char *text, char *key, size_t key_size)
 {
 	say_key(text, key, key_size);

@@ -92,6 +92,11 @@ fate-hollow-ataraxia/           (e.g. games/fate-hollow-ataraxia in 3DVN's folde
   patch.xp3 patch2.xp3 patch3.xp3 patch_lang_english.xp3 settings.tjs   (English patch: optional)
 ```
 
+Known limit: the game's first start writes `config.ksc` with the save folder's full path (its
+"where to put the saves?" question, answered here with the engine's `-datapath`); later starts
+use that path, so if the save folder moves (another `-datapath`, the 3DVN folder moved, the same
+game folder used from Android), delete `config.ksc` from the game folder.
+
 The `.sig` files, `label.dat`, the `.cab`s and `krmovie.dll` are not needed (the cabs hold the
 installer's engine files only). Start it with the folder's `data.xp3`:
 `build-kirikiri/dist/krkrsdl2 fate-hollow-ataraxia/data.xp3` (3DVN's game list does that).

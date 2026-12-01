@@ -117,7 +117,10 @@ a converted copy of the same game is a separate entry. Picking it opens 3DVN's m
   `gloval.sav`, `envdata`, `kidoku.dat`, `NScrflog.dat` from the game folder (where NScripter and
   Tsukihime's bundled ONScripter-EN keep them) or the folder named by `saves`, when missing or
   older here; a replaced file is kept as `.bak`; dates are kept (the engine's save list shows
-  file dates). The source is only read.
+  file dates). The source is only read. **On Play with an empty save folder** (never played
+  through 3DVN on this device) the same import happens first, said for a moment ("Imported 7
+  saves from the game folder") before the engine starts.
+- **Sync Saves**: through the sync server, and around Play with auto sync on (below, "Save sync").
 
 ```
 games/<name>.onscripter.txt    title Tsukihime
@@ -136,7 +139,7 @@ Checked headless (`test/go3dvn.sh`, 3DVN's PC build image): the list shows "Tsuk
 `gloval.sav`), Guide, Import saves; Play opens the engine on the title screen (the imported
 saves skip the first-start notices); quitting it returns to the menu, Import saves gone.
 
-Not yet: Sync Saves (below), Windows (process start), Continue / Load from 3DVN's menu.
+Not yet: Windows (process start), Continue / Load from 3DVN's menu.
 
 ## Text at screen resolution and sharp scaling
 
@@ -330,47 +333,90 @@ while typing → the menu after the line, the remote's keys as above, and all at
 `--render-scale 2`. Not checked: a physical pad (no hardware here), Android (no ONScripter
 activity yet).
 
-## Design: save sync
+## Save sync
 
-What an NScripter game keeps in its save folder:
+What an NScripter game keeps in its save folder, and how 3DVN syncs it:
 
 | file | what | sync |
 |---|---|---|
-| `saveN.dat` | slot N: `ONS` + version (2.6 ONScripter-EN, 2.8 Ogapee / Yuri), the screen, variables 0-199, call stack (byte offsets into the script), the text pages, the script **line** it restarts at | whole files, the newer wins |
-| `gloval.sav` | global variables 200-4095 (int + string each): endings, unlocks | merged: per variable the larger number (flags only grow), a string from the side whose number won |
-| `kidoku.dat` | read marks (`kidokuskip`) | merged: OR |
+| `saveN.dat` | slot N: `ONS` + version (2.6 ONScripter-EN, 2.8 Ogapee / Yuri), the screen, variables 0-199, call stack (byte offsets into the script), the text pages, the script **line** it restarts at | whole files, the newer wins (file date) |
+| `gloval.sav` | global variables 200-4095 (int + string each): endings, unlocks | merged: per variable the larger number (flags only grow), the string of the side whose number won |
+| `kidoku.dat` | read marks (`kidokuskip`; Tsukihime has none) | merged: OR |
 | `NScrflog.dat` | files shown (CG / music unlocks) | merged: union |
 | `envdata` | the engine's settings (window, volume) | per device, not synced |
 
-**(a) Through the sync server**, as KiriKiri's (a): `saves/onscripter/<name>/` against
-`/3dvn/onscripter/<name>/`, with the same review screen. A slot's time is the file's date (the
-save itself holds none; ONScripter's own save list shows the file date), so the date must be
-kept when a file is copied (Import does) and sent with it (a small `times.txt` on the server,
-as FTP has no reliable way to set a date). The merge rules above make a round trip lose nothing.
+The engine-independent part is the "engine saves" layer in `source/main.c` (`EngineSaves`,
+shared with KiriKiri: the save folder `saves/<engine>/<name>/`, the server's
+`/3dvn/<engine>/<name>/`, the review, copying slots, the sync around Play and after the engine
+exits, the import on the first Play); ONScripter's adapter is `onscripter_sync_scan` /
+`onscripter_sync_apply`; the file merges are in `source/engine_saves.c`
+(`tests/test_engine_saves.c`).
 
-**(b) Continue on the other side (ONScripter Tsukihime <-> 3DVN's converted Tsukihime).**
-- ONScripter -> 3DVN: `tools/tsukihime_saves.py` already turns every `saveN.dat` into a 3DVN
-  save at the same click (part, instruction, variables, calls in progress, picture, sprites,
-  tint, music, page, backlog), and `gloval.sav` into `tsukihime.3vglobal`. It runs the
-  converter's translator in Python to map a script line to an instruction, so for the in-app
-  sync (C, PC only, as the KiriKiri bridge): `import_tsukihime.py` writes that map into the
-  conversion (`onscripter.map`: NScripter line -> part and instruction; return offsets ->
-  instructions; image spec -> 3DVN picture name), and C code reads `saveN.dat` (the fields
-  `nscripter.read_save` reads) and writes the `.3vsav` with `savefile.c`, as `make_3vsav` does.
-- 3DVN -> ONScripter (not done anywhere yet): the resume's part / instruction is mapped back
-  (the same map, inverse: the NScripter line of the instruction's text line; an ONScripter save
-  restarts at the start of a line, and Tsukihime's lines are single sentences, so nothing is
-  replayed); call stack -> return byte offsets; variables 0-199 as they are (the conversion
-  keeps NScripter's numbers: `v50` is `%50`); bg / sprites / music back to their specs. The
-  save is written by taking the newest `saveN.dat` of the game as a template (all the window,
-  font and sprite fields as the game sets them) and replacing those fields, into a free slot
-  (or the slot 3DVN's resume came from), dated with the resume's time.
-- Endings and the other globals need no mapping: 3DVN's `g_vN` **is** `gloval.sav`'s variable N
-  (merge: the larger). Read text: `kidoku.dat` positions <-> `.3vread` lines through the map.
+**(a) Through the sync server.** **Sync Saves** in the ONScripter game's menu, and with auto
+sync on before Play and when the engine exits (the same code on PC and Android): the review
+(Pull / Push / Newest of each) lists the slots by number. A slot's time is its file's date (the
+save holds none; ONScripter's own save list shows the date): kept when a file is copied here,
+and sent along in the server's `times.txt` (`<seconds> <name>` per line; FTP servers are not
+trusted to keep a date, and 3DVN's FTP client has no `MFMT`, although the sync server's
+pyftpdlib would take one). Replaced files keep a `.bak`, here and on the server. The merges above
+run both ways on every sync, so a round trip loses nothing and a second sync changes nothing.
 
-What is Tsukihime-specific: the map (it comes from Tsukihime's converter, as G-Senjou's bridge
-from its own), the endings' variables. General for NScripter games: (a) sync, Import, endings by
-variable, `--english`, word wrap, `--render-scale`.
+**(b) Continue on the other side (ONScripter Tsukihime <-> 3DVN's converted Tsukihime).** With
+`converted <name>` in `<name>.onscripter.txt` and the conversion in the game list, the review
+has a **3DVN** row, as KiriKiri's: the newest `saveN.dat` (here or on the server) against the
+conversion's resume (`saves/<converted>_resume.3vsav`, here or on the server).
+- The conversion carries `onscripter.map` (written by `import_tsukihime.py`): from each
+  NScripter line on, the part and line of the 3DVN script it became; each picture's 3DVN name,
+  kind, mask, tint, original size and archive path; `nscript.dat`'s size (the map belongs to that
+  script). `source/onscripter_bridge.c` reads it and the saves, so no translator runs in 3DVN.
+  An older conversion without the map: no 3DVN row, and the review and the result say why
+  ("the conversion has no onscripter.map (convert it again)"). The scripts of a conversion do
+  not change when it is made again: `import_tsukihime.py GAME OUT --script-only` and
+  `OUT/onscripter.map` copied into `games/tsukihime/` (the override folder next to
+  `tsukihime.3vp`) is enough (checked: the 20 scripts of the existing pack are byte for byte
+  those of a new conversion).
+- **ONScripter -> 3DVN** (ONScripter newer; Push or Newest): the newest `saveN.dat` becomes the
+  resume, here and on the server: what `tools/tsukihime_saves.py` does (the same click, calls
+  in progress, variables 0-199, the globals, picture, characters, tint, music, NVL page,
+  backlog, the conversion's fingerprint), ported to C: the same `.3vsav`, byte for byte, for
+  all 7 of the test saves (`tests/test_onscripter_bridge.c` against the Python's output).
+  ONScripter's save is at the line after the one on screen (the click before it was the save
+  point): 3DVN shows the line on screen waiting, ONScripter types the next one at once after
+  loading: the same point.
+- **3DVN -> ONScripter** (the resume newer; Pull or Newest): a `saveN.dat` made from the newest
+  one as the template (window, font and engine fields as the game sets them), with the
+  picture, characters (placed as `ld` places them), tint, CD track, variables 0-199 and the
+  gosub return points (the byte after the gosub's label, where ONScripter returns) replaced,
+  no sound-effect loop, an empty page and the line: the start of the NScripter line of the
+  3DVN line on screen (ONScripter restarts at a line's start; a line with several click waits
+  shows its first parts again). It goes into a free slot (1 to the game's `savenumber`; the same
+  one the next time: `3dvn-slot.txt`), dated with the resume's time (so the two are the same
+  age afterwards and nothing goes back), and to the server with `times.txt`. ONScripter's Load
+  lists it ("Memory 3  12/1 14:47").
+- **Endings** (c) need no map: 3DVN's `g_vN` in `saves/<converted>.3vglobal` **is**
+  `gloval.sav`'s variable N. Each side gets the larger value of every variable, never anything
+  taken away: in the sync (the `.3vglobal` first merged with the server's copy, both written
+  here and there) and, without a server, on this device before the engine starts and after it
+  exits. Read text (`kidoku.dat` <-> `.3vread`) is not shared: Tsukihime does not use
+  `kidokuskip` (it writes no `kidoku.dat`), so there is nothing to map.
+
+**Limits**: (b) needs the conversion's map (Tsukihime's converter; other NScripter games have
+none: their sync is (a) and the endings by variable); a 3DVN line whose NScripter line has
+several click waits restarts at its first part; an ONScripter save made by the bridge, converted
+back without being played on, comes back one line earlier (the bridge never does that by
+itself: the two have the same time); `for` loops in progress and array variables are not
+carried (Tsukihime has neither at a save point); a sound-effect loop is not carried to
+ONScripter.
+
+Verified headless (podman, Xvfb, a local sync server, copies of the saves): device A pushes 7
+slots; device B (a newer `save2`, a raised global, its own `envdata`) takes Newest of each (6
+down with their dates, 1 up, `gloval.sav` merged); A pulls `save2` (date kept); `gloval.sav`
+the same on A, B and the server, `envdata` each its own; Play with no save folder -> "Imported
+7 saves from the game folder" -> sync -> the engine -> sync after it exits. Endings: Arcueid /
+Ciel / Akiha in `gloval.sav`, Arcueid good end + Hisui true end in 3DVN -> Sync -> 6 / 9 on both
+sides. Bridge: `save1.dat` -> Sync -> 3DVN Continue at "Please. Stop calling me that. I'm calling
+you Shiki-kun..."; played on in 3DVN to "Yumizuka is still like before." -> Sync -> ONScripter's
+Load, Memory 3 -> that line, Yumizuka centred, and on.
 
 ## Android (branch `onscripter-android`)
 
@@ -402,7 +448,7 @@ the activity is started by an Intent with the engine's command line.
   `onscripter/` folders (`Android/data/.../files/onscripter/`, internal and drives), with
   `<name>.onscripter.txt`, `<name>.txt` (guide), `<name>.endings.txt` next to the folder.
   Folders chosen in the folder picker cannot hold them (as KiriKiri games). The menu is the
-  PC's (`source/onscripter.c`): Play, Endings, Guide, Import saves. Saves go to the app's
+  PC's (`source/onscripter.c`): Play, Endings, Guide, Sync Saves, Import saves. Saves go to the app's
   internal `3dvn/saves/onscripter/<name>/`. A `converted <name>` whose conversion is not
   there leaves out Endings (no list) and the Guide unless `<name>.txt` / `guide` is there.
 - **Start**: Play calls `ThreeDvnActivity.startONScripter(game, args)` through JNI (args one

@@ -1,8 +1,10 @@
 /* KiriKiri <-> 3DVN save positions (source/kirikiri_bridge.c), on a real game and its conversion:
      cc -O1 -Isource -o /tmp/test_kirikiri_bridge tests/test_kirikiri_bridge.c source/kirikiri_bridge.c \
-        source/kirikiri_save.c source/gs.c source/savefile.c -lm
+        source/kirikiri_save.c source/xp3.c source/gs.c source/savefile.c -lm
      /tmp/test_kirikiri_bridge KIRIKIRI_GAME CONVERTED_GAME CHAPTER [SLOT_FILE]
    e.g. gsenjou-kirikiri/ games/g-senjou-no-maou/ g01 gsst0.bmp
+   KIRIKIRI_GAME may also be the game's install folder (data.xp3 and patches: the Steam release):
+   the scenario is then read from its archives (source/xp3.c).
    For every saveable label (*pNN|) of scenario/CHAPTER.ks: finds its line in the converted
    ch/CHAPTER.3vs, builds a 3DVN save there, and maps that save back to a label, which must
    be the same one (or one with the same first line: labels on empty pages). Prints the
@@ -16,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "kirikiri_bridge.h"
+#include "xp3.h"
 
 static char game[512];
 
@@ -39,6 +42,11 @@ int main(int argc, char **argv)
 	size_t size;
 	snprintf(path, sizeof(path), "%s/scenario/%s.ks", argv[1], argv[3]);
 	unsigned char *data = kirikiri_read_file(path, &size);
+	if (data == NULL) {   /* a game installed with its archives (G-Senjou's Steam folder), as main.c reads it */
+		snprintf(path, sizeof(path), "scenario/%s.ks", argv[3]);
+		data = xp3_game_read(argv[1], path, &size);
+		if (data != NULL) printf("(scenario/%s.ks read from the game's archives)\n", argv[3]);
+	}
 	char *ks = data != NULL ? kirikiri_decode_save(data, size) : NULL;
 	free(data);
 	snprintf(path, sizeof(path), "%s/ch/%s.3vs", argv[2], argv[3]);

@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 
 #include "stb_image.h"   /* stbi_zlib_decode_buffer (the implementation is in main.c) */
+#include "xp3.h"
 
 /* ---------- the tree ---------- */
 
@@ -942,6 +943,35 @@ static void scan_scripts(const char *dir, int depth, char own[][64], int *own_co
 	closedir(folder);
 }
 
+/* dataName in the .tjs files of a game installed with its archives (data.xp3 and patches, the
+   scripts in its top folders: G-Senjou's Steam folder), as scan_scripts in a folder */
+static void scan_archives(const char *dir, char own[][64], int *own_count, char config[][64],
+	int *config_count, int max)
+{
+	Xp3Archive *archives[16];
+	int count = xp3_game_archives(dir, archives, 16);
+	for (int a = 0; a < count; ++a) {
+		for (int i = 0; i < xp3_count(archives[a]); ++i) {
+			const char *name = xp3_name(archives[a], i), *slash = strchr(name, '/');
+			size_t length = strlen(name);
+			if (length < 5 || strcasecmp(name + length - 4, ".tjs") != 0) continue;
+			if (slash != NULL && strchr(slash + 1, '/') != NULL) continue;   /* one folder deep, as above */
+			size_t size = 0;
+			unsigned char *data = xp3_read(archives[a], i, &size);
+			char *text = data != NULL ? kirikiri_decode_save(data, size) : NULL;
+			const char *base = strrchr(name, '/') != NULL ? strrchr(name, '/') + 1 : name;
+			if (text == NULL) {
+			} else if (strcasecmp(base, "Config.tjs") == 0) {
+				find_data_names(text, config, config_count, max);
+			} else {
+				find_data_names(text, own, own_count, max);
+			}
+			free(text);
+			free(data);
+		}
+	}
+}
+
 int kirikiri_game_data_names(const char *game_dir, char names[][64], int max)
 {
 	/* the last game's, kept: its scripts do not change while 3DVN runs */
@@ -952,6 +982,7 @@ int kirikiri_game_data_names(const char *game_dir, char names[][64], int max)
 		int config_count = 0;
 		kept_count = 0;
 		scan_scripts(game_dir, 1, kept, &kept_count, config, &config_count, 8);
+		if (kept_count == 0 && config_count == 0) scan_archives(game_dir, kept, &kept_count, config, &config_count, 8);
 		for (int i = 0; i < config_count; ++i) {   /* the game's own settings, then KAG's Config.tjs */
 			int known = 0;
 			for (int j = 0; j < kept_count; ++j) known |= !strcmp(kept[j], config[i]);

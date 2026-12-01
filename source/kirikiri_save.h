@@ -114,7 +114,9 @@ int kirikiri_folder_prefixes(const char *dir, char prefixes[][64], int max);
 /* The game's save name (KAG's dataName) from its scripts: assignments `dataName = "gsst";`
    in the .tjs files of the game folder and its subfolders (plain or scrambled text; the
    game's own scripts first, system/Config.tjs last, KAG's default "data" left out).
-   Returns how many were found, up to max. A packed game (data.xp3, .exe) has none. */
+   Returns how many were found, up to max. A game installed with its archives and no loose
+   scripts (data.xp3 and patch*.xp3: G-Senjou's Steam folder) is read from them (source/xp3.c);
+   an .exe's appended archive or a CxDec-protected one (Fate/hollow ataraxia) gives none. */
 int kirikiri_game_data_names(const char *game_dir, char names[][64], int max);
 /* Which prefix to import from a folder: the first of the game's data names with files
    there, else the folder's only prefix. 1 and prefix, else 0 (none, or several games'). */

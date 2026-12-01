@@ -133,6 +133,12 @@ public class KiriKiriActivity extends SDLActivity {
         args.add("-krkrsdl2_pluginsearchpath=" + nativeDir);
         args.add("-plugindir=" + (linkedPlugin != null ? links.getAbsolutePath() : nativeDir));
         args.add("-fontfile=" + (linkedFont != null ? linkedFont : font));
+        // Japanese text (a Japanese game names Windows fonts: "MS Gothic"): the system's CJK font
+        String fontJa = systemFontJa();
+        if (fontJa != null) {
+            String linkedJa = link(links, fontJa.endsWith(".ttc") ? "font-ja.ttc" : "font-ja.otf", fontJa);
+            args.add("-fontfileja=" + (linkedJa != null ? linkedJa : fontJa));
+        }
         String data = getIntent().getStringExtra(EXTRA_DATAPATH);
         if (data != null && new File(data).isDirectory()) {   // saves: linked like the game
             String linkedData = link(links, "data", new File(data).getAbsolutePath());
@@ -225,6 +231,18 @@ public class KiriKiriActivity extends SDLActivity {
             return null;
         }
         return tmp.renameTo(out) ? out.getAbsolutePath() : null;
+    }
+
+    /** A Japanese font of the system (Android's Noto Sans CJK), null if none. */
+    private static String systemFontJa() {
+        String[] fonts = {
+                "/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoSansJP-Regular.otf",
+                "/system/fonts/DroidSansJapanese.ttf", "/system/fonts/DroidSansFallback.ttf",
+        };
+        for (String font : fonts) {
+            if (new File(font).isFile()) return font;
+        }
+        return null;
     }
 
     private static String systemFont() {

@@ -7,7 +7,9 @@
 //                     Windows window handling: nothing to do here
 //   extrans.dll, layerExImage.dll
 //                     transitions and image effects, built in (Effects3dvn.cpp)
-//   krmovie.dll       stand-in for now (no movie)
+//   krmovie.dll       movies: Movie3dvn.cpp
+//   util.dll, filter.dll, fstat.dll, kri18n.dll and more (Fate/hollow ataraxia and its English
+//                     patch): Kr2Plugins3dvn.cpp
 //
 // A plugin a game links that is neither built in nor present is logged and skipped instead
 // of stopping the game (TVP3dvnPluginMissing).
@@ -120,10 +122,30 @@ static std::string TVP3dvnPluginKey(const ttstr &name)
 
 bool TVP3dvnBuiltinEffects(const std::string &key);   // Effects3dvn.cpp
 
+bool TVP3dvnBuiltinKr2Plugins(const std::string &key);   // Kr2Plugins3dvn.cpp
+static std::vector<std::string> TVP3dvnHandledPlugins;   // linked here: Plugins.unlink takes them too
+
+static bool TVP3dvnBuiltinPluginKey(const std::string &key, const ttstr &name);
+
 // Returns true when the plugin is handled here (built in, or a stand-in).
 bool TVP3dvnBuiltinPlugin(const ttstr &name)
 {
 	std::string key = TVP3dvnPluginKey(name);
+	if (!TVP3dvnBuiltinPluginKey(key, name)) return false;
+	if (std::find(TVP3dvnHandledPlugins.begin(), TVP3dvnHandledPlugins.end(), key) == TVP3dvnHandledPlugins.end())
+		TVP3dvnHandledPlugins.push_back(key);
+	return true;
+}
+
+// Plugins.unlink of a plugin handled here (or skipped as missing): nothing to unload
+bool TVP3dvnBuiltinPluginUnload(const ttstr &name)
+{
+	std::string key = TVP3dvnPluginKey(name);
+	return std::find(TVP3dvnHandledPlugins.begin(), TVP3dvnHandledPlugins.end(), key) != TVP3dvnHandledPlugins.end();
+}
+
+static bool TVP3dvnBuiltinPluginKey(const std::string &key, const ttstr &name)
+{
 	if (key == "wuvorbis.dll")
 	{
 		if (!TVP3dvnVorbisRegistered)
@@ -135,6 +157,7 @@ bool TVP3dvnBuiltinPlugin(const ttstr &name)
 		return true;
 	}
 	if (TVP3dvnBuiltinEffects(key)) return true;   // extrans.dll, layerExImage.dll: Effects3dvn.cpp
+	if (TVP3dvnBuiltinKr2Plugins(key)) return true;   // util.dll, filter.dll, fstat.dll ...: Kr2Plugins3dvn.cpp
 	static const char *const standins[] = {
 		"windowex.dll", "layeredwindow.dll", "menufocus.dll", "fftgraph.dll", "kagexopt.dll",
 		"krmovie.dll", "sys.tpm",
@@ -154,6 +177,9 @@ bool TVP3dvnBuiltinPlugin(const ttstr &name)
 bool TVP3dvnPluginMissing(const ttstr &name)
 {
 	if (TVPIsExistentStorage(name)) return false;
+	std::string key = TVP3dvnPluginKey(name);
+	if (std::find(TVP3dvnHandledPlugins.begin(), TVP3dvnHandledPlugins.end(), key) == TVP3dvnHandledPlugins.end())
+		TVP3dvnHandledPlugins.push_back(key);
 	TVPAddLog(ttstr(TJS_W("(3DVN) plugin not available, skipped: ")) + name);
 	return true;
 }
@@ -501,11 +527,16 @@ static void TVP3dvnStorageArgument(const tjs_char *in, const tjs_char *out, bool
 
 void TVP3dvnRunPrelude()
 {
+	// a cxdec.tpm-protected game: its archives decrypted from here on (CxDec3dvn.cpp)
+	extern void TVP3dvnCxdecInit();
+	TVP3dvnCxdecInit();
 	// next to the engine unless given (System.exePath is the game's folder: see SystemImpl.cpp)
 	TVPSetCommandLine(TJS_W("-3dvn-plugindir"), TVPGetAppPath());
 	TVPSetCommandLine(TJS_W("-3dvn-fontfile"), TVPGetAppPath() + TJS_W("font.ttf"));
 	TVP3dvnStorageArgument(TJS_W("-plugindir"), TJS_W("-3dvn-plugindir"), true);
 	TVP3dvnStorageArgument(TJS_W("-fontfile"), TJS_W("-3dvn-fontfile"), false);
+	extern void TVP3dvnRegisterFileFunctions();   // Kr2Plugins3dvn.cpp: Storages.fstat, dirlist ...
+	TVP3dvnRegisterFileFunctions();
 	TVPExecuteScript(ttstr(TVP3dvnPrelude), ttstr(TJS_W("3dvn-prelude.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnPadScript), ttstr(TJS_W("3dvn-pad.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnAutoClickScript), ttstr(TJS_W("3dvn-autoclick.tjs")), 0);

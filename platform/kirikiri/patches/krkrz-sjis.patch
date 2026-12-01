@@ -1,0 +1,43 @@
+diff --git a/base/TextStream.cpp b/base/TextStream.cpp
+index b01b64a..03e3e54 100644
+--- a/base/TextStream.cpp
++++ b/base/TextStream.cpp
+@@ -214,9 +214,17 @@ public:
+ 						nbuf[size] = 0; // terminater
+ 						if( encoding == TJS_W("UTF-8") ) {
+ 							BufferLen = TVPUtf8ToWideCharString((const char*)nbuf, NULL);
+-							if(BufferLen == (size_t)-1) TVPThrowExceptionMessage(TJSNarrowToWideConversionError);
++							// 3DVN: not UTF-8: read as Shift_JIS, as KiriKiri 2 on Japanese Windows
++							// reads a script without a BOM (Fate/hollow ataraxia's scripts)
++							if(BufferLen == (size_t)-1) {
++								BufferLen = TJS_narrowtowidelen((tjs_nchar*)nbuf);
++								if(BufferLen == (size_t)-1) TVPThrowExceptionMessage(TJSNarrowToWideConversionError);
++								Buffer = new tjs_char [ BufferLen +1];
++								TJS_narrowtowide(Buffer, (tjs_nchar*)nbuf, BufferLen);
++							} else {
+ 							Buffer = new tjs_char [ BufferLen +1];
+ 							TVPUtf8ToWideCharString((const char*)nbuf, Buffer);
++							}
+ 						} else if( encoding == TJS_W("Shift_JIS") ) {
+ 							BufferLen = TJS_narrowtowidelen((tjs_nchar*)nbuf);
+ 							if(BufferLen == (size_t)-1) TVPThrowExceptionMessage(TJSNarrowToWideConversionError);
+diff --git a/utils/cp932_uni.cpp b/utils/cp932_uni.cpp
+index e0f7197..c6f6d17 100644
+--- a/utils/cp932_uni.cpp
++++ b/utils/cp932_uni.cpp
+@@ -1385,6 +1385,15 @@ static bool inline TVPSJISToUnicode(const char * & in, tjs_char *out)
+ 		}
+ 	}
+ 
++	// 3DVN: the user-defined area (lead bytes 0xF0..0xF9) to the Private Use Area, as Windows
++	// does (U+E000..U+E757): games put their own symbols there (Fate/hollow ataraxia's heart)
++	if(p[0] >= 0xF0 && p[0] <= 0xF9 && p[1] >= 0x40 && p[1] <= 0xFC && p[1] != 0x7F)
++	{
++		if(out) *out = static_cast<tjs_char>(0xE000 + (p[0] - 0xF0) * 188 + (p[1] - 0x40) - (p[1] > 0x7F ? 1 : 0));
++		in += 2;
++		return true;
++	}
++
+ 	// no conversion available
+ 	return false;
+ }

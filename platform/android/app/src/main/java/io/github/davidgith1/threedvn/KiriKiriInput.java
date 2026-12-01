@@ -38,8 +38,9 @@ import org.libsdl.app.SDLActivity;
  *   Menu held                                   F4 (G-Senjou: quick save)
  *   play / pause held                           F5 (G-Senjou: quick load; it asks first)
  *   controller L3 / R3 (stick buttons)          F4 / F5 (quick save / quick load)
- *   (a game without quick save, `quicksave off` in its .kirikiri.txt: these three do nothing
- *   more; Menu and play / pause are then plain Back and A)
+ *   (a game without quick save, `quicksave off` in its .kirikiri.txt: Menu held and L3 are F10,
+ *   the game's menu bar (the engine shows Window.menu as a list: Fate/hollow ataraxia's patch
+ *   options); play / pause held and R3 do nothing more, play / pause is plain A)
  *   controller X, left shoulder, rewind         mouse wheel up (backlog, in KAG and in games
  *                                               that move it to another key, like G-Senjou)
  *   controller Y, play / pause                  A (auto mode)
@@ -91,13 +92,14 @@ final class KiriKiriInput implements TouchBar.Actions {
     private boolean heldDone;
     private final Runnable held = () -> {
         heldDone = true;
-        int action = holdAction(heldKey);
+        int action = withoutQuickSave(holdAction(heldKey));
         if (action == QUIT) SDLActivity.nativeSendQuit();   // the game's own "quit?" question
         else if (action != 0) press(action);
     };
 
     /** The game has quick save / load on F4 / F5 (G-Senjou); `quicksave off` in the game's
-     * .kirikiri.txt (Fate/hollow ataraxia: none): Menu / play-pause held, L3 / R3 do nothing more. */
+     * .kirikiri.txt (Fate/hollow ataraxia: none): Menu held / L3 are F10 (the game's menu bar),
+     * play-pause held / R3 do nothing more. */
     private final boolean quickSave;
 
     KiriKiriInput(SDLActivity activity, boolean quickSave) {
@@ -331,6 +333,15 @@ final class KiriKiriInput implements TouchBar.Actions {
         }
     }
 
+    /** A key as this game takes it: without quick save, F4 (Menu held, L3) is F10, the menu bar
+     * (platform/kirikiri/src/Builtin3dvn.cpp, TVP3dvnMenuBarScript), and F5 is nothing (0). */
+    private int withoutQuickSave(int key) {
+        if (quickSave) return key;
+        if (key == KeyEvent.KEYCODE_F4) return KeyEvent.KEYCODE_F10;
+        if (key == KeyEvent.KEYCODE_F5) return 0;
+        return key;
+    }
+
     /** Returns true when the event was handled here. */
     boolean onKey(KeyEvent event) {
         int code = event.getKeyCode();
@@ -342,9 +353,9 @@ final class KiriKiriInput implements TouchBar.Actions {
             }
             return true;
         }
-        int hold = holdAction(code);
-        if (!quickSave && (mapped == KeyEvent.KEYCODE_F4 || mapped == KeyEvent.KEYCODE_F5)) return true;
-        if (!quickSave && (hold == KeyEvent.KEYCODE_F4 || hold == KeyEvent.KEYCODE_F5)) hold = 0;
+        int hold = withoutQuickSave(holdAction(code));
+        mapped = withoutQuickSave(mapped);
+        if (mapped == 0) return true;
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (event.getRepeatCount() == 0) {
                 if (hold != 0) {

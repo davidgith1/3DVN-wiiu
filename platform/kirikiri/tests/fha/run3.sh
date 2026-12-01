@@ -5,7 +5,7 @@ rm -f s_*.png console.log
 Xvfb :9 -screen 0 ${SCREEN:-1280x720}x24 >/dev/null 2>&1 & XP=$!
 sleep 2
 export DISPLAY=:9
-SDL_AUDIODRIVER=dummy KRKR_LOG=1 $WRAP ./krkrsdl2 ${GAME:-/t/game/} -datapath=${SAVE:-/t/save/} $EXTRA > /t/console.log 2>&1 & KP=$!
+SDL_AUDIODRIVER=${AUDIO:-dummy} SDL_DISKAUDIOFILE=/t/audio.raw KRKR_LOG=1 $WRAP ./krkrsdl2 ${GAME:-/t/game/} -datapath=${SAVE:-/t/save/} $EXTRA > /t/console.log 2>&1 & KP=$!
 for step in $STEPS; do
 	case $step in
 		wait:*) sleep ${step#wait:} ;;

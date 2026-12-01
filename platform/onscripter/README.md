@@ -414,7 +414,8 @@ the activity is started by an Intent with the engine's command line.
   first Play.
 - **Resolution**: a TV box may run apps at 1080p on a 4K TV and upscale the whole screen: the
   Shield reports (`adb shell wm size`) physical 3840x2160, override 1920x1080. The engine's
-  surface then gets buffers of the display mode's real size (`SurfaceHolder.setFixedSize`;
+  surface then gets buffers of the display mode's real size (`NativeSizeSurface`, shared with
+  KiriKiri: `SurfaceHolder.setFixedSize`;
   the size from `Display.getMode().getPhysicalWidth/Height()`, or for TVs whose mode reports
   the UI's size the `vendor.display-size` / `sys.display-size` property, as androidx's
   `DisplayCompat` does), when it is larger than the apps' size: Android's documentation of

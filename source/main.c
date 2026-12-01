@@ -5553,14 +5553,33 @@ static int list_extra_chosen(u32 down)
 	}
 	return 0;
 }
+/* A phone upright: where a menu's block of choices ends. Not at the screen's bottom edge but about
+   three quarters down (still near the thumb), so its heading, drawn right above the choices,
+   stays with them; a long menu takes the room down to the bottom button. `needed`: the block's
+   height. */
+static float tall_block_bottom(float top, float needed, float bottom_limit)
+{
+	float bottom = lower_h() * 0.75f;
+	if (bottom < top + needed) bottom = top + needed;
+	return bottom > bottom_limit ? bottom_limit : bottom;
+}
+
+/* The heading of a tall menu: right above its first choice (the top on short screens). */
+static float menu_header_y(float first_y)
+{
+	return lower_h() > 240.0f && first_y - 36.0f > 6.0f ? first_y - 36.0f : 6.0f;
+}
+
 static int touch_list_buttons(Button *out, const char *const *labels, int count, const char *extra)
 {
-	const float top = 34.0f, bottom = LIST_EXTRA_Y - 8.0f, gap = 5.0f;
+	const float top = 34.0f, gap = 5.0f;
+	float bottom = LIST_EXTRA_Y - 8.0f;
 	/* long menus in two columns, so the buttons stay big enough to tap; a tall screen (Reader)
 	   fits them in one, with room for their text */
 	int columns = count > 6 && (bottom - top - gap * (float)(count - 1)) / (float)count < 28.0f ? 2 : 1;
 	int rows = (count + columns - 1) / columns;
 	int tall = lower_h() > 240.0f;   /* a phone upright: bigger buttons, near the thumb */
+	if (tall) bottom = tall_block_bottom(top, (float)rows * 52.0f + gap * (float)(rows - 1), bottom);
 	float h = rows > 0 ? fminf(tall ? 52.0f : 34.0f, (bottom - top - gap * (float)(rows - 1)) / (float)rows) : 0.0f;
 	float w = (BOTTOM_W - 40.0f - gap * (float)(columns - 1)) / (float)columns;
 	float first_y = tall ? bottom - ((float)rows * h + gap * (float)(rows - 1)) : top;
@@ -5585,7 +5604,7 @@ static void draw_touch_list(const char *header, const char *const *labels, int c
 
 static void draw_touch_buttons(const char *header, const Button *buttons, int total, int cursor)
 {
-	draw_line(header, 20, 6, 0.6f, theme_accent(), Z_TEXT, BOTTOM_W - 40);
+	draw_line(header, 20, menu_header_y(total > 1 ? buttons[0].y : 34.0f), 0.6f, theme_accent(), Z_TEXT, BOTTOM_W - 40);
 	for (int index = 0; index < total; ++index) {
 		const Button *b = &buttons[index];
 		int selected = index == cursor;
@@ -8731,7 +8750,8 @@ static float select_top(void)
 {
 	if (lower_h() <= 240.0f) return 30.0f;
 	int shown = game_count < SELECT_ROWS ? game_count : SELECT_ROWS;
-	return SELECT_EXIT_Y - 8.0f - (float)shown * select_pitch();   /* stacked from the bottom */
+	float needed = (float)shown * select_pitch();
+	return tall_block_bottom(34.0f, needed, SELECT_EXIT_Y - 8.0f) - needed;   /* the heading just above */
 }
 
 static void draw_bottom(C3D_RenderTarget *target)
@@ -8746,7 +8766,8 @@ static void draw_bottom(C3D_RenderTarget *target)
 		const float pitch = select_pitch(), top = select_top();
 		const float row_scale = pitch > 28.0f ? 0.6f : 0.45f;
 		/* a notice ("Press Exit again to quit 3DVN") takes the heading's place */
-		draw_line(notice[0] != '\0' ? notice : "Choose a game", 14, 6, pitch > 28.0f ? 0.65f : 0.55f,
+		draw_line(notice[0] != '\0' ? notice : "Choose a game", 14, game_count > 0 ? menu_header_y(top) : 6.0f,
+			pitch > 28.0f ? 0.65f : 0.55f,
 			COLOR_ACCENT, Z_TEXT, BOTTOM_W - 28);
 		if (game_count == 0) {
 			draw_wrapped("No games found. Put each game in sd:/3ds/3dvn/games/NAME/ with a main.3vs script.",

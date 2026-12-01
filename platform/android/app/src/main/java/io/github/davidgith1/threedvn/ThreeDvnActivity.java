@@ -34,6 +34,14 @@ public class ThreeDvnActivity extends SDLActivity {
         return new String[]{"SDL2", "SDL2_ttf", "main"};
     }
 
+    /** 3DVN's own screens at the display's real size too (a 4K TV under a 1080p UI, as the
+     * KiriKiri / ONScripter games): text drawn at 4K, Pictures > Pixel perfect at 3x instead
+     * of 1x. Phones and 1080p TVs: unchanged (bufferSize is null there). */
+    @Override
+    protected org.libsdl.app.SDLSurface createSDLSurface(android.content.Context context) {
+        return new NativeSizeSurface(context, NativeSizeSurface.bufferSize(context), "3DVN");
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);

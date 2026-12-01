@@ -684,6 +684,34 @@ tvp3dvnMenuBarWait.enabled = true;
 )TJS";
 
 //---------------------------------------------------------------------------
+// KAG windows with Kirikiri Z's zoom / fullscreen code (ZOOM_WINDOW: Fate/hollow ataraxia's
+// English patch on Kirikiri Z): their fullScreen setter refuses a second change until an idle
+// AsyncTrigger (screenModeChangedTrigger) has run screenModeChanged. Kirikiroid2, which the
+// patch targets, never leaves full screen, so it never meets that; here the patch's wide movie
+// in full screen (fullScreen = false, setInnerSize, fullScreen = true: the Vita opening)
+// stopped the game with "Cant set fullScreen, changed trigger not completed". The trigger is
+// replaced by one that runs screenModeChanged at once (what the idle event would do next).
+//---------------------------------------------------------------------------
+static const char TVP3dvnScreenModeScript[] = R"TJS(
+var tvp3dvnScreenModeWait = new Timer(function() {
+	try {
+		if(typeof global.kag == 'undefined' || global.kag === null || !isvalid global.kag) return;
+		if(typeof kag.conductor == 'undefined') return;   // not a KAG window
+		tvp3dvnScreenModeWait.enabled = false;
+		if(typeof kag.screenModeChanged == 'undefined') return;
+		var old = typeof kag.screenModeChangedTrigger != 'undefined' ? kag.screenModeChangedTrigger : void;
+		var t = %[ cached:true, mode:atmAtIdle, trigged:false, maximize:void, resetIcon:void, callResize:void, windowPos:void, win:kag ];
+		t.trigger = function() { if(this.trigged) this.win.screenModeChanged(); } incontextof t;
+		kag.screenModeChangedTrigger = t;
+		if(old !== void && old instanceof 'AsyncTrigger') { try { kag.remove(old); } catch(e) {} invalidate old; }
+		Debug.message('(3DVN) screen mode changes: done at once (ZOOM_WINDOW fullScreen)');
+	} catch(e) { tvp3dvnScreenModeWait.enabled = false; Debug.message('(3DVN) screen mode trigger: ' + e.message); }
+}, '');
+tvp3dvnScreenModeWait.interval = 200;
+tvp3dvnScreenModeWait.enabled = true;
+)TJS";
+
+//---------------------------------------------------------------------------
 // A click in auto mode reads on at once (KAG games; run with the prelude, it waits for the
 // game's KAG window). With G-Senjou's "Cancel automode by left click" off
 // (sysAutoModeClickNoStop true) its onPrimaryClick only completes the line being typed: during
@@ -787,5 +815,6 @@ void TVP3dvnRunPrelude()
 	TVPExecuteScript(ttstr(TVP3dvnPadScript), ttstr(TJS_W("3dvn-pad.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnAutoClickScript), ttstr(TJS_W("3dvn-autoclick.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnMenuBarScript), ttstr(TJS_W("3dvn-menubar.tjs")), 0);
+	TVPExecuteScript(ttstr(TVP3dvnScreenModeScript), ttstr(TJS_W("3dvn-screenmode.tjs")), 0);
 	TVPAddLog(TJS_W("(3DVN) compatibility prelude loaded"));
 }

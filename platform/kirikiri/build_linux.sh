@@ -43,6 +43,7 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-autopath.patch"   # auto
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-tjsspeed.patch"   # TJS speed-ups (src/TjsSpeed3dvn.cpp)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-sjis.patch"   # text that is not UTF-8 read as Shift_JIS (CP932, user area to U+E000..)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontja.patch"   # a Japanese face name the system lacks: font-ja.otf
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-moviealias.patch"   # a missing .mp4 movie: the .mpg of that name
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-lookups.patch"   # missing names answered from the listings

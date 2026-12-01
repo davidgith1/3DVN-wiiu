@@ -2,9 +2,10 @@
 """Convert the translated G-Senjou no Maou KiriKiri scripts into a 3DVN game.
 
 Usage:
-  python3 tools/import_gsenjou.py --steam steam-work --out games/g-senjou-no-maou --only g01
-      (a Steam copy unpacked by gsenjou-tools/extract_steam.py; 1280x720 art, with
-       hd/ copies for PC and Wii U, and voices if the copy has them)
+  python3 tools/import_gsenjou.py --steam STEAM_DIR --out games/g-senjou-no-maou --only g01
+      (the Steam release: its install folder as it is, with data.xp3, read in place by
+       tools/xp3.py, or a copy unpacked by gsenjou-tools/extract_steam.py; 1280x720 art,
+       with hd/ copies for PC and Wii U, and voices if the copy has them)
   python3 tools/import_gsenjou.py --src "g-senjou no maou" --out games/g-senjou-no-maou
       (scripts of the older 800x600 release: 1-raw-scripts/ and Img-Sound Files/*.zip)
 Options:
@@ -18,6 +19,7 @@ dropped and counted in conversion-report.txt.
 """
 import argparse
 import collections
+import contextlib
 import io
 import os
 import re
@@ -82,9 +84,134 @@ NAME_COLORS = {"kyousuke": "#9CC8F0", "haru": "#F0A8C8", "tsubaki": "#F0C890",
 BG_ALIASES = {"ev_mouw_04a": "ev_maou_04a"}  # typo in g08.ks; the comment above it names ev_maou_04a
 
 
+class Files:
+    """The source files as a folder on disk (this) or a game's archives (ArchiveFiles)."""
+
+    def isdir(self, path):
+        return os.path.isdir(path)
+
+    def exists(self, path):
+        return os.path.exists(path)
+
+    def listdir(self, path):
+        return os.listdir(path)
+
+    def read(self, path):
+        with open(path, "rb") as handle:
+            return handle.read()
+
+    def image(self, path):
+        from PIL import Image
+        return Image.open(path)
+
+    @contextlib.contextmanager
+    def local(self, path):
+        """a path on disk with the file's data (for ffmpeg)"""
+        yield path
+
+
+class ArchiveFiles(Files):
+    """A KiriKiri game folder as installed (the Steam release: data.xp3, patch*.xp3, arc/),
+    read in place (tools/xp3.py) as if it were the folder gsenjou-tools/extract_steam.py
+    unpacks it to: data/, bgimage/ ..., patch/, and png/<folder>/ with each .tlg decoded on
+    reading (expression layers with a .pos composed onto their base, as decode_tlg.py
+    --compose does). Paths are given under the game folder, as for a folder on disk."""
+
+    DECODED = ("png", "voice", "bgm", "sound")   # no png/ copies of these
+
+    def __init__(self, root):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import xp3
+        self.root = root
+        self.view = xp3.UnpackedView(root)
+        self.bases = collections.OrderedDict()   # decoded base images of expression layers, recent ones
+
+    def _base(self, path):
+        """a decoded base image, kept: a sprite's expressions all share it"""
+        key = self._rel(path).lower()
+        if key in self.bases:
+            self.bases.move_to_end(key)
+        else:
+            self.bases[key] = self.image(path).convert("RGBA")
+            if len(self.bases) > 64:
+                self.bases.popitem(last=False)
+        return self.bases[key]
+
+    def _rel(self, path):
+        rel = os.path.relpath(path, self.root).replace(os.sep, "/")
+        return "" if rel == "." else rel
+
+    def _tlg(self, rel):
+        """png/<folder>/x.png -> <folder>/x.tlg (None if it isn't one)"""
+        parts = rel.split("/")
+        if len(parts) < 3 or parts[0] != "png" or parts[1] in self.DECODED or not parts[-1].lower().endswith(".png"):
+            return None
+        tlg = "/".join(parts[1:])[:-4] + ".tlg"
+        return self.view.lower.get(tlg.lower())
+
+    def isdir(self, path):
+        rel = self._rel(path)
+        if rel == "png":
+            return True
+        if rel.startswith("png/"):
+            inner = rel[4:]
+            return inner.split("/")[0] not in self.DECODED and self.view.isdir(inner)
+        return self.view.isdir(rel)
+
+    def exists(self, path):
+        rel = self._rel(path)
+        return self.isdir(path) or self.view.isfile(rel) or self._tlg(rel) is not None
+
+    def listdir(self, path):
+        rel = self._rel(path)
+        if rel == "png":
+            return [name for name in self.view.listdir("") if name not in self.DECODED]
+        if rel.startswith("png/") and self.isdir(path):
+            inner = rel[4:]
+            names = []
+            for name in self.view.listdir(inner):
+                if self.view.isdir(inner + "/" + name):
+                    names.append(name)
+                elif name.lower().endswith(".tlg"):
+                    names.append(name[:-4] + ".png")
+            return names
+        return self.view.listdir(rel)
+
+    def read(self, path):
+        return self.view.read(self._rel(path))
+
+    def image(self, path):
+        from PIL import Image
+        rel = self._rel(path)
+        tlg = self._tlg(rel)
+        if tlg is None:
+            return Image.open(io.BytesIO(self.view.read(rel)))
+        from decode_tlg import decode_tlg, parse_pos
+        image = decode_tlg(self.view.read(tlg))
+        pos_path = self.view.lower.get(tlg[:-4].lower() + ".pos")
+        pos = parse_pos(self.view.read(pos_path)) if pos_path else None
+        if pos is not None:
+            base = rel.rsplit("/", 1)[0] + "/" + pos[0] + ".png"
+            if base.lower() != rel.lower() and self._tlg(base) is not None:
+                canvas = self._base(os.path.join(self.root, base)).copy()
+                canvas.alpha_composite(image.convert("RGBA"), (pos[1], pos[2]))
+                image = canvas
+        return image
+
+    @contextlib.contextmanager
+    def local(self, path):
+        with tempfile.TemporaryDirectory() as folder:
+            target = os.path.join(folder, os.path.basename(path))
+            with open(target, "wb") as handle:
+                handle.write(self.read(path))
+            yield target
+
+
+FILES = Files()
+
+
 def read_ks(path):
-    with open(path, "rb") as handle:
-        data = handle.read()
+    data = FILES.read(path)
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         text = data.decode("utf-16", errors="replace")
     else:
@@ -452,7 +579,7 @@ class SteamAssets(Assets):
 
     def __init__(self, src, out, enabled, voices, bgm_rate, voice_rate):
         self.src, self.out, self.enabled = src, out, enabled
-        self.voices = voices and os.path.isdir(os.path.join(src, "voice"))
+        self.voices = voices and FILES.isdir(os.path.join(src, "voice"))
         self.bgm_rate, self.voice_rate = bgm_rate, voice_rate
         self.sprite_cache = {}
         self.missing = collections.defaultdict(set)
@@ -461,35 +588,35 @@ class SteamAssets(Assets):
         self.files = {}
         png = os.path.join(src, "png")
         image_folders = ["bgimage", "evimage", "fgimage", "face", "image", "others"]
-        image_folders += sorted(f for f in (os.listdir(png) if os.path.isdir(png) else [])
+        image_folders += sorted(f for f in (FILES.listdir(png) if FILES.isdir(png) else [])
                                 if f not in image_folders and f != "patch")
         # patch/ (images from patch.xp3, patch2.xp3 ... e.g. the unrated patch) comes first,
         # so its pictures replace the originals of the same name
         for folder in ["patch"] + image_folders:
             base = os.path.join(src, "png", folder)
-            if os.path.isdir(base):
-                for name in os.listdir(base):
+            if FILES.isdir(base):
+                for name in FILES.listdir(base):
                     stem, ext = os.path.splitext(name)
                     if ext.lower() == ".png":
                         self.files.setdefault(("image", stem.lower()), (folder, os.path.join(base, name)))
             raw = os.path.join(src, folder)   # images stored as PNG/JPEG rather than TLG
-            if os.path.isdir(raw):
-                for name in os.listdir(raw):
+            if FILES.isdir(raw):
+                for name in FILES.listdir(raw):
                     stem, ext = os.path.splitext(name)
                     if ext.lower() in (".png", ".jpg", ".jpeg"):
                         self.files.setdefault(("image", stem.lower()), (folder, os.path.join(raw, name)))
         for folder in ("bgm", "sound", "voice"):
             base = os.path.join(src, folder)
-            if os.path.isdir(base):
-                for name in os.listdir(base):
+            if FILES.isdir(base):
+                for name in FILES.listdir(base):
                     stem, ext = os.path.splitext(name)
                     if ext.lower() in (".ogg", ".wav"):
                         self.files[(folder, stem.lower())] = (folder, os.path.join(base, name))
         self.positions = {}
         for name in ("character_pos.tjs", "character_pos_org.tjs"):
             path = os.path.join(src, "data", "alter", name)
-            if os.path.exists(path):
-                text = open(path, encoding="utf-8", errors="replace").read()
+            if FILES.exists(path):
+                text = FILES.read(path).decode("utf-8", errors="replace")
                 for key, dx, dy in re.findall(r'"(st_[^"]+)"\s*=>\s*\[\s*(-?\d+)\s*,\s*(-?\d+)\s*\]', text):
                     self.positions.setdefault(key, (int(dx), int(dy)))
         self.index = {}
@@ -498,8 +625,11 @@ class SteamAssets(Assets):
         found = self.files.get(("image", stem.lower()))
         if found is None:
             return None, None
-        from PIL import Image
-        return found[0], Image.open(found[1])
+        try:
+            return found[0], FILES.image(found[1])
+        except ValueError as error:   # a TLG type decode_tlg.py can't read (as extract_steam.py skips it)
+            print(f"{stem}: {error}", file=sys.stderr)
+            return None, None
 
     def _save(self, image, folder, name, ext, size):
         """Writes the 3DS-sized picture and, for PC / Wii U, the original as hd/."""
@@ -523,14 +653,18 @@ class SteamAssets(Assets):
             return stem
         stem = BG_ALIASES.get(stem, stem)
         self.used["bg"].add(stem)
-        folder, image = self._image(stem)
-        if image is None:
+        if ("image", stem.lower()) not in self.files:
             if stem == "ev_fin":
                 return self.end_card(stem)
             self.missing["bg"].add(stem)
             return stem
-        if self.enabled:
+        # (opened only when written: decoding a TLG from the archives takes a while)
+        if self.enabled and not os.path.exists(os.path.join(self.out, "bg", stem + ".jpg")):
             from PIL import Image
+            _, image = self._image(stem)
+            if image is None:
+                self.missing["bg"].add(stem)
+                return stem
             if image.mode in ("RGBA", "LA", "P"):
                 image = image.convert("RGBA")
                 back = Image.new("RGB", image.size, (0, 0, 0))
@@ -662,8 +796,9 @@ class SteamAssets(Assets):
         found = self.files.get(("sound", stem.lower()))
         if found is None:
             return 0.0
-        result = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                 "-of", "csv=p=0", found[1]], capture_output=True)
+        with FILES.local(found[1]) as source:
+            result = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                     "-of", "csv=p=0", source], capture_output=True)
         try:
             return float(result.stdout.decode().strip())
         except ValueError:
@@ -685,8 +820,9 @@ class SteamAssets(Assets):
         def convert(job):
             source, target, rate = job
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", source, "-ac", "1", "-ar", str(rate),
-                            "-sample_fmt", "s16", "-f", "wav", target + ".part"], check=True)
+            with FILES.local(source) as local:
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", local, "-ac", "1", "-ar", str(rate),
+                                "-sample_fmt", "s16", "-f", "wav", target + ".part"], check=True)
             os.replace(target + ".part", target)
 
         with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
@@ -700,7 +836,7 @@ class Converter:
     def __init__(self, src, assets):
         self.dir = os.path.join(src, "1-raw-scripts")
         steam_scripts = os.path.join(src, "data", "scenario")
-        if not os.path.isdir(self.dir) and os.path.isdir(steam_scripts):
+        if not FILES.isdir(self.dir) and FILES.isdir(steam_scripts):
             self.dir = steam_scripts
         self.assets = assets
         self.stats = collections.Counter()
@@ -1117,7 +1253,7 @@ class Converter:
         add_segment(buffer)
 
     def enqueue(self, stem):
-        if stem not in self.done and stem not in self.queue and os.path.exists(
+        if stem not in self.done and stem not in self.queue and FILES.exists(
                 os.path.join(self.dir, stem + ".ks")):
             self.queue.append(stem)
 
@@ -1202,8 +1338,9 @@ def write_game(out, chapters, converter):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--src", default="g-senjou no maou")
-    parser.add_argument("--steam", metavar="DIR", help="a Steam copy unpacked by gsenjou-tools/extract_steam.py "
-                        "(takes the place of --src; voices are included when it has them)")
+    parser.add_argument("--steam", metavar="DIR", help="the Steam release's install folder (with data.xp3, read in "
+                        "place) or a copy unpacked by gsenjou-tools/extract_steam.py (takes the place of --src; "
+                        "voices are included when it has them)")
     parser.add_argument("--out", default="games/g-senjou-no-maou")
     parser.add_argument("--no-assets", action="store_true",
                         help="skip source image/audio conversion (still generate the UI skin)")
@@ -1214,6 +1351,9 @@ def main():
     options = parser.parse_args()
 
     if options.steam:
+        global FILES
+        if os.path.isfile(os.path.join(options.steam, "data.xp3")) and not os.path.isdir(os.path.join(options.steam, "png")):
+            FILES = ArchiveFiles(options.steam)   # the install folder itself: no unpacking
         use_steam_geometry()
         options.src = options.steam
         assets = SteamAssets(options.steam, options.out, not options.no_assets, True,

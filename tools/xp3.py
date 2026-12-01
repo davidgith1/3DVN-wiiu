@@ -30,6 +30,7 @@ import os
 import re
 import struct
 import sys
+import threading
 import zlib
 
 MAGIC = b"XP3\r\n \n\x1a\x8b\x67\x01"
@@ -107,11 +108,12 @@ def parse_index(index):
 
 
 class Archive:
-    """One .xp3 file. read(name) by its name in the archive (case-insensitive)."""
+    """One .xp3 file. read(name) by its name in the archive (case-insensitive); thread-safe."""
 
     def __init__(self, path):
         self.path = path
         self.handle = open(path, "rb")
+        self.lock = threading.Lock()   # one file position: reads from several threads take turns
         self.entries = {}
         for entry in parse_index(read_index(self.handle)):
             self.entries.setdefault(entry.name.lower(), entry)
@@ -134,8 +136,9 @@ class Archive:
     def read_entry(self, entry):
         parts = []
         for flags, start, _size, packed in entry.segments:
-            self.handle.seek(start)
-            raw = self.handle.read(packed)
+            with self.lock:
+                self.handle.seek(start)
+                raw = self.handle.read(packed)
             parts.append(zlib.decompress(raw) if flags & 7 else raw)
         data = b"".join(parts)
         if entry.adler is None or adler32(data) == entry.adler:

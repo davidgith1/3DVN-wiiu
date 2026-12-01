@@ -32,6 +32,7 @@
 !/tests/test_onscripter_bridge.c
 !/tests/test_kirikiri_bridge.c
 !/tests/test_xp3.c
+!/tests/test_xp3.py
 !/tests/test_audio_feed.c
 !/tests/test_audio_feed.sh
 !/tests/psp/

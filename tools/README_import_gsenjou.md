@@ -3,10 +3,11 @@
 `tools/import_gsenjou.py` builds a playable 3DVN game folder from G-Senjou no Maou's
 KiriKiri scripts and assets. It reads either:
 
-- **a Steam copy** (recommended), unpacked by `gsenjou-tools/extract_steam.py`: the
-  1280x720 release, with voices when the copy has them and the adult scenes when the
-  unrated patch is installed. `gsenjou-tools/build_from_steam.sh` runs the whole build;
-  see `gsenjou-tools/README.md`.
+- **a Steam copy** (recommended): the 1280x720 release, with voices when the copy has them
+  and the adult scenes when the unrated patch is installed. Either its **install folder as
+  it is** (the one with `data.xp3`: read in place, nothing unpacked; below) or a copy
+  unpacked by `gsenjou-tools/extract_steam.py`. `gsenjou-tools/build_from_steam.sh` runs
+  the whole build (it still unpacks, for its later steps); see `gsenjou-tools/README.md`.
 - **the older 800x600 release's scripts and assets** laid out as `1-raw-scripts/` (UTF-16
   `.ks` files) plus `Img-Sound Files/background.zip`, `foreground.zip`, `sound.zip`.
 
@@ -15,9 +16,33 @@ It is tuned for this game, not a generic KiriKiri converter.
 ## Usage
 
 ```sh
+python3 tools/import_gsenjou.py --steam "$HOME/.local/share/Steam/steamapps/common/G-senjou no Maou - The Devil on G-String" \
+    --out games/g-senjou-no-maou --only g01
 python3 tools/import_gsenjou.py --steam steam-work --out games/g-senjou-no-maou --only g01
 python3 tools/import_gsenjou.py --src "g-senjou no maou" --out games/g-senjou-no-maou
 ```
+
+### The Steam install folder, read in place
+
+`--steam DIR` with a `data.xp3` in `DIR` (and no `png/`) reads the archives where they
+are, through `tools/xp3.py`: the XP3 index (zlib), the segments (stored or zlib), the Steam
+release's encryption (`plugin/sys.tpm`: every byte from offset 5 on XORed with
+`(adler32 >> 12) & 0xff`; each file checked against its Adler-32) and KiriKiri's patch
+order (`patch2.xp3` over `patch.xp3` over `data.xp3`). The converter sees the archives as
+the folder `extract_steam.py` would have written (`ArchiveFiles` in the converter: `data/`,
+`bgimage/` ..., `patch/`), without writing it: only the files a conversion uses are read,
+TLG images are decoded when used (expression layers composed onto their base, as
+`decode_tlg.py --compose` does; bases are kept for the next expression), and `ffmpeg`
+gets each sound through a small temporary file. The Steam folder is only read.
+
+Checked: `--only g01` (which reaches all 83 chapters) from the install folder writes the
+same files, byte for byte, as from `steam-work` unpacked by `extract_steam.py` (scripts,
+pictures, `hd/`, voices and sounds, `conversion-report.txt`; `diff -r`: no difference).
+Time on a Ryzen 7700X: 16m52s from the install folder (the TLG pictures are decoded one
+after the other while converting), against 7m59s from `steam-work` plus the unpacking by
+`extract_steam.py`, which also decodes every picture (in parallel) and writes the unpacked
+copy (several GB) first. `tests/test_xp3.py` checks the reader and `ArchiveFiles` on a small
+game folder it builds.
 
 Useful options:
 

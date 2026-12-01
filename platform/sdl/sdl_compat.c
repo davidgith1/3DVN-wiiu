@@ -907,6 +907,7 @@ static SDL_Texture *texture_for(C3D_Tex *tex, int output)
 	return handle->texture[output];
 }
 
+#if !defined(__WIIU__) && !defined(__PSP__)
 /* Sharp scaling: the picture enlarged `k` times, each pixel a k x k block (made once on the
    GPU and kept while k stays), so drawing it smoothly at the final size only blends the edge
    of each block, instead of blurring a small picture across the whole enlargement. */
@@ -938,6 +939,7 @@ static SDL_Texture *sharp_texture_for(C3D_Tex *tex, int output, SDL_Texture *bas
 	handle->sharp_generation[output] = sharp_generation;
 	return sharp;
 }
+#endif
 
 void C2D_AlphaImageTint(C2D_ImageTint *tint, float alpha) { tint->alpha = alpha; }
 

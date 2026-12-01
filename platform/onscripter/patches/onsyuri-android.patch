@@ -1,6 +1,37 @@
+--- a/src/onsyuri/Utils.h
++++ b/src/onsyuri/Utils.h
+@@ -29,6 +29,12 @@
+ 
+ #ifdef ANDROID
+ #include <android/log.h>
++#include <stdlib.h>
++// 3DVN: the engine ends its process with exit() from its own thread while SDL's (audio,
++// Java) still run, and exit()'s static destructors then crash it ("pthread_mutex_lock called
++// on a destroyed mutex"): end it at once instead, files flushed (onscripter_main.cpp).
++extern "C" void ons3dvn_exit(int code);
++#define exit(code) ons3dvn_exit(code)
+ #elif defined(WINRT)
+ #include "debugapi.h"
+ #include "windows.h"
 --- a/src/onsyuri/onscripter_main.cpp
 +++ b/src/onsyuri/onscripter_main.cpp
-@@ -157,6 +157,8 @@
+@@ -115,6 +115,15 @@
+ static jmethodID JavaGetFD = NULL;
+ static jmethodID JavaMkdir = NULL;
+ 
++#undef exit
++#include <unistd.h>
++void ons3dvn_exit(int code) // 3DVN: see Utils.h
++{
++    fflush(NULL);
++    _exit(code);
++}
++#define exit(code) ons3dvn_exit(code)
++
+ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved)
+ {
+     jniVM = vm;
+@@ -157,6 +166,8 @@
  
  void playVideoAndroid(const char *path)
  {
@@ -9,7 +40,7 @@
      JNIEnv * jniEnv = NULL;
      jniVM->AttachCurrentThread(&jniEnv, NULL);
  
-@@ -178,6 +180,7 @@
+@@ -178,6 +189,7 @@
  int stat_ons(const char *path, struct stat * statbuf){
      int res = stat(path, statbuf);
      if(res!=-1 ) return res;
@@ -17,7 +48,7 @@
  
      JNIEnv * jniEnv = NULL;
      jniVM->AttachCurrentThread(&jniEnv, NULL);
-@@ -203,6 +206,7 @@
+@@ -203,6 +215,7 @@
      // __android_log_print(ANDROID_LOG_INFO, "## onsyuri",  "fopen_ons %s, %s, %p", path, mode, fp);
  
      if (fp) return fp;
@@ -25,7 +56,7 @@
      
      JNIEnv * jniEnv = NULL;
      jniVM->AttachCurrentThread(&jniEnv, NULL);
-@@ -228,6 +232,7 @@
+@@ -228,6 +241,7 @@
  int mkdir_ons(const char *path, mode_t mode)
  {
      if (mkdir(path, mode) == 0 || errno != EACCES) return 0;

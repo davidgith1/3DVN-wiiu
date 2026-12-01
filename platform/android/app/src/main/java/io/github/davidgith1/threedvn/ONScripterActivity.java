@@ -30,6 +30,10 @@ public class ONScripterActivity extends SDLActivity {
     public static final String EXTRA_GAME = "game";
     /** The engine's arguments, one per line (from source/onscripter.c). */
     public static final String EXTRA_ARGS = "args";
+    /** Tests: environment variables for the engine and SDL, "NAME=VALUE;NAME=VALUE" (e.g.
+     * SDL_AUDIODRIVER=disk;SDL_DISKAUDIOFILE=/data/data/<app>/files/audio.raw to check the
+     * sound it makes). Only through am start by hand. */
+    public static final String EXTRA_ENV = "env";
     /** The game's settings file next to its folder (TouchBar's "touchbar" line). */
     static final String SETTINGS = ".onscripter.txt";
     /** The touch bar's buttons (quick save / load: NScripter has no keys for them). */
@@ -49,6 +53,16 @@ public class ONScripterActivity extends SDLActivity {
 
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
+        String env = getIntent().getStringExtra(EXTRA_ENV);   // before SDL starts
+        for (String pair : env != null ? env.split(";") : new String[0]) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            try {
+                android.system.Os.setenv(pair.substring(0, eq), pair.substring(eq + 1), true);
+            } catch (Exception e) {
+                android.util.Log.w("3DVN", "ONScripter: setenv " + pair + ": " + e);
+            }
+        }
         super.onCreate(savedInstanceState);
         touchBar = TouchBar.attach(this, new Keys(), getIntent().getStringExtra(EXTRA_GAME), SETTINGS,
                 TOUCHBAR_DEFAULT);
@@ -119,6 +133,8 @@ public class ONScripterActivity extends SDLActivity {
         }
         if (lines == null) {   // started by hand: the game's folder only
             lines = "--root\n" + game + "\n--enc:sjis";
+            // the engine opens default.ttf in the current folder ("/" here), not the game's
+            if (new File(game, "default.ttf").isFile()) lines += "\n--font\n" + game + "/default.ttf";
         }
         boolean scale = false;
         String[] words = lines.split("\n");

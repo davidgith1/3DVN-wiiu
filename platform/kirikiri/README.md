@@ -301,6 +301,9 @@ KiriKiriInput.java, app/jni/, patches/krkrsdl2-android.patch):
   `-krkrsdl2_pluginsearchpath` (the native library folder)
 - default font: Liberation Serif, bundled in the APK (`assets/kirikiri/`, copied to
   `files/kirikiri-font/`), as on PC; the system's Noto Serif if that fails
+- **4K under a 1080p UI** (the Shield: `wm size` physical 3840x2160, override 1920x1080): the
+  engine draws into the display's real size (`NativeSizeSurface`, shared with ONScripter; see
+  below)
 - always landscape; the picture is drawn again on return from the background
 - one SDL window on Android: KAG's dialog windows (yes / no, quit) share it, drawn centred
   over the darkened game, as modal windows
@@ -416,6 +419,51 @@ here, so the hat reached nothing before).
 The PC's effects, movies (pl_mpeg) and hi-res text are built into `libkrkr.so` too (the
 patched `sources.txt`); on the emulator the text is drawn at the screen's resolution. Not yet
 checked there: effects and movies one by one, Sync Saves against a server.
+
+**4K TVs (the Shield).** A TV box may run apps at 1080p on a 4K TV and scale the whole screen
+up: the Shield gives apps 1920x1080 on its 3840x2160 mode, so the engine's SDL window was
+1920x1080, the game's 1280x720 went up 1.5x (smooth; hi-res text on the CPU overlay at 1.5x)
+and the system scaled that up again. Now `KiriKiriActivity`'s surface gets buffers of the
+display mode's real size when that is larger than the apps' in both directions
+(`NativeSizeSurface`, as ONScripter: `SurfaceHolder.setFixedSize` with
+`Display.getMode().getPhysicalWidth/Height()`, or the `vendor.display-size` / `sys.display-size`
+property on TVs; logcat: `KiriKiri: surface 3840x2160 (apps get 1920x1080)`, SDL's `Window
+size: 3840x2160`). The engine reads its output size with `SDL_GetRendererOutputSize` as
+before, so at 2160 = 3 x 720 the picture is shown 3x with sharp pixels
+(`TVP3dvnSharpScaling`), hi-res text is drawn at 3x on the GPU overlay (whole multiples) and GPU
+transitions are scaled the same way. Touch and mouse positions (the view's, 1080p) are scaled
+to the buffer (`KiriKiriInput` hands its taps / drags to SDL through
+`NativeSizeSurface.toBufferX/Y`); the touch bar works in view pixels as before (a 16:9 TV has
+none); the remote / controller keys are unchanged. 1080p TVs and phones are left as they were.
+
+**Back to 1080p**: `-native4k=no` in the game's `args` line (e.g. `args -realfontscale=1.17
+-native4k=no` in `<name>.kirikiri.txt`, or `am start ... --es args "-native4k=no"`) keeps the
+apps' size (the TV box upscales, as before), in case 4K is too slow on a device. The engine
+ignores the option.
+
+Cost (emulator, Android 14 x86_64, `profile_android.sh`, the same 116 s run): with the host GPU
+the main thread spends the same at 4K and 1080p (present 140 / 148 ms/s, ~10 ms a picture: the
+GPU work is the host's). Under SwiftShader (`-gpu swiftshader_indirect`, software GL: a stand-in
+for a fill-bound GPU) 4K costs: present 300 ms/s at 4K vs 189 at 1080p, work per picture 74 vs
+34 ms, reading (g01.ks) 13.1 vs 15.6 fps. `patches/krkrsdl2-clear.patch` then clears the screen
+with `glClear` instead of drawing a black rectangle over it (twice a frame with hi-res text):
+4K 258 ms/s, 69 ms a picture. What is left is the picture itself (3840x2160 drawn from the
+1280x720 texture each frame) plus G and the text overlay over the text box. GPU memory at 4K:
+the window's buffers (3 x 33 MB, the system's), the hi-res overlay's render target (33 MB) and
+a scratch target of the same size when two text layers show (G-Senjou's history over the text);
+G and the masks are game-size (3.7 MB each). On the Shield (Tegra X1, 25.6 GB/s shared with the
+CPU) a 4K frame reads and writes ~200 MB: about 12 GB/s at 60 presents a second, only while the
+picture changes (typing, fades; the idle loop draws nothing otherwise). Not yet measured there.
+
+Checked in the emulator (December 2026; an Android 14 x86_64 AVD with a 3840x2160 screen and
+`wm size 1920x1080`, the Shield's setup; screenshots at the screen's real size with `adb emu
+screenrecord screenshot`): title, Config (by tap), a new game, the prologue, history (rewind),
+face pages with speaker-coloured text, the quit question (Back held; No by tap), quick save
+(Menu held) and quick load (play / pause held, Yes by D-pad), skip, the opening movie's end;
+no misplaced or cut text at 3x. With `-native4k=no`: window 1920x1080 as before. A 1920x1080
+AVD: no fixed size, window 1920x1080, taps as before. On the Shield, check: logcat shows the
+4K surface; text sharp; fades, transitions and the movie smooth (`-krkrprof=5`, present ms/s);
+otherwise `-native4k=no`.
 
 Limits / to do on Android: dialogs show white where the Windows game window was transparent
 (layered window corners); a D-pad press on the title only focuses a button first (KAG); the

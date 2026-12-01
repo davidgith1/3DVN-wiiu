@@ -119,7 +119,7 @@ final class KiriKiriInput implements TouchBar.Actions {
                 wheelDownsInGesture = 0;
                 downX = lastX = x;
                 downY = lastY = y;
-                SDLActivity.onNativeMouse(0, MotionEvent.ACTION_MOVE, x, y, false);
+                mouse(0, MotionEvent.ACTION_MOVE, x, y);
                 handler.postDelayed(longPress, LONG_PRESS_MS);
                 break;
             case MotionEvent.ACTION_POINTER_DOWN:
@@ -144,16 +144,16 @@ final class KiriKiriInput implements TouchBar.Actions {
                     // a drag: press where the finger came down, then follow it
                     handler.removeCallbacks(longPress);
                     dragging = decided = true;
-                    SDLActivity.onNativeMouse(BUTTON_PRIMARY, MotionEvent.ACTION_DOWN, downX, downY, false);
+                    mouse(BUTTON_PRIMARY, MotionEvent.ACTION_DOWN, downX, downY);
                 }
-                SDLActivity.onNativeMouse(0, MotionEvent.ACTION_MOVE, x, y, false);
+                mouse(0, MotionEvent.ACTION_MOVE, x, y);
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 handler.removeCallbacks(longPress);
                 boolean cancel = event.getActionMasked() == MotionEvent.ACTION_CANCEL;
                 if (dragging) {
-                    SDLActivity.onNativeMouse(0, MotionEvent.ACTION_UP, x, y, false);
+                    mouse(0, MotionEvent.ACTION_UP, x, y);
                 } else if (!decided && !cancel) {
                     click(twoFingers ? BUTTON_SECONDARY : BUTTON_PRIMARY, downX, downY);
                 }
@@ -165,9 +165,20 @@ final class KiriKiriInput implements TouchBar.Actions {
         return true;
     }
 
-    private static void click(int button, float x, float y) {
-        SDLActivity.onNativeMouse(button, MotionEvent.ACTION_DOWN, x, y, false);
-        SDLActivity.onNativeMouse(0, MotionEvent.ACTION_UP, x, y, false);
+    private void click(int button, float x, float y) {
+        mouse(button, MotionEvent.ACTION_DOWN, x, y);
+        mouse(0, MotionEvent.ACTION_UP, x, y);
+    }
+
+    /** The mouse at a position in the surface view's pixels: in the surface's buffer's, which
+     * SDL takes as the window's (larger on a 4K TV under a 1080p UI: NativeSizeSurface). */
+    private void mouse(int button, int action, float x, float y) {
+        if (surface instanceof NativeSizeSurface) {
+            NativeSizeSurface sized = (NativeSizeSurface) surface;
+            x = sized.toBufferX(x);
+            y = sized.toBufferY(y);
+        }
+        SDLActivity.onNativeMouse(button, action, x, y, false);
     }
 
     /** A vertical swipe now at y: a wheel step for each SCROLL_STEP_DP moved. */

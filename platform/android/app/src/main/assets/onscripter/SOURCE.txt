@@ -1,0 +1,18 @@
+libonsyuri.so in this app is ONScripter-Yuri (https://github.com/YuriSizuku/OnscripterYuri),
+from ONScripter-Jh and Ogapee's ONScripter, licensed under the GNU General Public License,
+version 2 or (at your option) any later version: see COPYING next to this file.
+
+It is a separate library, loaded only by the app's ONScripterActivity in a process of its own
+(":onscripter"); 3DVN's own code does not link or load it.
+
+Corresponding source: ONScripter-Yuri commit c8d053c1af with 3DVN's patches
+(platform/onscripter/patches/*.patch: English word wrap and menus, --render-scale and
+--sharp-pixels, TV remote / controller controls, Android without its file-access callbacks),
+fetched and patched by platform/onscripter/build_linux.sh --sources and built by
+platform/android/app/jni/CMakeLists.txt in the 3DVN source tree. Libraries built with it, at
+the versions ONScripter-Yuri's own scripts fetch: SDL2_image 2.6.3 (libSDL2_image.so) and
+SDL2_mixer 2.6.3 (libSDL2_mixer.so), zlib licence; Lua 5.4.4 (MIT) and bzip2 1.0.8
+(BSD-style), linked into libonsyuri.so. SDL2 and SDL2_ttf (with FreeType) are the app's own.
+
+fonts/MPLUS1CodeNS-Regular.ttf: a modified M PLUS 1 Code (SIL Open Font License 1.1,
+fonts/OFL-MPLUS1Code.txt), made by platform/onscripter/make_font.py.

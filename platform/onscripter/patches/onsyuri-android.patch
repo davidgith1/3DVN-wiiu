@@ -1,0 +1,35 @@
+--- a/src/onsyuri/onscripter_main.cpp
++++ b/src/onsyuri/onscripter_main.cpp
+@@ -157,6 +157,8 @@
+ 
+ void playVideoAndroid(const char *path)
+ {
++    // 3DVN: its ONScripterActivity has no Java callbacks (games in plain folders, no SAF)
++    if (!JavaONScripter) { __android_log_print(ANDROID_LOG_WARN, "ONS", "no video player: %s", path); return; }
+     JNIEnv * jniEnv = NULL;
+     jniVM->AttachCurrentThread(&jniEnv, NULL);
+ 
+@@ -178,6 +180,7 @@
+ int stat_ons(const char *path, struct stat * statbuf){
+     int res = stat(path, statbuf);
+     if(res!=-1 ) return res;
++    if (!JavaONScripter) return res; // 3DVN: no SAF callbacks
+ 
+     JNIEnv * jniEnv = NULL;
+     jniVM->AttachCurrentThread(&jniEnv, NULL);
+@@ -203,6 +206,7 @@
+     // __android_log_print(ANDROID_LOG_INFO, "## onsyuri",  "fopen_ons %s, %s, %p", path, mode, fp);
+ 
+     if (fp) return fp;
++    if (!JavaONScripter) return NULL; // 3DVN: no SAF callbacks
+     
+     JNIEnv * jniEnv = NULL;
+     jniVM->AttachCurrentThread(&jniEnv, NULL);
+@@ -228,6 +232,7 @@
+ int mkdir_ons(const char *path, mode_t mode)
+ {
+     if (mkdir(path, mode) == 0 || errno != EACCES) return 0;
++    if (!JavaONScripter) return -1; // 3DVN: no SAF callbacks
+ 
+     JNIEnv * jniEnv = NULL;
+     jniVM->AttachCurrentThread(&jniEnv, NULL);

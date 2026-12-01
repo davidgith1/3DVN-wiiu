@@ -2873,11 +2873,14 @@ static void start_onscripter_menu(void)
 }
 
 /* Play (play_engine): the ONScripter engine on the game, in its own window; 3DVN waits,
-   hidden. */
+   hidden. The endings seen in the 3DVN conversion are put into gloval.sav first. */
+static int onscripter_share_progress(FtpConn *ftp, int *failed);
 static void launch_onscripter(void)
 {
 #ifdef VN_ONSCRIPTER
 	char savedir[400], args[256] = "", font[400] = "", error[160];
+	int failed = 0;
+	onscripter_share_progress(NULL, &failed);
 	if (!onscripter_game_target(game_dir)) {
 		snprintf(notice, sizeof(notice), "No NScripter game in %.60s", game_dir);
 		return;
@@ -2920,6 +2923,8 @@ static int onscripter_wait(void)
 #if defined(VN_ONSCRIPTER) && !defined(__ANDROID__)
 	vn_hide_windows(0);
 #endif
+	int failed = 0;
+	onscripter_share_progress(NULL, &failed);   /* endings seen meanwhile: to the conversion too */
 	onscripter_load_globals();   /* endings seen meanwhile */
 	build_title_items();         /* Import saves may be gone */
 	if (status != 0) snprintf(notice, sizeof(notice), "The ONScripter engine stopped (%d)", status);
@@ -7158,6 +7163,118 @@ static int esync_merge(FtpConn *ftp, const char *name, unsigned char *(*merge)(c
 	return changed;
 }
 
+/* The ONScripter game's 3DVN conversion ("converted <name>" in its .onscripter.txt, listed
+   in the game list too): its name and folder (or .3vp archive's folder). 1 if there. */
+static int onscripter_converted(char *name, size_t name_size, char *dir, size_t dir_size)
+{
+	if (!onscripter_setting(games_dir, game_name, "converted", name, name_size)) return 0;
+	for (int i = 0; i < game_count; ++i) {
+		if (!strcmp(game_names[i], name) && !game_is_kirikiri[i] && !game_is_onscripter[i]) {
+			snprintf(dir, dir_size, "%s/%s", game_bases[i], name);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Endings and the other global flags shared with the 3DVN conversion (README "Save sync",
+   (c)): the conversion keeps NScripter's variable numbers, so 3DVN's g_vN in
+   saves/<converted>.3vglobal is gloval.sav's variable N. Each side gets the larger value of
+   every variable (only numbers; nothing taken away, so running it again changes nothing).
+   With a server (ftp), the .3vglobal is first merged with the server's copy (as the
+   converted game's own sync does) and both files are written there too (gloval.sav: the
+   server's merged with ours first). How many values changed; *failed counts errors. */
+static int onscripter_share_progress(FtpConn *ftp, int *failed)
+{
+	char name[64], dir[300], globals_file[300], file[300], gloval[600], remote[600];
+	if (!onscripter_converted(name, sizeof(name), dir, sizeof(dir))) return 0;
+	int changed = 0, count = 0;
+	snprintf(globals_file, sizeof(globals_file), SAVES_DIR "/%s.3vglobal", name);
+	if (ftp != NULL) {
+		snprintf(file, sizeof(file), "%s/saves", sync_folder);
+		ftp_mkdir(ftp, file);
+		snprintf(file, sizeof(file), "%s.3vglobal", name);
+		sync_merge_file(ftp, globals_file, "saves", file, 1, &changed);
+	}
+	esync_local_path("gloval.sav", gloval, sizeof(gloval));
+	size_t size = 0, text_size = 0;
+	unsigned char *data = read_local(gloval, &size);
+	static int values[ONSCRIPTER_GLOBALS];
+	int held = data != NULL ? nscripter_globals_read(data, size, ONSCRIPTER_GLOBAL_BORDER, values, ONSCRIPTER_GLOBALS) : -1;
+	if (held <= 0) {   /* never played (no gloval.sav yet): next time */
+		free(data);
+		return 0;
+	}
+	char *text = (char *)read_local(globals_file, &text_size);
+	size_t additions_size = 64, additions_used = 0;
+	char *additions = malloc(additions_size);
+	if (additions == NULL) {
+		free(data);
+		free(text);
+		return 0;
+	}
+	additions[0] = '\0';
+	int updated = 0;
+	for (const char *p = text; p != NULL && *p;) {   /* 3DVN -> gloval.sav */
+		char key[GS_NAME_LEN];
+		long value;
+		int number;
+		if (sscanf(p, "%31s %ld", key, &value) == 2 && sscanf(key, "g_v%d", &number) == 1
+			&& number >= ONSCRIPTER_GLOBAL_BORDER && number - ONSCRIPTER_GLOBAL_BORDER < held
+			&& value > values[number - ONSCRIPTER_GLOBAL_BORDER]) {
+			size_t new_size = 0;
+			unsigned char *next = nscripter_globals_set(data, size, ONSCRIPTER_GLOBAL_BORDER, number, (int)value, &new_size);
+			if (next != NULL) {
+				free(data);
+				data = next;
+				size = new_size;
+				values[number - ONSCRIPTER_GLOBAL_BORDER] = (int)value;
+				++updated;
+			}
+		}
+		p = strchr(p, '\n');
+		if (p != NULL) ++p;
+	}
+	for (int i = 0; i < held && i < ONSCRIPTER_GLOBALS; ++i) {   /* gloval.sav -> 3DVN */
+		if (values[i] <= 0) continue;
+		if (additions_used + 48 > additions_size) {
+			char *more = realloc(additions, additions_size *= 2);
+			if (more == NULL) break;
+			additions = more;
+		}
+		additions_used += (size_t)snprintf(additions + additions_used, additions_size - additions_used, "g_v%d %d\n",
+			i + ONSCRIPTER_GLOBAL_BORDER, values[i]);
+	}
+	char *merged = merge_globals_text(text != NULL ? text : "", additions);
+	int text_changed = merged != NULL && (text == NULL ? merged[0] != '\0' : strcmp(text, merged) != 0);
+	if (text_changed) {
+		++count;
+		if (write_local(globals_file, (const unsigned char *)merged, strlen(merged)) != 0) ++*failed;
+		snprintf(remote, sizeof(remote), "%s/saves/%s.3vglobal", sync_folder, name);
+		if (ftp != NULL && ftp_put(ftp, remote, (const unsigned char *)merged, strlen(merged)) != 0) ++*failed;
+	}
+	if (updated > 0) {
+		count += updated;
+		if (kirikiri_write_file(gloval, data, size) != 0) ++*failed;
+		if (ftp != NULL) {   /* the server's gloval.sav: merged with ours (as esync_merge did) */
+			esync_remote_path("gloval.sav", remote, sizeof(remote));
+			unsigned char *there = NULL, *both = NULL;
+			size_t there_size = 0, both_size = 0;
+			if (ftp_get(ftp, remote, &there, &there_size) != 0) there = NULL, there_size = 0;
+			both = nscripter_merge_globals(data, size, there, there_size, &both_size);
+			if (both == NULL || ftp_put(ftp, remote, both, both_size) != 0) ++*failed;
+			free(there);
+			free(both);
+		}
+	}
+	if (count > 0) vn_log("onscripter: shared %d globals with %s (%d to gloval.sav)", count, name, updated);
+	free(merged);
+	free(additions);
+	free(text);
+	free(data);
+	return count + changed;
+}
+
 static void onscripter_sync_apply(int work, FtpConn *ftp)
 {
 	char path[600], remote_path[600];
@@ -7190,6 +7307,7 @@ static void onscripter_sync_apply(int work, FtpConn *ftp)
 	merged += esync_merge(ftp, "gloval.sav", nscripter_merge_globals, &failed);
 	merged += esync_merge(ftp, "kidoku.dat", nscripter_merge_kidoku, &failed);
 	merged += esync_merge(ftp, "NScrflog.dat", nscripter_merge_log, &failed);
+	int shared = onscripter_share_progress(ftp, &failed);   /* endings with the 3DVN conversion */
 	ftp_close(ftp);
 	ftp_net_exit();
 	sync_free_items();
@@ -7203,6 +7321,10 @@ static void onscripter_sync_apply(int work, FtpConn *ftp)
 		snprintf(sync_message, sizeof(sync_message), "%s%d save(s) downloaded, %d uploaded%s.",
 			copied.pulled + copied.pushed ? "Done: " : "", copied.pulled, copied.pushed,
 			merged ? "; endings, read text and unlocks merged" : "");
+	}
+	if (shared > 0) {
+		size_t length = strlen(sync_message);
+		snprintf(sync_message + length, sizeof(sync_message) - length, " Endings shared with 3DVN.");
 	}
 	sync_step = SYNC_DONE;
 }

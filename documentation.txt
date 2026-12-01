@@ -162,6 +162,15 @@ one in NVL too. Games may opt in to an accumulating NVL page, with explicit
 page clears in their scripts. Hidden text also hides the NVL frame and dim.
 Missing options files use Custom when available, otherwise Default, and ADV
 unless the game specifies a different default display style.
+Pictures (PC and Android) chooses how the game's art is enlarged: Smooth
+(blended, the default), Sharp pixels (each art pixel enlarged to a whole
+number of screen pixels, then one small smooth step to the size shown, so
+low-resolution art stays crisp without uneven pixels), or Pixel perfect (the
+scene shown at the largest whole multiple of the art's own size that fits,
+with black borders; Ever17's 800x600 art is 1:1 in a 1280x720 or 1920x1080
+window, 2x at 1440p, 3x at 4K). The art size comes from the game's HD
+backgrounds (hd/bg) when it has them. Text is drawn by the font at the
+screen's own resolution in every mode.
 An existing preference for Default is respected. If a configured custom image
 cannot be loaded, a notice appears and Default is used. If a settings file is
 unreadable or invalid, a notice appears and defaults are used for that launch.

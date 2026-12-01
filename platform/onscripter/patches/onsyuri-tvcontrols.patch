@@ -1,0 +1,732 @@
+diff --git a/src/onsyuri/ONScripter.cpp b/src/onsyuri/ONScripter.cpp
+index 18c1127..e995121 100644
+--- a/src/onsyuri/ONScripter.cpp
++++ b/src/onsyuri/ONScripter.cpp
+@@ -153,9 +153,31 @@ void ONScripter::initSDL()
+ #if !defined(IOS)
+ #if defined(ANDROID)
+     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
++    // 3DVN: Back is the game's menu (held: the quit question), it does not close the activity
++    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+ #endif
+     if(SDL_InitSubSystem( SDL_INIT_GAMECONTROLLER ) == 0)
+         utils::printInfo("Initialize GameController\n");
++    // 3DVN: remote / controller state (ONScripter_event.cpp)
++    pad3dvn_hold_id = -1;
++    pad3dvn_hold_since = 0;
++    pad3dvn_hold_done = false;
++    pad3dvn_hold_serial = 0;
++    pad3dvn_system_call = 0;
++    pad3dvn_pending_rclick = false;
++    pad3dvn_trigger[0] = pad3dvn_trigger[1] = false;
++    pad3dvn_test_joystick = NULL;
++    badge3dvn_shown = 0;
++    if (SDL_getenv("ONSYURI_TEST_PAD")){ // tests only: a virtual controller driven by keypad keys
++        int i = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
++                    SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
++        if (i >= 0) pad3dvn_test_joystick = SDL_JoystickOpen(i);
++        if (pad3dvn_test_joystick){
++            SDL_JoystickSetVirtualAxis(pad3dvn_test_joystick, SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768);
++            SDL_JoystickSetVirtualAxis(pad3dvn_test_joystick, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768);
++            utils::printInfo("3DVN test pad attached\n");
++        }
++    }
+     controller = SDL_GameControllerOpen(0);
+     if(controller != NULL)
+         utils::printInfo("GameController found\n");
+@@ -877,6 +899,7 @@ void ONScripter::flushDirect( SDL_Rect &rect, int refresh_mode )
+             accumulation_surface->pitch);
+     }
+     SDL_UnlockSurface(accumulation_surface);
++    drawBadge3dvn(); // 3DVN
+ 
+     screen_dirty_flag = false;
+ #if defined(ANDROID) || defined(WEB) // See sdl2 DOCS/README-android.md for more information on this
+@@ -1040,6 +1063,80 @@ void ONScripter::mouseOverCheck( int x, int y )
+     shift_over_button = -1;
+ }
+ 
++/* 3DVN: the AUTO / SKIP badge. ONScripter shows nothing while auto mode or skipping is on
++ * (NScripter games light a button of their own, if any); with a remote nothing else tells. It is
++ * drawn into the texture only (over the picture's bottom right corner), never into the game's
++ * surfaces, so effects, screenshots and saves do not see it. */
++static const unsigned char badge3dvn_font[][7] = { // 5 x 7
++    {0x0e,0x11,0x11,0x1f,0x11,0x11,0x11}, // A
++    {0x11,0x11,0x11,0x11,0x11,0x11,0x0e}, // U
++    {0x1f,0x04,0x04,0x04,0x04,0x04,0x04}, // T
++    {0x0e,0x11,0x11,0x11,0x11,0x11,0x0e}, // O
++    {0x0f,0x10,0x10,0x0e,0x01,0x01,0x1e}, // S
++    {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, // K
++    {0x0e,0x04,0x04,0x04,0x04,0x04,0x0e}, // I
++    {0x1e,0x11,0x11,0x1e,0x10,0x10,0x10}, // P
++};
++
++int ONScripter::badge3dvnState()
++{
++    if (automode_flag) return 1;
++    if ((skip_mode & SKIP_NORMAL) || ctrl_pressed_status) return 2;
++    return 0;
++}
++
++SDL_Rect ONScripter::badge3dvnRect()
++{
++    int s = screen_width / 320;
++    if (s < 1) s = 1;
++    SDL_Rect r;
++    r.w = (4*6 - 1 + 6) * s;
++    r.h = (7 + 6) * s;
++    r.x = screen_width - r.w - 4*s;   // bottom right: the corner text reaches least
++    r.y = screen_height - r.h - 4*s;
++    return r;
++}
++
++void ONScripter::drawBadge3dvn()
++{
++    badge3dvn_shown = badge3dvnState();
++    if (!badge3dvn_shown || !texture || !accumulation_surface) return;
++
++    SDL_Rect r = badge3dvnRect();
++    if (r.x < 0 || r.y + r.h > accumulation_surface->h) return;
++    int s = r.h / 13;
++    Uint32 *buf = new Uint32[r.w * r.h];
++    SDL_LockSurface(accumulation_surface);
++    for (int y = 0; y < r.h; y++){
++        Uint32 *src = (Uint32*)((unsigned char*)accumulation_surface->pixels +
++                                accumulation_surface->pitch * (r.y + y)) + r.x;
++        for (int x = 0; x < r.w; x++) // the picture at a quarter of its brightness
++            buf[y*r.w + x] = ((src[x] >> 2) & 0x003f3f3f) | 0xff000000;
++    }
++    SDL_UnlockSurface(accumulation_surface);
++    const int glyphs[2][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}}; // AUTO, SKIP
++    for (int c = 0; c < 4; c++){
++        const unsigned char *g = badge3dvn_font[glyphs[badge3dvn_shown - 1][c]];
++        for (int gy = 0; gy < 7; gy++)
++            for (int gx = 0; gx < 5; gx++){
++                if (!(g[gy] & (0x10 >> gx))) continue;
++                for (int py = 0; py < s; py++)
++                    for (int px = 0; px < s; px++)
++                        buf[(3*s + gy*s + py)*r.w + 3*s + (c*6 + gx)*s + px] = 0xffffffff;
++            }
++    }
++    SDL_UpdateTexture(texture, &r, buf, r.w * sizeof(Uint32));
++    delete[] buf;
++}
++
++/* after an event: shows or hides the badge when auto mode / skipping changed */
++void ONScripter::updateBadge3dvn()
++{
++    if (badge3dvnState() == badge3dvn_shown) return;
++    SDL_Rect r = badge3dvnRect();
++    flushDirect(r, REFRESH_NONE_MODE); // the picture as it is, then the badge (or none) over it
++}
++
+ void ONScripter::warpMouse(int x, int y) {
+     SDL_WarpMouseInWindow(NULL, x, y);
+ }
+diff --git a/src/onsyuri/ONScripter.h b/src/onsyuri/ONScripter.h
+index a1c57a0..a8eea8c 100644
+--- a/src/onsyuri/ONScripter.h
++++ b/src/onsyuri/ONScripter.h
+@@ -582,6 +582,29 @@ private:
+ #endif
+     void runEventLoop();
+ 
++    // 3DVN: TV remote and game controller (ONScripter_event.cpp; platform/onscripter/README.md)
++    bool pad3dvnInput( int action, SDL_Keycode key, bool down, int id, bool repeat );
++    bool pad3dvnKey( SDL_Keycode sym, bool down );
++    bool pad3dvnRightClick();
++    bool pad3dvnPending();
++    bool pad3dvnTestKey( SDL_KeyboardEvent &event );
++    void moveCursorOnButton3dvn( int dx, int dy );
++    bool buttonVisible3dvn( ButtonLink *b );
++    int  pad3dvn_hold_id;          // the menu button being held (-1: none)
++    Uint32 pad3dvn_hold_since;
++    bool pad3dvn_hold_done;        // held long enough: the quit question was asked
++    int  pad3dvn_hold_serial;
++    int  pad3dvn_system_call;      // a system call to start at the next input wait (SYSTEM_END)
++    bool pad3dvn_pending_rclick;   // B / Back while a line was typed: at the next text wait
++    bool pad3dvn_trigger[2];
++    SDL_Joystick *pad3dvn_test_joystick; // ONSYURI_TEST_PAD: a virtual controller for tests
++    // 3DVN: a small AUTO / SKIP badge in the picture's top right corner (ONScripter.cpp)
++    int  badge3dvn_shown;
++    int  badge3dvnState();
++    SDL_Rect badge3dvnRect();
++    void drawBadge3dvn();
++    void updateBadge3dvn();
++
+     // ----------------------------------------
+     // variables and methods relevant to file/file2
+     void searchSaveFile( SaveFileInfo &info, int no );
+diff --git a/src/onsyuri/ONScripter_event.cpp b/src/onsyuri/ONScripter_event.cpp
+index 9b78fc2..d8e57d0 100644
+--- a/src/onsyuri/ONScripter_event.cpp
++++ b/src/onsyuri/ONScripter_event.cpp
+@@ -135,33 +135,75 @@ ONS_Key transKey(ONS_Key key)
+     return key;
+ }
+ 
+-ONS_Key transControllerButton(Uint8 button)
++/* 3DVN: TV remote and game controller. 3DVN's mapping, the same on PC and Android (where SDL
++ * delivers an Android TV remote's keys as the SDL keys below, and a gamepad's buttons as SDL game
++ * controller buttons), so a host app needs nothing of its own (platform/onscripter/README.md,
++ * "Controls"):
++ *
++ *   A, remote centre (SELECT)               Enter: next line; press the highlighted button
++ *   B, BACK (Share), START (Options),        right click: the right-click menu, back out of a
++ *   Android Back (AC_BACK), Menu             menu, the lookback, hidden text; No in a yes / no
++ *     ... held 0.8 s                         the quit question (from a menu: backs out first)
++ *   X, rewind                                wheel up: the lookback (again: a page further back)
++ *   Y, play / pause                          a: auto mode on / off
++ *   LB, left trigger, next track             s: skip to the next choice (a press stops it)
++ *   RB, right trigger, fast-forward          Ctrl held: skip while held
++ *   L3 (left stick button)                   hide the text window (as the menu's windowerase)
++ *   D-pad                                    the arrow keys: move between buttons, choices,
++ *                                            menu entries, Yes / No; up: lookback
++ *   Guide, R3, the sticks                    nothing
++ */
++enum { PAD_NONE, PAD_KEY, PAD_MENU, PAD_LOOKBACK, PAD_HIDE };
++#define PAD_HOLD_TIME 800 // ms: Back / B held this long asks to quit
++#define ONS_PADHOLD_EVENT (SDL_USEREVENT+7)
++
++static int padForButton(Uint8 button, ONS_Key *key)
+ {
+-    ONS_Key button_map[SDL_CONTROLLER_BUTTON_MAX] = {
+-        SDLK_RETURN,            /* A */
+-        SDLK_ESCAPE,            /* B */
+-        SDLK_RCTRL,             /* X */
+-        SDLK_SPACE,             /* Y */
+-        SDLK_0,                 /* BACK */
+-        SDLK_F10,               /* GUIDE */
+-        SDLK_a,                 /* START */
+-        SDLK_RCTRL,             /* LEFTSTICK */
+-        SDLK_RETURN,            /* RIGHTSTICK */
+-        SDLK_o,                 /* LEFTSHOULDER */
+-        SDLK_s,                 /* RIGHTSHOULDER */
+-        SDLK_UP,                /* DPAD_UP */
+-        SDLK_DOWN,              /* DPAD_DOWN */
+-        SDLK_LEFT,              /* DPAD_LEFT */
+-        SDLK_RIGHT,             /* DPAD_RIGHT */
+-        SDLK_UNKNOWN,           /* MISC1 */
+-        SDLK_UNKNOWN,           /* PADDLE1 */
+-        SDLK_UNKNOWN,           /* PADDLE2 */
+-        SDLK_UNKNOWN,           /* PADDLE3 */
+-        SDLK_UNKNOWN,           /* PADDLE4 */
+-        SDLK_UNKNOWN,           /* TOUCHPAD */
+-    };
+-    return button_map[button];
++    *key = SDLK_UNKNOWN;
++    switch (button){
++      case SDL_CONTROLLER_BUTTON_A:             *key = SDLK_RETURN; return PAD_KEY;
++      case SDL_CONTROLLER_BUTTON_B:
++      case SDL_CONTROLLER_BUTTON_BACK:
++      case SDL_CONTROLLER_BUTTON_START:         return PAD_MENU;
++      case SDL_CONTROLLER_BUTTON_X:             return PAD_LOOKBACK;
++      case SDL_CONTROLLER_BUTTON_Y:             *key = SDLK_a; return PAD_KEY;
++      case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  *key = SDLK_s; return PAD_KEY;
++      case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: *key = SDLK_RCTRL; return PAD_KEY;
++      case SDL_CONTROLLER_BUTTON_LEFTSTICK:     return PAD_HIDE;
++      case SDL_CONTROLLER_BUTTON_DPAD_UP:       *key = SDLK_UP; return PAD_KEY;
++      case SDL_CONTROLLER_BUTTON_DPAD_DOWN:     *key = SDLK_DOWN; return PAD_KEY;
++      case SDL_CONTROLLER_BUTTON_DPAD_LEFT:     *key = SDLK_LEFT; return PAD_KEY;
++      case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:    *key = SDLK_RIGHT; return PAD_KEY;
++      default:                                  return PAD_NONE;
++    }
++}
++
++/* keys of TV remotes (Android's as SDL delivers them; media keys on PC keyboards) */
++static int padForKey(ONS_Key sym, ONS_Key *key)
++{
++    *key = SDLK_UNKNOWN;
++    switch (sym){
++      case SDLK_SELECT:           *key = SDLK_RETURN; return PAD_KEY; // DPAD_CENTER
++      case SDLK_AC_BACK:                                              // BACK
++      case SDLK_MENU:             return PAD_MENU;                    // MENU
++      case SDLK_AUDIOREWIND:      return PAD_LOOKBACK;                // MEDIA_REWIND
++      case SDLK_AUDIOPLAY:        *key = SDLK_a; return PAD_KEY;      // MEDIA_PLAY_PAUSE
++      case SDLK_AUDIOFASTFORWARD: *key = SDLK_RCTRL; return PAD_KEY;  // MEDIA_FAST_FORWARD
++      case SDLK_AUDIONEXT:        *key = SDLK_s; return PAD_KEY;      // MEDIA_NEXT
++      default:                    return PAD_NONE;
++    }
++}
++
++extern "C" Uint32 SDLCALL padHoldCallback( Uint32 interval, void *param )
++{
++    SDL_Event event;
++    SDL_zero(event);
++    event.type = ONS_PADHOLD_EVENT;
++    event.user.code = (int)(intptr_t)param;
++    SDL_PushEvent( &event );
++    return 0;
+ }
++static SDL_TimerID pad_hold_timer = 0;
+ 
+ void ONScripter::flushEventSub( SDL_Event &event )
+ {
+@@ -290,6 +332,7 @@ void ONScripter::waitEventSub(int count)
+ 
+     runEventLoop();
+     removeEvent( ONS_BREAK_EVENT );
++    updateBadge3dvn(); // 3DVN
+ }
+ 
+ bool ONScripter::waitEvent( int count )
+@@ -693,6 +736,299 @@ void ONScripter::shiftCursorOnButton( int diff )
+     }
+ }
+ 
++/* 3DVN: the D-pad between buttons (choices, menu entries, Yes / No, a game's own buttons): to
++ * the nearest button that way (up / down: in the same column if any, round to the other end of
++ * the column at its end; left / right: in the same row, no further at its end); with none
++ * highlighted, any direction highlights the first one (the first choice / entry, Yes; the one
++ * made first). Highlighted as by the mouse (the mouse is moved there, as Yuri's
++ * shiftCursorOnButton did), without waiting for the mouse: on Android it sends no motion. */
++/* 3DVN: false for a `btn` button with no highlight to see (none at all, as Tsukihime's title
++ * logo, or the same as the screen): a hidden button; the D-pad passes over it, the mouse still
++ * finds it */
++bool ONScripter::buttonVisible3dvn( ButtonLink *b )
++{
++    if (b->button_type != ButtonLink::NORMAL_BUTTON ||
++        (current_over_button != -1 && b == current_button_link)) return true;
++    SDL_Rect r = b->image_rect;
++    if (r.w <= 0 || r.h <= 0) return false; // its picture lies outside btndef's: nothing to see
++    AnimationInfo *ai = b->anim[0];
++    if (!ai || !ai->image_surface || !accumulation_surface) return true;
++    if (r.x < 0 || r.y < 0 ||
++        r.x + r.w > accumulation_surface->w || r.y + r.h > accumulation_surface->h ||
++        r.w > ai->image_surface->w || r.h > ai->image_surface->h) return true;
++    int differ = 0;
++    SDL_LockSurface(accumulation_surface);
++    SDL_LockSurface(ai->image_surface);
++    for (int y = 0 ; y < r.h ; y++){
++        Uint32 *a = (Uint32*)((unsigned char*)ai->image_surface->pixels + ai->image_surface->pitch * y);
++        Uint32 *s = (Uint32*)((unsigned char*)accumulation_surface->pixels +
++                              accumulation_surface->pitch * (r.y + y)) + r.x;
++        for (int x = 0 ; x < r.w ; x++){
++            int d = 0;
++            for (int sh = 0 ; sh < 24 ; sh += 8)
++                d += abs((int)((a[x] >> sh) & 0xff) - (int)((s[x] >> sh) & 0xff));
++            if (d > 48) differ++;
++        }
++    }
++    SDL_UnlockSurface(ai->image_surface);
++    SDL_UnlockSurface(accumulation_surface);
++    return differ > 16 && differ * 200 > r.w * r.h; // more than 0.5 % of it
++}
++
++void ONScripter::moveCursorOnButton3dvn( int dx, int dy )
++{
++    ButtonLink *cur = NULL, *first = NULL, *best = NULL;
++    for (ButtonLink *b = root_button_link.next ; b ; b = b->next){
++        if (b->select_rect.w <= 0 || b->select_rect.h <= 0) continue;
++        if (current_over_button != -1 && b == current_button_link) cur = b;
++        else if (!buttonVisible3dvn(b)) continue;
++        first = b; // newest first in the list: the last one was made first
++    }
++    if (!first) return;
++
++    if (!cur) best = first;
++    else{
++        SDL_Rect &c = cur->select_rect;
++        int cx = c.x + c.w/2, cy = c.y + c.h/2;
++        long best_score = 0;
++        // pass 0: that way, in the same column / row (the nearest); 1 (up / down): anywhere
++        // that way; 2 (up / down): round to the other end (the farthest the other way, same
++        // column)
++        for (int pass = 0 ; pass < 3 && !best ; pass++){
++            if (pass > 0 && dx) break;
++            for (ButtonLink *b = root_button_link.next ; b ; b = b->next){
++                SDL_Rect &r = b->select_rect;
++                if (b == cur || r.w <= 0 || r.h <= 0 || !buttonVisible3dvn(b)) continue;
++                int bx = r.x + r.w/2, by = r.y + r.h/2;
++                long along  = dx ? (long)(bx - cx) * dx : (long)(by - cy) * dy;
++                long across = dx ? labs(by - cy) : labs(bx - cx);
++                bool overlap = dx ? (r.y < c.y + c.h && c.y < r.y + r.h)
++                                  : (r.x < c.x + c.w && c.x < r.x + r.w);
++                long score;
++                if (pass == 0){ // (entries of a list differ in width: their centres too)
++                    if (along <= 0 || !overlap) continue;
++                    score = 8*along + across;
++                }
++                else if (pass == 1){
++                    if (along <= 0) continue;
++                    score = along + 2*across;
++                }
++                else{
++                    if (along >= 0 || !overlap) continue;
++                    score = 4*along + across;
++                }
++                if (!best || score < best_score){
++                    best = b;
++                    best_score = score;
++                }
++            }
++        }
++    }
++    if (!best) return;
++
++    int x = best->select_rect.x + best->select_rect.w/2;
++    int y = best->select_rect.y + best->select_rect.h/2;
++    if      (x < 0)             x = 0;
++    else if (x >= screen_width) x = screen_width-1;
++    if      (y < 0)              y = 0;
++    else if (y >= screen_height) y = screen_height-1;
++
++    shift_over_button = best->no;
++    warpMouse(x * screen_device_width / screen_width + render_view_rect.x,
++              y * screen_device_height / screen_height + render_view_rect.y);
++    current_button_state.x = x;
++    current_button_state.y = y;
++    shift_over_button = best->no;
++    mouseOverCheck(x, y);
++}
++
++/* 3DVN: a key from the remote / controller, as the keyboard's (SDL_KEYDOWN / SDL_KEYUP below) */
++bool ONScripter::pad3dvnKey( ONS_Key sym, bool down )
++{
++    SDL_KeyboardEvent key;
++    SDL_zero(key);
++    key.type = down ? SDL_KEYDOWN : SDL_KEYUP;
++    key.timestamp = SDL_GetTicks();
++    key.keysym.sym = sym;
++    key.keysym.mod = 0;
++    bool ret = false;
++    if (down){
++        ret = keyDownEvent( &key );
++        if ( btndown_flag )
++            ret |= keyPressEvent( &key );
++    }
++    else{
++        keyUpEvent( &key );
++        ret = keyPressEvent( &key );
++    }
++    return ret;
++}
++
++/* 3DVN: a right click where the mouse is */
++bool ONScripter::pad3dvnRightClick()
++{
++    SDL_MouseButtonEvent button;
++    SDL_zero(button);
++    button.type = SDL_MOUSEBUTTONUP;
++    button.timestamp = SDL_GetTicks();
++    button.button = SDL_BUTTON_RIGHT;
++    button.x = last_mouse_state.x;
++    button.y = last_mouse_state.y;
++    current_button_state.event_type = SDL_MOUSEBUTTONUP;
++    current_button_state.event_button = SDL_BUTTON_RIGHT;
++    return mousePressEvent( &button );
++}
++
++/* 3DVN: what the remote / controller asked for while the game could not take it: the
++ * right-click menu (B while a line is typed) at the next text wait; a system call, started at
++ * the game's next wait for a click or a button (the right-click menu's place). SYSTEM_END (Back held: the quit question):
++ * in one of the engine's menus (save / load, the right-click menu, the lookback, a yes / no) it
++ * first backs out, as a right click, one step per wait. SYSTEM_WINDOWERASE (L3: hide the text)
++ * waits for the text wait when pressed while a line is typed; a menu or the game's own buttons
++ * drop it. */
++bool ONScripter::pad3dvnPending()
++{
++    if (variable_edit_mode) return false;
++    if (pad3dvn_pending_rclick){ // the right-click menu, asked for while a line was typed
++        if (system_menu_mode != SYSTEM_NULL ||
++            ((event_mode & WAIT_BUTTON_MODE) && !(event_mode & WAIT_TEXT_MODE)))
++            pad3dvn_pending_rclick = false; // a menu, the game's own buttons: dropped
++        else if (event_mode & WAIT_TEXT_MODE){
++            pad3dvn_pending_rclick = false;
++            if (pad3dvnRightClick()) return true;
++        }
++    }
++    if (!pad3dvn_system_call) return false;
++    if (system_menu_mode != SYSTEM_NULL){
++        if (pad3dvn_system_call != SYSTEM_END){
++            pad3dvn_system_call = 0;
++            return false;
++        }
++        if (!(event_mode & WAIT_BUTTON_MODE)) return false;
++        current_button_state.button = -1;
++        sprintf(current_button_state.str, "RCLICK");
++        return true;
++    }
++    if (pad3dvn_system_call == SYSTEM_WINDOWERASE){
++        if ((event_mode & WAIT_BUTTON_MODE) && !(event_mode & WAIT_TEXT_MODE)){
++            pad3dvn_system_call = 0; // the game's own buttons
++            return false;
++        }
++        if (!(event_mode & WAIT_TEXT_MODE)) return false; // typing, an effect: later
++    }
++    if (!(event_mode & (WAIT_TEXT_MODE | WAIT_BUTTON_MODE))) return false;
++    system_menu_mode = pad3dvn_system_call;
++    pad3dvn_system_call = 0;
++    current_button_state.button = -1;
++    sprintf(current_button_state.str, "RCLICK");
++    stopAnimation( clickstr_state );
++    return true;
++}
++
++/* 3DVN: a remote / controller action (see padForButton); true: the wait is over */
++bool ONScripter::pad3dvnInput( int action, ONS_Key key, bool down, int id, bool repeat )
++{
++    switch (action){
++      case PAD_KEY:
++        return pad3dvnKey( key, down );
++
++      case PAD_LOOKBACK:
++        if (!down || repeat) return false;
++        {
++            SDL_MouseWheelEvent wheel;
++            SDL_zero(wheel);
++            wheel.type = SDL_MOUSEWHEEL;
++            wheel.y = 1;
++            return mouseWheelEvent( &wheel );
++        }
++
++      case PAD_HIDE:
++        if (!down || repeat || variable_edit_mode) return false;
++        if (system_menu_mode == SYSTEM_WINDOWERASE){ // hidden: shows it again
++            current_button_state.button = -1;
++            return true;
++        }
++        if (system_menu_mode != SYSTEM_NULL) return false;
++        if ((event_mode & WAIT_TEXT_MODE) ||
++            ((event_mode & WAIT_INPUT_MODE) && !(event_mode & WAIT_BUTTON_MODE))){
++            pad3dvn_system_call = SYSTEM_WINDOWERASE; // now, or after the line being typed
++            return pad3dvnPending();
++        }
++        return false;
++
++      case PAD_MENU:
++        if (repeat) return false;
++        if (down){ // acts on release; held, it asks to quit instead
++            if (pad_hold_timer) SDL_RemoveTimer(pad_hold_timer);
++            pad3dvn_hold_id = id;
++            pad3dvn_hold_since = SDL_GetTicks();
++            pad3dvn_hold_done = false;
++            pad3dvn_hold_serial++;
++            pad_hold_timer = SDL_AddTimer(PAD_HOLD_TIME, padHoldCallback,
++                                          (void*)(intptr_t)pad3dvn_hold_serial);
++            return false;
++        }
++        if (id != pad3dvn_hold_id) return false;
++        pad3dvn_hold_id = -1;
++        if (pad_hold_timer) SDL_RemoveTimer(pad_hold_timer);
++        pad_hold_timer = 0;
++        if (pad3dvn_hold_done) return false;
++        if (SDL_GetTicks() - pad3dvn_hold_since >= PAD_HOLD_TIME){ // (its timer event was lost)
++            pad3dvn_hold_done = true;
++            pad3dvn_system_call = SYSTEM_END;
++            return pad3dvnPending();
++        }
++        if (pad3dvnRightClick()) return true;
++        // while a line is typed or an effect runs a right click does nothing: the menu then
++        // opens at the next text wait (a remote's user cannot aim between them)
++        if (system_menu_mode == SYSTEM_NULL && !(event_mode & (WAIT_TEXT_MODE | WAIT_BUTTON_MODE)))
++            pad3dvn_pending_rclick = true;
++        return false;
++
++      default:
++        return false;
++    }
++}
++
++/* 3DVN, tests only (ONSYURI_TEST_PAD): keypad keys press the virtual controller's buttons, so
++ * xdotool can drive the controller path (SDL then sends controller events as for a real pad).
++ *   8 2 4 6 D-pad, 5 A, 0 B, . X, Enter Y, 7 LB, 9 RB, / left trigger, * right trigger,
++ *   1 BACK, 3 START, - L3, + R3, Home Guide */
++bool ONScripter::pad3dvnTestKey( SDL_KeyboardEvent &event )
++{
++    static const struct { SDL_Scancode key; int button; int axis; } keys[] = {
++        { SDL_SCANCODE_KP_8, SDL_CONTROLLER_BUTTON_DPAD_UP, -1 },
++        { SDL_SCANCODE_KP_2, SDL_CONTROLLER_BUTTON_DPAD_DOWN, -1 },
++        { SDL_SCANCODE_KP_4, SDL_CONTROLLER_BUTTON_DPAD_LEFT, -1 },
++        { SDL_SCANCODE_KP_6, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, -1 },
++        { SDL_SCANCODE_KP_5, SDL_CONTROLLER_BUTTON_A, -1 },
++        { SDL_SCANCODE_KP_0, SDL_CONTROLLER_BUTTON_B, -1 },
++        { SDL_SCANCODE_KP_PERIOD, SDL_CONTROLLER_BUTTON_X, -1 },
++        { SDL_SCANCODE_KP_ENTER, SDL_CONTROLLER_BUTTON_Y, -1 },
++        { SDL_SCANCODE_KP_7, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, -1 },
++        { SDL_SCANCODE_KP_9, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, -1 },
++        { SDL_SCANCODE_KP_1, SDL_CONTROLLER_BUTTON_BACK, -1 },
++        { SDL_SCANCODE_KP_3, SDL_CONTROLLER_BUTTON_START, -1 },
++        { SDL_SCANCODE_KP_MINUS, SDL_CONTROLLER_BUTTON_LEFTSTICK, -1 },
++        { SDL_SCANCODE_KP_PLUS, SDL_CONTROLLER_BUTTON_RIGHTSTICK, -1 },
++        { SDL_SCANCODE_HOME, SDL_CONTROLLER_BUTTON_GUIDE, -1 },
++        { SDL_SCANCODE_KP_DIVIDE, -1, SDL_CONTROLLER_AXIS_TRIGGERLEFT },
++        { SDL_SCANCODE_KP_MULTIPLY, -1, SDL_CONTROLLER_AXIS_TRIGGERRIGHT },
++    };
++    if (event.keysym.scancode == SDL_SCANCODE_NUMLOCKCLEAR) return true; // xdotool's, around keypad keys
++    for (unsigned int i = 0 ; i < sizeof(keys)/sizeof(keys[0]) ; i++){
++        if (event.keysym.scancode != keys[i].key) continue;
++        if (event.repeat) return true;
++        bool down = event.type == SDL_KEYDOWN;
++        if (keys[i].button >= 0)
++            SDL_JoystickSetVirtualButton(pad3dvn_test_joystick, keys[i].button, down);
++        else
++            SDL_JoystickSetVirtualAxis(pad3dvn_test_joystick, keys[i].axis, down ? 32767 : -32768);
++        return true;
++    }
++    return false;
++}
++
+ bool ONScripter::keyDownEvent( SDL_KeyboardEvent *event )
+ {
+     if (event->keysym.sym == SDLK_ESCAPE){
+@@ -787,8 +1123,29 @@ bool ONScripter::keyPressEvent( SDL_KeyboardEvent *event )
+     current_button_state.button = 0;
+     current_button_state.down_flag = false;
+     if ( automode_flag ){
+-        automode_flag = false;
+-        return false;
++        // 3DVN: Enter / space (A, the remote's centre) in auto mode go on at once (the rest of
++        // the line, the next line) and auto mode stays on (elsewhere, in an effect: nothing);
++        // Ctrl (skip held) leaves it on too. Other keys and clicks end auto mode, as before.
++        ONS_Key k = event->keysym.sym;
++        if (k == SDLK_RCTRL || k == SDLK_LCTRL) return false;
++        if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE){
++            if (!(event_mode & WAIT_INPUT_MODE)) return false;
++        }
++        else{
++            automode_flag = false;
++            return false;
++        }
++    }
++
++    // 3DVN: up / down are back / forward in the lookback; up in the text opens it (as left)
++    if ( !getcursor_flag && !variable_edit_mode ){
++        if ( system_menu_mode == SYSTEM_LOOKBACK ){
++            if      (event->keysym.sym == SDLK_UP)   event->keysym.sym = SDLK_LEFT;
++            else if (event->keysym.sym == SDLK_DOWN) event->keysym.sym = SDLK_RIGHT;
++        }
++        else if ( (event_mode & WAIT_TEXT_MODE) && !(event_mode & WAIT_BUTTON_MODE) &&
++                  event->keysym.sym == SDLK_UP )
++            event->keysym.sym = SDLK_LEFT;
+     }
+     
+     if ( event->type == SDL_KEYUP ){
+@@ -846,6 +1203,8 @@ bool ONScripter::keyPressEvent( SDL_KeyboardEvent *event )
+             current_button_state.button = current_over_button;
+             if (current_over_button == -1){
+                 if (!bexec_flag) current_button_state.button = 0;
++                if (system_menu_mode == SYSTEM_LOOKBACK) // 3DVN: Enter closes the lookback
++                    current_button_state.button = -1;
+                 sprintf(current_button_state.str, "RETURN");
+             }
+             else{
+@@ -923,14 +1282,21 @@ bool ONScripter::keyPressEvent( SDL_KeyboardEvent *event )
+                   event->keysym.sym == SDLK_k ||
+                   event->keysym.sym == SDLK_p) &&
+                  event_mode & WAIT_BUTTON_MODE){
+-            shiftCursorOnButton(1);
++            moveCursorOnButton3dvn(0, -1); // 3DVN (was shiftCursorOnButton(1): the list's order)
+             return false;
+         }
+         else if (((!getcursor_flag && event->keysym.sym == SDLK_DOWN) ||
+                   event->keysym.sym == SDLK_j ||
+                   event->keysym.sym == SDLK_n) &&
+                  event_mode & WAIT_BUTTON_MODE){
+-            shiftCursorOnButton(-1);
++            moveCursorOnButton3dvn(0, 1);
++            return false;
++        }
++        else if ( !getcursor_flag &&
++                  (event->keysym.sym == SDLK_LEFT || event->keysym.sym == SDLK_RIGHT) &&
++                  event_mode & WAIT_BUTTON_MODE ){
++            // 3DVN: left / right between buttons in a row (Yes / No) where they are not the wheel
++            moveCursorOnButton3dvn(event->keysym.sym == SDLK_LEFT ? -1 : 1, 0);
+             return false;
+         }
+         else if ( getpageup_flag && event->keysym.sym == SDLK_PAGEUP ){
+@@ -1156,7 +1522,11 @@ void ONScripter::runEventLoop()
+ {
+     SDL_Event event, tmp_event;
+ 
++    if (pad3dvnPending()) return; // 3DVN: the quit question asked for by a held button
++    updateBadge3dvn(); // 3DVN: e.g. skipping ended at a choice
++
+     while ( SDL_WaitEvent(&event) ) {
++        updateBadge3dvn(); // 3DVN: after the last event
+         tmp_event = event; // fix android long click problem
+ #if defined(USE_SMPEG)
+         // required to repeat the movie
+@@ -1303,14 +1673,50 @@ void ONScripter::runEventLoop()
+             }
+             break;
+ 
+-          case SDL_CONTROLLERBUTTONDOWN:
+-            event.key.type = SDL_KEYDOWN;
+-            event.key.keysym.sym = transControllerButton(event.cbutton.button);
+-            event.key.keysym.mod = 0;
+-            if(event.key.keysym.sym == SDLK_UNKNOWN)
+-                break;
++          case SDL_CONTROLLERBUTTONDOWN: // 3DVN: the remote / controller mapping (padForButton)
++          case SDL_CONTROLLERBUTTONUP:
++          {
++            ONS_Key key;
++            int action = padForButton(event.cbutton.button, &key);
++            if (pad3dvnInput(action, key, event.type == SDL_CONTROLLERBUTTONDOWN,
++                             event.cbutton.button, false)) return;
++            if (pad3dvnPending()) return;
++            break;
++          }
++
++          case SDL_CONTROLLERAXISMOTION: // 3DVN: the triggers as buttons (left: s, right: Ctrl)
++            if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ||
++                event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT){
++                int t = event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
++                bool on = event.caxis.value > (pad3dvn_trigger[t] ? 8000 : 16000);
++                if (on != pad3dvn_trigger[t]){
++                    pad3dvn_trigger[t] = on;
++                    if (pad3dvnInput(PAD_KEY, t ? SDLK_RCTRL : SDLK_s, on, 100 + t, false)) return;
++                }
++            }
++            break;
++
++          case ONS_PADHOLD_EVENT: // 3DVN: a menu button held long enough
++            if (event.user.code == pad3dvn_hold_serial && pad3dvn_hold_id >= 0 &&
++                !pad3dvn_hold_done){
++                pad3dvn_hold_done = true;
++                pad3dvn_system_call = SYSTEM_END;
++                if (pad3dvnPending()) return;
++            }
++            break;
+ 
+           case SDL_KEYDOWN:
++            if (pad3dvn_test_joystick && pad3dvnTestKey(event.key)) break; // 3DVN: tests
++            {   // 3DVN: TV remote keys (padForKey)
++                ONS_Key key;
++                int action = padForKey(event.key.keysym.sym, &key);
++                if (action == PAD_KEY) event.key.keysym.sym = key;
++                else if (action != PAD_NONE){
++                    if (pad3dvnInput(action, key, true, 1000 + event.key.keysym.scancode,
++                                     event.key.repeat)) return;
++                    break;
++                }
++            }
+             event.key.keysym.sym = transKey(event.key.keysym.sym);
+             ret = keyDownEvent( &event.key );
+             if ( btndown_flag )
+@@ -1318,14 +1724,18 @@ void ONScripter::runEventLoop()
+             if (ret) return;
+             break;
+ 
+-          case SDL_CONTROLLERBUTTONUP:
+-            event.key.type = SDL_KEYUP;
+-            event.key.keysym.sym = transControllerButton(event.cbutton.button);
+-            event.key.keysym.mod = 0;
+-            if(event.key.keysym.sym == SDLK_UNKNOWN)
+-                break;
+-
+           case SDL_KEYUP:
++            if (pad3dvn_test_joystick && pad3dvnTestKey(event.key)) break; // 3DVN: tests
++            {
++                ONS_Key key;
++                int action = padForKey(event.key.keysym.sym, &key);
++                if (action == PAD_KEY) event.key.keysym.sym = key;
++                else if (action != PAD_NONE){
++                    if (pad3dvnInput(action, key, false, 1000 + event.key.keysym.scancode, false)) return;
++                    if (pad3dvnPending()) return;
++                    break;
++                }
++            }
+             event.key.keysym.sym = transKey(event.key.keysym.sym);
+             keyUpEvent( &event.key );
+             ret = keyPressEvent( &event.key );

@@ -59,7 +59,8 @@ mirror moon's notices, the terms choice (mouse-over highlight, choice taken), th
 prologue text, the logo and the title screen, its "START GAME" sub-menu, Resume → the load
 menu with the user's saves (copies), a save made by `onscripter-en` (format 2.6) loaded with its
 background, sprite and text, the right-click menu, saving to a new slot (format 2.8, read back
-by `tools/nscripter.py`), skip (Ctrl) through the prologue.
+by `tools/nscripter.py`), skip (Ctrl) through the prologue, the lookback (wheel up; the
+previous page, wrapped the same way), sprite changes while reading.
 
 ```
 platform/onscripter/build_linux.sh                 # -> build-onscripter/dist/onsyuri (static, glibc 2.36+)
@@ -86,7 +87,7 @@ special font (Sazanami Gothic's ASCII, with `|` drawn as an ellipsis, which the 
 - `onsyuri-renderscale.patch`: `--render-scale N`, `--sharp-pixels` (below).
 
 Not yet checked: sound (headless runs use SDL's dummy driver; `CD/trackNN.ogg` is found
-through the engine's case-insensitive lookup), effects one by one, lookback, auto mode, the
+through the engine's case-insensitive lookup), effects one by one, auto mode, the
 whole game, its gallery / Eclipse extras.
 
 ## In 3DVN's game list (PC)

@@ -1,0 +1,22 @@
+--- a/visual/LayerIntf.cpp
++++ b/visual/LayerIntf.cpp
+@@ -4035,6 +4035,19 @@
+ {
+ 	// draw text
+ 	TVP3dvnProfScope prof(TVP3DVN_PROF_TEXT);   // 3DVN: src/3dvn/Profile3dvn.h
++	// 3DVN: the real font that stands in for the game's pre-rendered fonts is always drawn
++	// anti-aliased: KAG's "antialiased" setting (saved by the Windows version, its menu bar is not
++	// shown here) was meant for those fonts, which carry their own smoothing; -realfontaa=no keeps it
++	{
++		static int force = -1;
++		if(force < 0)
++		{
++			tTJSVariant v;
++			bool realfont = !TVPGetCommandLine(TJS_W("-realfont"), &v) || ttstr(v) != TJS_W("no");
++			force = realfont && !(TVPGetCommandLine(TJS_W("-realfontaa"), &v) && ttstr(v) == TJS_W("no")) ? 1 : 0;
++		}
++		if(force) aa = true;
++	}
+ 	if(!MainImage) TVPThrowExceptionMessage(TVPNotDrawableLayerType);
+ 
+ 	tTVPBBBltMethod met;

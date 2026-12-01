@@ -67,6 +67,13 @@ Since then: the game's text is drawn in a real font (Liberation Serif, `-realfon
 for G-Senjou's sizes) instead of its pre-rendered bitmap fonts; fullscreen at an exact multiple
 of the game's size (2x at 1440p) scales with sharp pixels.
 
+The real font is always drawn anti-aliased (`patches/krkrz-realfontaa.patch`, from the
+krkr-dropin AppImage, same author): KAG's "anti-aliased" setting (`chDefaultAntialiased` in
+`<dataName>sc.ksd`, set from the Windows version's menu bar) was meant for the game's
+pre-rendered fonts, and settings or saves brought over from Windows / Proton often have it
+at 0, which drew the real font bilevel (jagged) at every size. `-realfontaa=no` follows the
+game's setting.
+
 Still to do for G-Senjou: text at screen resolution (below), a full play-through. (`extrans`
 and `layerExImage` are built in: G-Senjou's scenario uses the mosaic transition 54 times,
 `bg_mosaic` / `ev_mosaic` / `displeasure`; its other extrans macros and the layerExImage calls

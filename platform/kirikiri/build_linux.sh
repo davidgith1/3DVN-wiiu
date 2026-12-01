@@ -52,6 +52,7 @@ git -C "$SRC" apply "$HERE/patches/krkrsdl2-tlg.patch"   # TLG5 decoding (src/Tl
 # log switch and frame profiler (src/Profile3dvn.cpp; KRKR_LOG / KRKR_PROF, -krkrlog / -krkrprof)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-profile.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-profile.patch"
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-realfontaa.patch"   # the real font always anti-aliased (-realfontaa=no: the game's setting)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-keys.patch"   # Android Back: Esc in a yes / no dialog
 # continuous handlers once a display frame, the main loop waits in between (-krkrfps / KRKR_FPS)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-idle.patch"

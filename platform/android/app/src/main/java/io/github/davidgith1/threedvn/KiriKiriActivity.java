@@ -3,6 +3,7 @@ package io.github.davidgith1.threedvn;
 import java.io.File;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 /**
  * A KiriKiri game (branch kirikiri-engine): Kirikiri SDL2 (libkrkr.so, on this app's SDL) in a
@@ -15,6 +16,11 @@ import org.libsdl.app.SDLActivity;
  * The KAGParser plugin is loaded from the app's native library folder; the default font is
  * Liberation Serif from the APK's assets (as on PC, copied to the app's files folder), else
  * one of the system's. The process ends with the game (the engine runs once per process).
+ *
+ * Resolution: on a 4K TV under a 1080p UI (the NVIDIA Shield) the engine draws into the display's
+ * real 4K size (NativeSizeSurface): the game's 1280x720 at 3x, sharp, its text at 4K (hi-res
+ * text). -native4k=no in the args draws at the apps' 1080p size instead (the TV box scales it
+ * up), in case 4K is too slow.
  */
 public class KiriKiriActivity extends SDLActivity {
 
@@ -28,6 +34,17 @@ public class KiriKiriActivity extends SDLActivity {
     @Override
     protected String[] getLibraries() {
         return new String[]{"SDL2", "krkr"};
+    }
+
+    /** The option that keeps the engine at the apps' size (1080p) on a 4K TV under a 1080p UI. */
+    static final String NATIVE_4K_OFF = "-native4k=no";
+
+    @Override
+    protected SDLSurface createSDLSurface(android.content.Context context) {
+        String more = getIntent().getStringExtra(EXTRA_ARGS);
+        boolean off = more != null && java.util.Arrays.asList(more.trim().split("\\s+")).contains(NATIVE_4K_OFF);
+        if (off) android.util.Log.i("3DVN", "KiriKiri: " + NATIVE_4K_OFF + ": the apps' size");
+        return new NativeSizeSurface(context, off ? null : NativeSizeSurface.bufferSize(context), "KiriKiri");
     }
 
     @Override

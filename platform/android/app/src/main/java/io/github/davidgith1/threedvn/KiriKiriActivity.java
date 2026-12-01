@@ -38,6 +38,8 @@ public class KiriKiriActivity extends SDLActivity {
 
     /** The option that keeps the engine at the apps' size (1080p) on a 4K TV under a 1080p UI. */
     static final String NATIVE_4K_OFF = "-native4k=no";
+    /** The touch bar of a game without quick save (`quicksave off`). */
+    static final String NO_QUICKSAVE_BAR = "quit history | menu auto skip";
 
     @Override
     protected SDLSurface createSDLSurface(android.content.Context context) {
@@ -51,8 +53,11 @@ public class KiriKiriActivity extends SDLActivity {
     protected void onCreate(android.os.Bundle savedInstanceState) {
         debugSwitches(getIntent().getStringExtra(EXTRA_ARGS));   // before the engine is loaded
         super.onCreate(savedInstanceState);
-        input = new KiriKiriInput(this);
-        touchBar = TouchBar.attach(this, input, getIntent().getStringExtra(EXTRA_GAME), ".kirikiri.txt", null);
+        String game = getIntent().getStringExtra(EXTRA_GAME);
+        // `quicksave off` in the game's .kirikiri.txt: no F4 / F5 quick save / load (G-Senjou's)
+        boolean quickSave = !"off".equalsIgnoreCase(TouchBar.settingLine(game, ".kirikiri.txt", "quicksave"));
+        input = new KiriKiriInput(this, quickSave);
+        touchBar = TouchBar.attach(this, input, game, ".kirikiri.txt", quickSave ? null : NO_QUICKSAVE_BAR);
         // Android 13+ hands Back to the app as a callback (no key event): the game's back / menu
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(

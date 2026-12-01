@@ -296,6 +296,7 @@ static const char TVP3dvnPrelude[] =
 // D-pad as the arrow keys and A as Enter. Keys reach Window.onKeyDown (wrapped here) first and
 // then, whatever it does, the focused layer (or the focus moves: see FocusDirection3dvn).
 //
+//  - Back with -backkey=escape (a game whose Esc is its menu / back, Fate/hollow ataraxia): Esc.
 //  - Back: the game's "back / menu", a right click where nothing is: the top middle of the
 //    picture (where G-Senjou's own first.ks sends clicks from outside the picture). In the
 //    game KAG's right click (G-Senjou: Config), in its screens they back out (Config, Save /
@@ -397,6 +398,7 @@ function tvp3dvnPadInstall(w)
 {
 	var pad = tvp3dvnPad;
 	pad.window = w;
+	pad.backIsEscape = System.getArgument('-backkey') == 'escape';
 	pad.down = w.onKeyDown;
 	pad.up = w.onKeyUp;
 	pad.mouse = w.onMouseDown;
@@ -412,7 +414,9 @@ function tvp3dvnPadInstall(w)
 			pad.keyUsed = true;
 			tvp3dvnPadPatchSaveLoad();
 			var arrow = key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN;
-			if(key == 0xA6)   // VK_BROWSER_BACK: Android's Back
+			if(key == 0xA6 && pad.backIsEscape)
+				key = VK_ESCAPE;   // -backkey=escape: the game's own Esc (Fate/hollow ataraxia: menu, back out)
+			else if(key == 0xA6)   // VK_BROWSER_BACK: Android's Back
 			{
 				if(pad.bar.count) tvp3dvnPadLeave(this); else tvp3dvnPadBack(this);
 				return;
@@ -422,7 +426,7 @@ function tvp3dvnPadInstall(w)
 			else if(pad.bar.count && !arrow && key != VK_RETURN && key != VK_SPACE)
 				tvp3dvnPadLeave(this);
 		} catch(e) { Debug.message('(3DVN) remote / controller keys: ' + e.message); }
-		pad.down(...);
+		pad.down(key, shift);
 	} incontextof w;
 	w.onKeyUp = function(key, shift)
 	{

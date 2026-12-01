@@ -157,6 +157,37 @@ voice codec plugins are stand-ins). Saves of the patched game live in the same
 Tested headless with `tests/fha/` (podman, Xvfb; `en.sh NAME "STEPS"` / `ja.sh`: a fresh
 save folder per run, window at 2x).
 
+### Controls (remote, controller, touch)
+
+Hollow ataraxia's own keys (KAG 3, TYPE-MOON's): Enter / Space / ↓ next, ↑ / wheel up / R /
+PgUp history, Esc / right click the game menu (a ribbon: Auto Read, Go To Next, Flag List,
+Save&Title, History, Graphic, Config, Save&Exit, Exit Menu; in menus Esc backs out), A auto,
+F skip to the next unread / choice, Ctrl skip (held), C config, Delete / BackSpace hide the
+text; Tab / arrows move between buttons. No quick save / load: saving is the game menu's
+Save&Title / Save&Exit (a "ticket"); Continue on the title resumes. So its
+`fate-hollow-ataraxia.kirikiri.txt` has two lines more than G-Senjou's:
+
+- `args -backkey=escape`: Back (remote, controller B / START, the touch bar's Menu) is Esc,
+  the game's own menu / back key, instead of G-Senjou's right click at the top middle (which
+  this game ignores there). In `TVP3dvnPadScript` (`src/Builtin3dvn.cpp`); without the option
+  nothing changes.
+- `quicksave off` (Android app): Menu held, play / pause held and L3 / R3 send nothing more
+  (they were G-Senjou's F4 / F5); Menu and play / pause are plain Back and auto; the touch bar
+  has no Q.Save / Q.Load (`quit history | menu auto skip`). `KiriKiriInput` / `KiriKiriActivity`.
+
+Everything else is the shared mapping (picture: `docs/fha-shield-controls.png`): centre / A
+next and press the focused button, D-pad the arrow keys (in the game ↑ history, ↓ next; in
+menus the nearest button that way), Y / play-pause auto, X / L1 / rewind history (wheel up),
+R1 / R2 / fast-forward held skip, L2 / SELECT skip to the next choice, Back / SELECT held the
+quit question (the game asks "Game will be closed. Proceed?").
+
+Checked on PC (headless, the keys Android sends; Back by calling the key hook with
+VK_BROWSER_BACK, as xdotool's XF86Back reaches SDL as no key): ticket counter and title with
+the arrows and Enter; in the game Enter / ↓ next, ↑ and the wheel open the history, Esc / Back
+open the game menu and close the history, A auto, Ctrl skip; the menu ribbon with ↓ and Enter
+(Flag List opened). Not yet: Config's and the yes / no dialogs' D-pad focus, the Android
+emulator (the game is ~2.8 GB: links to a mounted disc don't go onto a device).
+
 ### In 3DVN's game list
 
 Like G-Senjou: `games/fate-hollow-ataraxia` (the folder above, or a link to it) and
@@ -164,9 +195,11 @@ Like G-Senjou: `games/fate-hollow-ataraxia` (the folder above, or a link to it) 
 
 ```
 title Fate/hollow ataraxia
+args -backkey=escape
+quicksave off
 ```
 
-No `args` are needed (`-realfontscale=1`: the English patch's own font metrics). The list
+(`-realfontscale` stays 1: the English patch's own font metrics.) The list
 finds `data.xp3` and starts it; saves go to `saves/kirikiri/fate-hollow-ataraxia/` via
 `-datapath` (inside it, `FateHA_Savedata/`). Import of Windows saves, endings and the
 3DVN-side sync are not set up for this game yet (its `dataName` is `data`).

@@ -18,9 +18,10 @@
 //    kri18n.dll     gettext-style translations (__, _x, _n, loadMoFile) read from the .po
 //                   next to the .mo
 //    addFont.dll    System.addFont
+//    kratrac9.dll   ATRAC9 voices (.at9): Atrac9Dec3dvn.cpp (LibAtrac9)
+//    kropus.dll     Ogg Opus voices (.opus): Kirikiri Z's own decoder (always registered)
 //    wumsadp.dll, wutcwf.dll (MS-ADPCM / TCWF sound): not needed (the game's sounds are PCM);
-//    kropus.dll, kratrac9.dll (Opus / ATRAC9 voices), win32dialog.dll, menu.dll,
-//    imagesaver.dll, KAGParser.dll (built in already): nothing
+//    win32dialog.dll, menu.dll, imagesaver.dll, KAGParser.dll (built in already): nothing
 
 #include "tjsCommHead.h"
 #include "tjsNative.h"
@@ -497,6 +498,8 @@ void TVP3dvnRegisterFileFunctions()
 	AddFunctions(TJS_W("Scripts"), { { TJS_W("getObjectKeys"), kObjectKeys }, { TJS_W("getObjectCount"), kObjectCount } });
 }
 
+void TVP3dvnRegisterAtrac9();   // Atrac9Dec3dvn.cpp
+
 bool TVP3dvnBuiltinKr2Plugins(const std::string &key)
 {
 	struct Entry { const char *name; const char *script; const tjs_char *what; };
@@ -515,9 +518,9 @@ bool TVP3dvnBuiltinKr2Plugins(const std::string &key)
 		{ "scriptsex.dll", NULL, TJS_W("Scripts.getObjectKeys / getObjectCount (built in)") },
 		{ "wumsadp.dll", NULL, TJS_W("MS-ADPCM sound: stand-in (not needed: PCM sounds)") },
 		{ "wutcwf.dll", NULL, TJS_W("TCWF sound: stand-in (not needed: PCM sounds)") },
-		{ "kropus.dll", NULL, TJS_W("Opus sound: stand-in (no decoder)") },
-		{ "kratrac9.dll", NULL, TJS_W("ATRAC9 sound: stand-in (no decoder)") },
-		{ "libatrac9.dll", NULL, TJS_W("ATRAC9 sound: stand-in (no decoder)") },
+		{ "kropus.dll", NULL, TJS_W("Ogg Opus sound (.opus): Kirikiri Z's built-in decoder (opusfile)") },
+		{ "kratrac9.dll", NULL, TJS_W("ATRAC9 sound (.at9): built in (LibAtrac9)") },
+		{ "libatrac9.dll", NULL, TJS_W("ATRAC9 sound (.at9): built in (LibAtrac9)") },
 		{ "win32dialog.dll", NULL, TJS_W("Windows dialogs: stand-in") },
 		{ "menu.dll", NULL, TJS_W("menu bar: stand-in (MenuItem from the prelude)") },
 		{ "imagesaver.dll", NULL, TJS_W("image saving: stand-in") },
@@ -529,6 +532,7 @@ bool TVP3dvnBuiltinKr2Plugins(const std::string &key)
 		if (key != e.name) continue;
 		if (key == "filter.dll") TVP3dvnBuiltinEffects("layereximage.dll");   // generateWhiteNoise for Noise
 		if (key == "fstat.dll" || key == "scriptsex.dll") TVP3dvnRegisterFileFunctions();
+		if (key == "kratrac9.dll" || key == "libatrac9.dll") TVP3dvnRegisterAtrac9();   // Atrac9Dec3dvn.cpp
 		if (e.script) RunOnce(key, e.script);
 		if (!Done.count(key + "/log"))
 		{

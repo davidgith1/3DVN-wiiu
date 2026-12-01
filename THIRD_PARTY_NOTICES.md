@@ -134,4 +134,13 @@ Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licen
 - Linked into `onsyuri`: SDL2 2.26.3, SDL2_image 2.6.3, SDL2_ttf 2.20.2 (with FreeType, used under
   its GPLv2 option), SDL2_mixer 2.6.3 (zlib licence); Lua 5.4.4 (MIT); libjpeg 9 (IJG licence);
   bzip2 1.0.8 (BSD-style).
+- **M PLUS 1 Code** (<https://github.com/coz-m/MPLUS_FONTS>, the variable font from Google Fonts'
+  repository, pinned in `build_linux.sh`): SIL Open Font License 1.1, Copyright 2021 The M+ FONTS
+  Project Authors; no Reserved Font Name. 3DVN ships a **modified version**,
+  `fonts/MPLUS1CodeNS-Regular.ttf` next to `onsyuri` (the `font smooth` option for English
+  NScripter games), made by `platform/onscripter/make_font.py`: the Regular instance, renamed
+  "M PLUS 1 Code NS", with NScripter's vertical metrics, `|` drawn as an ellipsis and `-` as a
+  whole-cell dash (as Tsukihime's English `default.ttf`), and ■ □ added. Licence text next to it
+  as `fonts/OFL-MPLUS1Code.txt`; the font may be used, changed and redistributed under the OFL
+  (not sold by itself).
 

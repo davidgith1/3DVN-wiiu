@@ -126,6 +126,7 @@ struct C3D_RenderTarget {
 	SDL_Texture *texture;  /* render target, logical size * scale */
 	SDL_Rect place;        /* where it is shown in its output window */
 	u32 clear;
+	int tex_w, tex_h;      /* the texture's size in pixels */
 };
 
 static Output outputs[2];
@@ -192,35 +193,53 @@ static float top_shown_w(void)
 }
 int vn_bottom_height(void) { return targets[GFX_BOTTOM].logical_h > 0 ? targets[GFX_BOTTOM].logical_h : BOTTOM_H; }
 
-/* Reader layout: the lower screen's logical height and render scale for this window, its
-   texture made again when they change (before the frame is drawn into it). */
+/* Reader layout: the lower screen's logical height for this window (taller than 240: a text
+   page); its texture is made again to the size it is shown at (fit_targets_to_places). */
+static float top_fit_for_width(int width);
 static void size_bottom_target(void)
 {
 	C3D_RenderTarget *t = &targets[GFX_BOTTOM];
 	int want_h = BOTTOM_H;
-	float want_scale = t->scale;
 	if (phone_portrait() && reader_layout) {
 		Output *out = &outputs[t->output];
 		SDL_GetRendererOutputSize(out->renderer, &out->width, &out->height);
 		int band_top, band_bottom;
 		usable_band(out, &band_top, &band_bottom);
 		/* 1: the scene above the page; 2: the page alone (guide, backlog, saves) */
-		float top_h = reader_layout == 2 ? 0.0f : (float)TOP_H * (float)out->width / top_shown_w();
-		want_scale = (float)out->width / (float)BOTTOM_W;
+		float top_h = reader_layout == 2 ? 0.0f : (float)(int)((float)TOP_H * top_fit_for_width(out->width));
+		float want_scale = (float)out->width / (float)BOTTOM_W;
 		want_h = (int)(((float)(band_bottom - band_top) - top_h) / want_scale);
 		if (want_h < BOTTOM_H) want_h = BOTTOM_H;
-	} else {
-		want_scale = BOTTOM_SCALE;
 	}
-	if (want_h == t->logical_h && want_scale == t->scale && t->texture != NULL) return;
-	SDL_Texture *texture = SDL_CreateTexture(outputs[t->output].renderer, SDL_PIXELFORMAT_RGBA32,
-		SDL_TEXTUREACCESS_TARGET, (int)(BOTTOM_W * want_scale), (int)((float)want_h * want_scale));
-	if (texture == NULL) return;   /* keep the old one */
-	if (t->texture != NULL) SDL_DestroyTexture(t->texture);
-	SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
-	t->texture = texture;
 	t->logical_h = want_h;
-	t->scale = want_scale;
+}
+
+/* Picture scaling (Options, PC and Android): 0 smooth (linear, as before), 1 sharp (each art
+   pixel enlarged to a whole number of pixels, then one small smooth step to the size drawn:
+   "sharp bilinear"), 2 pixel perfect (as 1, with the scene shown at the largest whole multiple
+   of the game's art that fits: borders round it). Text is drawn by the font at the window's
+   own pixels in every mode. */
+static int picture_scaling;
+/* the game's art pixels per top-screen unit (its HD pictures' size over the 3DS-size ones:
+   Ever17's 800x600 for 320x240 is 2.5); 0: no game art (menus), no whole-multiple snapping */
+static float art_density;
+
+void vn_set_picture_scaling(int mode) { picture_scaling = mode >= 0 && mode <= 2 ? mode : 0; }
+void vn_set_art_density(float density) { art_density = density > 0.0f ? density : 0.0f; }
+
+/* Pixel perfect: the largest scale at most `fit` showing the art at a whole multiple (none
+   smaller than 1:1; art larger than the window keeps the fit). */
+static float snap_fit(float fit)
+{
+	if (picture_scaling != 2 || art_density <= 0.0f) return fit;
+	float k = floorf(fit / art_density + 0.001f);
+	return k >= 1.0f ? k * art_density : fit;
+}
+
+/* Reader layout: the scene's scale for a phone this wide */
+static float top_fit_for_width(int width)
+{
+	return snap_fit((float)width / top_shown_w());
 }
 
 static void place_targets(void)
@@ -242,12 +261,13 @@ static void place_targets(void)
 #ifdef __PSP__
 		fit = PSP_SCALE;   /* 480x270, the render target's own size */
 #endif
-		int w = (int)(lw * fit), h = (int)(lh * fit);
+		float scene_fit = snap_fit(fit);
+		int w = (int)(lw * scene_fit), h = (int)(lh * scene_fit);
 		targets[GFX_TOP].place = (SDL_Rect){(out->width - w) / 2, (out->height - h) / 2, w, h};
 #ifdef __PSP__
 		int oh = h, ow = oh * BOTTOM_W / BOTTOM_H;   /* a small screen: the overlay at full height */
 #else
-		int oh = h * 3 / 4, ow = oh * BOTTOM_W / BOTTOM_H;
+		int oh = (int)(lh * fit) * 3 / 4, ow = oh * BOTTOM_W / BOTTOM_H;   /* as large as without borders */
 #endif
 		targets[GFX_BOTTOM].place = overlay_visible == 1
 			? (SDL_Rect){(out->width - ow) / 2, (out->height - oh) / 2, ow, oh} : (SDL_Rect){0, 0, 0, 0};
@@ -258,8 +278,11 @@ static void place_targets(void)
 		SDL_GetRendererOutputSize(out->renderer, &out->width, &out->height);
 		int band_top, band_bottom;
 		usable_band(out, &band_top, &band_bottom);
-		int th = reader_layout == 2 ? 0 : (int)((float)TOP_H * (float)out->width / top_shown_w());
-		targets[GFX_TOP].place = (SDL_Rect){0, band_top, th > 0 ? out->width : 0, th};
+		float fit = top_fit_for_width(out->width);
+		int th = reader_layout == 2 ? 0 : (int)((float)TOP_H * fit);
+		int tw = th > 0 ? (int)lroundf(top_shown_w() * fit) : 0;
+		if (tw > out->width) tw = out->width;
+		targets[GFX_TOP].place = (SDL_Rect){(out->width - tw) / 2, band_top, tw, th};
 		targets[GFX_BOTTOM].place = (SDL_Rect){0, band_top + th, out->width, band_bottom - band_top - th};
 		return;
 	}
@@ -276,6 +299,7 @@ static void place_targets(void)
 			top_fit *= room / total;
 			bottom_fit *= room / total;
 		}
+		top_fit = snap_fit(top_fit);
 		int tw = (int)(top_shown_w() * top_fit), th = (int)(TOP_H * top_fit);
 		int bw = (int)(BOTTOM_W * bottom_fit), bh = (int)(BOTTOM_H * bottom_fit);
 		int y0 = band_top + (band_bottom - band_top - th - bh) / 2;
@@ -289,6 +313,49 @@ static void place_targets(void)
 	targets[GFX_BOTTOM].place = (SDL_Rect){(top_w - bottom_w) / 2, top_h, bottom_w, bottom_h};
 #endif
 }
+
+#if !defined(__WIIU__) && !defined(__PSP__)
+/* Each screen's render texture at the size it is shown (after place_targets), so what is drawn
+   into it, above all the text the font rasterises at that scale, reaches the window pixel for
+   pixel instead of being resampled once more (it was made for the display's height: a smaller
+   window shrank it, softening the text). Made again when the window or layout changes. */
+static void fit_targets_to_places(void)
+{
+	SDL_RendererInfo info;
+	int max_size = SDL_GetRendererInfo(outputs[0].renderer, &info) == 0 && info.max_texture_width > 0
+		? (info.max_texture_width < info.max_texture_height ? info.max_texture_width : info.max_texture_height) : 16384;
+	for (int i = 0; i < 2; ++i) {
+		C3D_RenderTarget *t = &targets[i];
+		SDL_Rect p = t->place;
+		if (p.w <= 0 || p.h <= 0) continue;   /* not shown (the desktop's lower-screen overlay): kept */
+		float shown_w = i == GFX_TOP ? top_shown_w() : (float)t->logical_w;
+		int cropped = shown_w < (float)t->logical_w;
+		/* the larger of the two: the drawing covers the place (at most a pixel cut off) */
+		float scale = fmaxf((float)p.w / shown_w, (float)p.h / (float)t->logical_h);
+		int w = cropped ? (int)ceilf((float)t->logical_w * scale) : p.w, h = p.h;
+		if (w > max_size || h > max_size) {   /* too big for the GPU: smaller, scaled when shown */
+			float shrink = fminf((float)max_size / (float)w, (float)max_size / (float)h);
+			scale *= shrink;
+			w = (int)((float)w * shrink);
+			h = (int)((float)h * shrink);
+		}
+		t->scale = scale;
+		if (t->texture != NULL && w == t->tex_w && h == t->tex_h) continue;
+		SDL_Texture *texture = SDL_CreateTexture(outputs[t->output].renderer, SDL_PIXELFORMAT_RGBA32,
+			SDL_TEXTUREACCESS_TARGET, w, h);
+		if (texture == NULL) {   /* keep the old one, drawn at its own scale */
+			if (t->tex_w > 0) t->scale = (float)t->tex_h / (float)t->logical_h;
+			continue;
+		}
+		if (t->texture != NULL) SDL_DestroyTexture(t->texture);
+		SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+		SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
+		t->texture = texture;
+		t->tex_w = w;
+		t->tex_h = h;
+	}
+}
+#endif
 
 /* Start-up trace in <ROOT_DIR>/boot.log, for diagnosing a console or emulator that shows nothing. */
 static void boot_log(const char *format, ...);
@@ -574,6 +641,8 @@ void gfxInitDefault(void)
 		t->texture = SDL_CreateTexture(outputs[t->output].renderer, SDL_PIXELFORMAT_RGBA32,
 			SDL_TEXTUREACCESS_TARGET, (int)(t->logical_w * t->scale), (int)(t->logical_h * t->scale));
 #endif
+		t->tex_w = (int)(t->logical_w * t->scale);
+		t->tex_h = (int)(t->logical_h * t->scale);
 #ifdef __PSP__
 		/* the PSP's GPU keeps the stencil in a render target's alpha bits, so drawing into it
 		   leaves alpha undefined (0 in PPSSPP): copy both screens opaque, they are anyway */
@@ -615,7 +684,19 @@ C3D_RenderTarget *C2D_CreateScreenTarget(gfxScreen_t screen, gfx3dSide_t side)
 
 typedef struct {
 	SDL_Texture *texture[2];   /* one per output renderer */
+	SDL_Texture *sharp[2];     /* sharp scaling: the picture enlarged k times with sharp pixels */
+	int sharp_k[2];
+	unsigned sharp_generation[2];
 } TexHandle;
+
+static unsigned sharp_generation = 1;   /* render-target contents lost (Android): made again */
+
+static void drop_sharp(TexHandle *handle, int output)
+{
+	if (handle->sharp[output] != NULL) SDL_DestroyTexture(handle->sharp[output]);
+	handle->sharp[output] = NULL;
+	handle->sharp_k[output] = 0;
+}
 
 bool C3D_TexInit(C3D_Tex *tex, u16 width, u16 height, GPU_TEXCOLOR format)
 {
@@ -641,6 +722,7 @@ void C3D_TexDelete(C3D_Tex *tex)
 	if (handle != NULL) {
 		for (int i = 0; i < 2; ++i) {
 			if (handle->texture[i] != NULL) SDL_DestroyTexture(handle->texture[i]);
+			drop_sharp(handle, i);
 		}
 	}
 	free(handle);
@@ -784,6 +866,7 @@ static SDL_Texture *texture_for(C3D_Tex *tex, int output)
 				SDL_DestroyTexture(handle->texture[i]);
 				handle->texture[i] = NULL;
 			}
+			drop_sharp(handle, i);
 		}
 		tex->dirty = 0;
 	}
@@ -823,6 +906,40 @@ static SDL_Texture *texture_for(C3D_Tex *tex, int output)
 	}
 	return handle->texture[output];
 }
+
+#if !defined(__WIIU__) && !defined(__PSP__)
+/* Sharp scaling: the picture enlarged `k` times, each pixel a k x k block (made once on the
+   GPU and kept while k stays), so drawing it smoothly at the final size only blends the edge
+   of each block, instead of blurring a small picture across the whole enlargement. */
+static SDL_Texture *sharp_texture_for(C3D_Tex *tex, int output, SDL_Texture *base, int k)
+{
+	TexHandle *handle = tex->handle;
+	if (handle->sharp[output] != NULL && handle->sharp_k[output] == k
+		&& handle->sharp_generation[output] == sharp_generation) return handle->sharp[output];
+	drop_sharp(handle, output);
+	int w, h;
+	if (SDL_QueryTexture(base, NULL, NULL, &w, &h) != 0) return NULL;
+	SDL_Renderer *r = outputs[output].renderer;
+	SDL_Texture *sharp = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, w * k, h * k);
+	if (sharp == NULL) return NULL;
+	SDL_Texture *previous = SDL_GetRenderTarget(r);
+	SDL_SetRenderTarget(r, sharp);
+	/* copied as it is, transparent pixels' colours too (blending them in would darken the
+	   smooth step's edges) */
+	SDL_SetTextureBlendMode(base, SDL_BLENDMODE_NONE);
+	SDL_SetTextureScaleMode(base, SDL_ScaleModeNearest);
+	SDL_SetTextureAlphaMod(base, 255);
+	SDL_RenderCopy(r, base, NULL, NULL);
+	SDL_SetTextureBlendMode(base, SDL_BLENDMODE_BLEND);
+	SDL_SetRenderTarget(r, previous);
+	SDL_SetTextureBlendMode(sharp, SDL_BLENDMODE_BLEND);
+	SDL_SetTextureScaleMode(sharp, SDL_ScaleModeLinear);
+	handle->sharp[output] = sharp;
+	handle->sharp_k[output] = k;
+	handle->sharp_generation[output] = sharp_generation;
+	return sharp;
+}
+#endif
 
 void C2D_AlphaImageTint(C2D_ImageTint *tint, float alpha) { tint->alpha = alpha; }
 
@@ -1409,6 +1526,36 @@ static void replay(C3D_RenderTarget *t)
 			SDL_Rect src = {(int)lroundf(cmd->src_x * dx), (int)lroundf(cmd->src_y * dy),
 				(int)lroundf(cmd->src_w * dx), (int)lroundf(cmd->src_h * dy)};
 			SDL_FRect dst = {cmd->x * s, cmd->y * s, cmd->w * s, cmd->h * s};
+#if !defined(__WIIU__) && !defined(__PSP__)
+			if (picture_scaling != 0 && cmd->tex->linear_filter && src.w > 0 && src.h > 0) {
+				/* art pixels to window pixels */
+				float ax = dst.w / (float)src.w, ay = dst.h / (float)src.h, a = fmaxf(ax, ay);
+				float kx = roundf(ax), ky = roundf(ay);
+				if (a < 0.98f) {   /* made smaller: smooth (sharp pixels would drop some) */
+					SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
+				} else if (kx >= 1.0f && ky >= 1.0f && fabsf(dst.w - (float)src.w * kx) < 1.0f
+					&& fabsf(dst.h - (float)src.h * ky) < 1.0f) {
+					/* a whole multiple: each pixel an exact block, from a whole window pixel */
+					dst = (SDL_FRect){roundf(dst.x), roundf(dst.y), (float)src.w * kx, (float)src.h * ky};
+					SDL_SetTextureScaleMode(texture, SDL_ScaleModeNearest);
+				} else {
+					int k = (int)ceilf(a - 0.02f);
+					int tw, th;
+					SDL_QueryTexture(texture, NULL, NULL, &tw, &th);
+					while (k > 1 && (tw * k > 8192 || th * k > 8192)) --k;
+					SDL_Texture *sharp = k > 1 ? sharp_texture_for(cmd->tex, t->output, texture, k) : NULL;
+					if (sharp != NULL) {
+						SDL_SetTextureAlphaMod(sharp, (Uint8)(fminf(fmaxf(cmd->alpha, 0.0f), 1.0f) * 255.0f));
+						src = (SDL_Rect){src.x * k, src.y * k, src.w * k, src.h * k};
+						texture = sharp;
+					} else {
+						SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
+					}
+				}
+			} else if (cmd->tex->linear_filter) {
+				SDL_SetTextureScaleMode(texture, SDL_ScaleModeLinear);
+			}
+#endif
 			SDL_RenderCopyF(r, texture, &src, &dst);
 		} else if (cmd->type == CMD_TEXT) {
 			int pixels = (int)lroundf(FONT_UNITS * cmd->scale * s);
@@ -1486,6 +1633,8 @@ void C3D_FrameEnd(u8 flags)
 	/* every frame: turned back sideways, the lower screen must be 240 tall again (otherwise the
 	   menus over the scene showed the tall portrait screen squeezed) */
 	size_bottom_target();
+	place_targets();
+	fit_targets_to_places();
 #endif
 	for (int i = 0; i < 2; ++i) {
 		replay(&targets[i]);
@@ -1513,8 +1662,11 @@ void C3D_FrameEnd(u8 flags)
 		for (int i = 0; i < 2; ++i) {
 			if (targets[i].output != o) continue;
 			if (i == GFX_TOP && phone_portrait() && top_shown_w() < (float)targets[GFX_TOP].logical_w) {
-				SDL_Rect crop = {(int)(top_crop_x0 * targets[i].scale), 0,
-					(int)(top_shown_w() * targets[i].scale), (int)(TOP_H * targets[i].scale)};
+				SDL_Rect crop = {(int)lroundf(top_crop_x0 * targets[i].scale), 0,
+					(int)lroundf(top_shown_w() * targets[i].scale), (int)lroundf(TOP_H * targets[i].scale)};
+				if (crop.x + crop.w > targets[i].tex_w) crop.x = targets[i].tex_w - crop.w;
+				if (crop.x < 0) crop.x = 0;
+				if (crop.h > targets[i].tex_h) crop.h = targets[i].tex_h;
 				SDL_RenderCopy(r, targets[i].texture, &crop, &targets[i].place);
 			} else {
 				SDL_RenderCopy(r, targets[i].texture, NULL, &targets[i].place);
@@ -2070,6 +2222,7 @@ bool aptMainLoop(void)
 #endif
 	while (SDL_PollEvent(&e)) {
 		if (e.type == SDL_QUIT) running = 0;
+		if (e.type == SDL_RENDER_TARGETS_RESET || e.type == SDL_RENDER_DEVICE_RESET) ++sharp_generation;
 		/* Wii U HOME (and phones): the app goes to the background */
 		if (e.type == SDL_APP_WILLENTERBACKGROUND && vn_background_hook != NULL) vn_background_hook();
 #ifdef __ANDROID__

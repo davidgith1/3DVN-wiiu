@@ -56,6 +56,13 @@ int vn_take_edge_swipe(void);
 void vn_set_reader_layout(int on);
 void vn_set_top_crop(float x0, float x1);   /* Reader: show only this much of the scene's width */
 int vn_bottom_height(void);
+/* Picture scaling (PC, Android): 0 smooth, 1 sharp pixels (whole-number enlargement with
+   sharp pixels, then a small smooth step), 2 pixel perfect (the scene at the largest whole
+   multiple of the game's art that fits, with borders). Text is always drawn at the window's
+   resolution. vn_set_art_density: the game's art pixels per top-screen unit (HD pictures over
+   the 3DS-size ones; 1 without HD art), 0 outside a game. */
+void vn_set_picture_scaling(int mode);
+void vn_set_art_density(float density);
 /* Mouse wheel notches (fractions too, from fine-grained wheels and touchpads) since the last
    call, in overlay mode 2; positive = towards the user (down the text). */
 float vn_wheel_take(void);

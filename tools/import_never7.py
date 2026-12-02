@@ -67,7 +67,7 @@ ENDINGS = (
     ("Haruka - good end", "v_a0_cc"), ("Haruka - bad end", "hbadend"),
     ("Saki - good end", "v_a0_cd"), ("Saki - bad end", "sbadend"),
     ("Kurumi - good end", "v_a0_ce"), ("Kurumi - bad end", "kbadend"),
-    ("Izumi - good end", "v_a0_cf"), ("Izumi - bad end 1", "ibadenda"), ("Izumi - bad end 2", "ibadendb"),
+    ("Izumi - good end", "v_a0_cf"), ("Izumi - bad end 1", "ibadendb"), ("Izumi - bad end 2", "ibadenda"),
     ("Izumi Cure A - good end", "v_a0_d0"), ("Izumi Cure B - normal end", "v_a0_d1"),
     ("Izumi Cure - bad end", "icbadend"), ("Grand Finale", "v_a0_d2"),
 )

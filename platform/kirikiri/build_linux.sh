@@ -61,12 +61,14 @@ git -C "$SRC" apply "$HERE/patches/krkrsdl2-clear.patch"   # the screen cleared 
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-exeoptions.patch"   # options embedded in a KiriKiri 2 .exe
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-unlink.patch"   # Plugins.unlink of a built-in plugin
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-gamefolder.patch"   # a Windows install: data.xp3, <exe>.cf (src/GameFolder3dvn.cpp)
+git -C "$SRC" apply "$HERE/patches/krkrsdl2-dialogs.patch"   # dialogs: hi-res text for the main window only; layered windows (src/Layered3dvn.cpp)
 echo src/3dvn/Profile3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/Tlg3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/TjsSpeed3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/CxDec3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/XorDec3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/GameFolder3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
+echo src/3dvn/Layered3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/Kr2Plugins3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 echo src/3dvn/Atrac9Dec3dvn.cpp >> "$SRC/src/config/src_list/kirikirisdl2/sources.txt"
 mkdir -p "$SRC/src/3dvn"
@@ -76,6 +78,7 @@ cp "$HERE/src/Profile3dvn.cpp" "$HERE/src/Profile3dvn.h" "$SRC/src/3dvn/"
 cp "$HERE/src/Tlg3dvn.cpp" "$HERE/src/TjsSpeed3dvn.cpp" "$SRC/src/3dvn/"
 cp "$HERE/src/CxDec3dvn.cpp" "$HERE/src/Kr2Plugins3dvn.cpp" "$SRC/src/3dvn/"   # cxdec.tpm stand-in (CxEncryption)
 cp "$HERE/src/XorDec3dvn.cpp" "$HERE/src/GameFolder3dvn.cpp" "$SRC/src/3dvn/"   # sys.tpm stand-in; a Windows install
+cp "$HERE/src/Layered3dvn.cpp" "$SRC/src/3dvn/"   # layeredwindow.dll, built in
 cp "$ROOT/source/stb_vorbis.h" "$SRC/src/3dvn/"
 # ATRAC9 (.at9 voices, kratrac9.dll): LibAtrac9's C decoder (MIT, Alex Barney) into src/3dvn/atrac9/
 if [ ! -d "$OUT/LibAtrac9/.git" ]; then

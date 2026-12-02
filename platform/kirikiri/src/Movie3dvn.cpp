@@ -569,7 +569,7 @@ struct tTVP3dvnTestEval : public tTVPContinuousEventCallbackIntf
 	}
 };
 
-static void TVP3dvnStartTestEval()
+void TVP3dvnStartTestEval()   // also from the prelude (Builtin3dvn.cpp): armed at start
 {
 	static bool started = false;
 	if (started) return;

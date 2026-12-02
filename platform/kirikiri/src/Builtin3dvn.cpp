@@ -814,10 +814,14 @@ void TVP3dvnRunPrelude()
 	TVP3dvnStorageArgument(TJS_W("-fontfileja"), TJS_W("-3dvn-fontfileja"), false);
 	extern void TVP3dvnRegisterFileFunctions();   // Kr2Plugins3dvn.cpp: Storages.fstat, dirlist ...
 	TVP3dvnRegisterFileFunctions();
+	extern void TVP3dvnRegisterLayeredWindow();   // layeredwindow.dll's function, built in (Layered3dvn.cpp)
+	TVP3dvnRegisterLayeredWindow();
 	TVPExecuteScript(ttstr(TVP3dvnPrelude), ttstr(TJS_W("3dvn-prelude.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnPadScript), ttstr(TJS_W("3dvn-pad.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnAutoClickScript), ttstr(TJS_W("3dvn-autoclick.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnMenuBarScript), ttstr(TJS_W("3dvn-menubar.tjs")), 0);
 	TVPExecuteScript(ttstr(TVP3dvnScreenModeScript), ttstr(TJS_W("3dvn-screenmode.tjs")), 0);
 	TVPAddLog(TJS_W("(3DVN) compatibility prelude loaded"));
+	extern void TVP3dvnStartTestEval();   // test aid: -3dvn-test-eval (Movie3dvn.cpp), armed at start
+	TVP3dvnStartTestEval();
 }

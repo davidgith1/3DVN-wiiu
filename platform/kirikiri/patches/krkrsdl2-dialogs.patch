@@ -1,0 +1,123 @@
+--- a/src/core/sdl2/SDLApplication.cpp
++++ b/src/core/sdl2/SDLApplication.cpp
+@@ -21,6 +21,7 @@
+ #include "SystemControl.h"
+ #include "PluginImpl.h"
+ #include "Profile3dvn.h"   // 3DVN
++#include <algorithm>   // 3DVN: std::min
+ #ifdef KRKRZ_ENABLE_CANVAS
+ #include "OpenGLScreenSDL2.h"
+ #endif
+@@ -547,6 +548,14 @@
+ 	bool visibilityHasInitialized = false;
+ 	bool needsGraphicUpdate = false;
+ 	Uint32 presentAgainUntil = 0;   // 3DVN: see SetVisible
++	bool IsMainWindow3dvn() const   // 3DVN: the game's first window (the others are its dialogs)
++	{
++		TVPWindowWindow *f = _lastWindowWindow;
++		while (f && f->_prevWindow) f = f->_prevWindow;
++		return f == this;
++	}
++	bool LayeredUnderlay3dvn();
++	unsigned layeredSerial3dvn = 0;
+ 	bool isBeingDeleted = false;
+ 	bool cursorTemporaryHidden = false;
+ 	char *imeCompositionStr;
+@@ -991,6 +1000,64 @@
+ 	Application->RemoveWindow(this);
+ }
+ 
++// 3DVN: a dialog shown as a layered window on Windows (layeredwindow.dll, src/3dvn/Layered3dvn.cpp:
++// the game hands over a picture with alpha, the window shows it with per-pixel transparency;
++// G-Senjou's Yes / No box, with a soft margin over a blurred frame its main window draws beneath).
++// SDL windows are opaque: the picture is blended here over what the main window shows beneath it
++// (its place on the screen, the main picture's scale), into this window's picture. Windows that
++// were not handed a picture of their size stay as they are.
++extern const uint32_t *TVP3dvnLayeredImage(int w, int h, unsigned *serial);
++bool TVPWindowWindow::LayeredUnderlay3dvn()
++{
++	SDL_Surface *s = this->surface;
++	if (!s || s->w <= 0 || s->h <= 0 || !this->window) return false;
++	unsigned serial = 0;
++	const uint32_t *pic = TVP3dvnLayeredImage(s->w, s->h, &serial);
++	if (!pic) return false;
++	TVPWindowWindow *m = _lastWindowWindow;
++	while (m && m->_prevWindow) m = m->_prevWindow;
++	SDL_Surface *ms = m && m != this ? m->surface : nullptr;
++	int dx = 0, dy = 0, mx = 0, my = 0, mw = 0, mh = 0, ww = 0, wh = 0;
++	SDL_GetWindowPosition(this->window, &dx, &dy);
++	SDL_GetWindowSize(this->window, &ww, &wh);
++	if (ms && m->window)
++	{
++		SDL_GetWindowPosition(m->window, &mx, &my);
++		SDL_GetWindowSize(m->window, &mw, &mh);
++	}
++	if (!ms || mw <= 0 || mh <= 0 || ms->w <= 0 || ms->h <= 0) ms = nullptr;
++	const double mk = ms ? std::min((double)mw / ms->w, (double)mh / ms->h) : 1;   // the main picture's scale
++	const double ox = ms ? (mw - ms->w * mk) / 2 : 0, oy = ms ? (mh - ms->h * mk) / 2 : 0;   // (full screen: centred)
++	const double kx = (double)ww / s->w, ky = (double)wh / s->h;
++	if (getenv("KRKR_LOG") && serial != this->layeredSerial3dvn)
++		fprintf(stderr, "(3DVN) layered window %dx%d at %d,%d over the main window at %d,%d (%dx%d, %.2fx)\n",
++			s->w, s->h, dx, dy, mx, my, mw, mh, mk);
++	this->layeredSerial3dvn = serial;
++	for (int y = 0; y < s->h; y++)
++	{
++		Uint32 *row = (Uint32 *)((Uint8 *)s->pixels + y * s->pitch);
++		const uint32_t *src = pic + (size_t)y * s->w;
++		const int gy = ms ? (int)std::floor((dy + (y + 0.5) * ky - my - oy) / mk) : -1;
++		const Uint32 *mrow = ms && gy >= 0 && gy < ms->h ? (const Uint32 *)((const Uint8 *)ms->pixels + gy * ms->pitch) : nullptr;
++		for (int x = 0; x < s->w; x++)
++		{
++			Uint32 c = src[x], a = c >> 24;
++			if (a == 0xff) { row[x] = c; continue; }
++			Uint32 u = 0;
++			if (mrow)
++			{
++				const int gx = (int)std::floor((dx + (x + 0.5) * kx - mx - ox) / mk);
++				if (gx >= 0 && gx < ms->w) u = mrow[gx];
++			}
++			Uint32 o = 0xff000000;
++			for (int sh = 0; sh < 24; sh += 8)
++				o |= ((((c >> sh) & 0xff) * a + ((u >> sh) & 0xff) * (255 - a) + 127) / 255) << sh;
++			row[x] = o;
++		}
++	}
++	return true;
++}
++
+ void TVPWindowWindow::SetPaintBoxSize(tjs_int w, tjs_int h)
+ {
+ 	this->paintW3dvn = w;
+@@ -1858,6 +1925,10 @@
+ 						if (d.top < 0) d.top = 0;
+ 						if (d.right > this->surface->w) d.right = this->surface->w;
+ 						if (d.bottom > this->surface->h) d.bottom = this->surface->h;
++						const bool mainwin = this->IsMainWindow3dvn();   // 3DVN
++						// 3DVN: a layered dialog's picture, blended over the main window: all of it
++						if (!mainwin && (!d.is_empty() || this->layeredSerial3dvn) && this->LayeredUnderlay3dvn())
++							d = tTVPRect(0, 0, this->surface->w, this->surface->h);
+ 						if (!d.is_empty())
+ 						{
+ 							SDL_Rect dr = { d.left, d.top, d.get_width(), d.get_height() };
+@@ -1865,7 +1936,7 @@
+ 						}
+ 						// (hi-res text compares the picture only where it changed: src/3dvn/HiresText3dvn.cpp)
+ 						extern void TVP3dvnHiresSurfaceChanged(SDL_Surface *surf, const tTVPRect &r);
+-						TVP3dvnHiresSurfaceChanged(this->surface, d);
++						if (mainwin) TVP3dvnHiresSurfaceChanged(this->surface, d);   // (its state is the main window's)
+ 						d.clear();
+ 					}
+ 					if (TVP3dvnProfOn) TVP3dvnProfPresented();
+@@ -1873,7 +1944,11 @@
+ #if !defined(KRKRSDL2_ENABLE_ZOOM)
+ 					// 3DVN: text drawn again at the screen's resolution: the whole window is redrawn
+ 					bool hiresfull = false;
+-					bool hires = TVP3dvnHiresPresent(this->renderer, this->texture, this->surface, &hiresfull);
++					// 3DVN: for the main window only. Its state (textures of this renderer, the
++					// last picture, the runs shown) is one per program: a dialog, a window of its
++					// own with its own renderer, shown in between, lost its text (NVIDIA); dialogs
++					// show the engine's own text, scaled
++					bool hires = this->IsMainWindow3dvn() && TVP3dvnHiresPresent(this->renderer, this->texture, this->surface, &hiresfull);
+ 					if (hires || hiresfull)
+ 					{
+ #if defined(KRKRSDL2_RENDERER_FULL_UPDATES)

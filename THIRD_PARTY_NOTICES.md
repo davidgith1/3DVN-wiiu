@@ -37,6 +37,19 @@ licenses. No game content is included anywhere in this repository or its release
 
 ## KiriKiri engine (`kirikiri-engine` branch, PC and Android)
 
+- **Kirikiri SDL2** (<https://github.com/krkrsdl2/krkrsdl2>, fetched at a fixed commit by
+  `platform/kirikiri/build_linux.sh` and patched by `platform/kirikiri/patches/`): MIT license,
+  Copyright (C) Kirikiri SDL2 Developers. It contains **Kirikiri Z** (W.Dee and contributors),
+  under Kirikiri Z's own BSD-style license (`LICENSE` in its sources, which also lists the
+  libraries it bundles).
+- **KAGParser** (W.Dee and contributors; the KAG plugin, fetched at commit b26f476 and built into
+  the engine or as `libkagparser.so`): Kirikiri 2 / Kirikiri Z license, as above.
+- **FAudio** (bundled with Kirikiri SDL2 for its sound output): zlib license, Copyright (c)
+  2011-2024 Ethan Lee, Luigi Auriemma, and the MonoGame Team.
+- **SIMDe** (SIMD Everywhere, bundled with Kirikiri SDL2; portable SSE routines on ARM): MIT
+  license, Copyright (c) Evan Nemerson and contributors.
+- **SDL2** and **zlib** (bundled with Kirikiri SDL2): zlib license; SDL2 Copyright (C) 1997-2025
+  Sam Lantinga, zlib Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler.
 - **pl_mpeg** (`third_party/pl_mpeg/pl_mpeg.h`, by Dominic Szablewski; MPEG-1 video and MP2
   audio for KiriKiri games' movies, compiled into the engine): MIT license (text in
   `third_party/pl_mpeg/README.md`). No FFmpeg is used.

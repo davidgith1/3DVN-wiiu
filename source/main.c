@@ -4821,7 +4821,12 @@ static void draw_title_menu(void)
 			title_item_label(title_items[index]), index == title_cursor);
 		hot_add(40, first + (float)index * spacing, TOP_W - 80, 22, &title_cursor, index);
 	}
-	if (notice[0] != '\0' && vn_desktop_mode()) {   /* one screen: the notice where the hint was */
+#ifdef VN_SDL
+	int one_screen = vn_desktop_mode();
+#else
+	int one_screen = 0;   /* 3DS: the notice is on the bottom screen */
+#endif
+	if (notice[0] != '\0' && one_screen) {   /* one screen: the notice where the hint was */
 		draw_line(notice, 40, 224, 0.4f, C2D_Color32(255, 200, 120, 255), Z_OVERLAY_TEXT, TOP_W - 80);
 	} else {
 		draw_line(HINT("D-pad choose   A confirm   B game list"), 40, 224, 0.4f,

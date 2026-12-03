@@ -43,7 +43,7 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/sfo/PARAM.SFO
 	COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/sfo
 	COMMAND "$ENV{PSPDEV}/bin/mksfoex" -d MEMSIZE=${VN_PSP_MEMSIZE} -s DISC_ID=${VN_PSP_DISC_ID}
 		"3DVN" ${CMAKE_BINARY_DIR}/sfo/PARAM.SFO
-	DEPENDS ${CMAKE_CACHEFILE_DIR}/CMakeCache.txt
+	DEPENDS ${CMAKE_BINARY_DIR}/CMakeCache.txt
 	VERBATIM)
 add_custom_target(3dvn_sfo DEPENDS ${CMAKE_BINARY_DIR}/sfo/PARAM.SFO)
 add_dependencies(3dvn 3dvn_sfo)

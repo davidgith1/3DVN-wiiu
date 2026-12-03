@@ -12,7 +12,7 @@
 # input tap / keyevent, logcat (read). The game saves into the app's internal files/ (no
 # -datapath, so 3DVN's synced saves are not touched).
 #
-#   SERIAL            adb serial (emulator-5560, 192.168.0.52:5555, ...)
+#   SERIAL            adb serial (emulator-5560, 192.168.1.50:5555, ...)
 #   -g GAMEDIR        the game folder on the device (default: the app's kirikiri/ folders on
 #                     every drive, g-senjou-kirikiri or gsenjou)
 #   -a "ARGS"         engine options (default: the args line of GAMEDIR.kirikiri.txt, if any)
@@ -23,7 +23,7 @@
 #   -k                keep the game running at the end (default: am force-stop)
 #
 # Requires: adb, awk. Example:
-#   platform/kirikiri/tests/profile_android.sh 192.168.0.52:5555 -o /tmp/shield-prof
+#   platform/kirikiri/tests/profile_android.sh 192.168.1.50:5555 -o /tmp/shield-prof
 set -e
 PKG=io.github.davidgith1.threedvn
 [ -n "$1" ] && [ "${1#-}" = "$1" ] || { sed -n '2,30p' "$0"; exit 2; }

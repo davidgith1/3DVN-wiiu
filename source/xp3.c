@@ -67,7 +67,13 @@ static uint32_t adler32(const unsigned char *data, size_t size)
 
 static int read_at(FILE *file, uint64_t offset, void *buffer, size_t size)
 {
+#if defined(__ANDROID__) && !defined(__LP64__) && __ANDROID_API__ < 24
+	/* 32-bit Android before API 24 has no 64-bit fseeko: archives up to 2 GB */
+	if (offset > 0x7fffffffu) return 0;
+	return fseek(file, (long)offset, SEEK_SET) == 0 && fread(buffer, 1, size, file) == size;
+#else
 	return fseeko(file, (off_t)offset, SEEK_SET) == 0 && fread(buffer, 1, size, file) == size;
+#endif
 }
 
 /* zlib data of a known original size; NULL on error */

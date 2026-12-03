@@ -188,3 +188,12 @@ Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licen
   as `fonts/OFL-MPLUS1Code.txt`; the font may be used, changed and redistributed under the OFL
   (not sold by itself).
 
+
+## STEINS;GATE converter (`tools/import_steinsgate.py`)
+
+- **sc3tools character table** (`tools/data/sghd_charset.utf8`, from
+  <https://github.com/CommitteeOfZero/sc3tools> at commit 2945fe1, `resources/sghd/charset.utf8`):
+  MIT license, Copyright (c) Committee of Zero. It maps the game's glyph numbers to characters.
+- `tools/sg_sc3.py`: the instruction layouts were worked out with the help of Impacto's opcode
+  numbering (<https://github.com/CommitteeOfZero/impacto>, ISC license) and 3DVN's own Never7 SC3
+  decoder. No game data is in the repository: the converter reads your own copy.

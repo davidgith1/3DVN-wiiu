@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Converts scenes of the Steam STEINS;GATE (2016) into a 3DVN game folder.
+
+    python3 tools/import_steinsgate.py --steam "STEINS;GATE folder" --out GAME_FOLDER
+        [--patch SGPatch-v2.2.0-Setup.zip | enscript.mpk] [--scenes SG00_01,...]
+
+Reads your own copy at conversion time: nothing from the game is in this repository.
+--patch takes Committee of Zero's Steam patch (its zip, or its enscript.mpk) for their
+English script; without it the official English is used.
+
+The scripts are MAGES. SC3 (tools/sg_sc3.py); their text is decoded with Committee of
+Zero's sc3tools character table (tools/data/sghd_charset.utf8, MIT). Per scene: lines with
+speakers and voices, backgrounds, music, sound effects and waits. Blocks are put in story
+order by their string numbers (the scripts run them as threads). Needs Pillow.
+"""
+import argparse
+import io
+import os
+import re
+import struct
+import sys
+import unicodedata
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sg_sc3 as SC3   # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STOP = {(0, 0x00), (0, 0x06), (0, 0x07), (0, 0x0C), (0, 0x0E)}   # End, Halt, Jump, JumpFar, Return
+SD_BG = (384, 216)     # 1920x1080 / 5: the 3DS / PSP pictures; hd/ keeps 1920x1080
+
+
+# ---------------------------------------------------------------------------- archives
+class Mpk:
+    """A MAGES. MPK v2 archive: entries by id and by name."""
+
+    def __init__(self, path=None, data=None):
+        self.f = open(path, "rb") if path else io.BytesIO(data)
+        head = self.f.read(16)
+        if head[:4] != b"MPK\0":
+            raise ValueError(f"not an MPK archive: {path}")
+        count = struct.unpack("<Q", head[8:16])[0]
+        self.f.seek(0x40)
+        self.by_id, self.by_name = {}, {}
+        for _ in range(count):
+            e = self.f.read(256)
+            _, eid, off, size, _ = struct.unpack("<IIQQQ", e[:32])
+            name = e[32:].split(b"\0")[0].decode()
+            self.by_id[eid] = (name, off, size)
+            self.by_name[name.upper()] = (name, off, size)
+
+    def read(self, entry):
+        _, off, size = entry
+        self.f.seek(off)
+        return self.f.read(size)
+
+    def name(self, eid):
+        return self.by_id[eid][0] if eid in self.by_id else None
+
+
+# ---------------------------------------------------------------------------- text
+CHARSET = open(os.path.join(HERE, "data", "sghd_charset.utf8"), encoding="utf-8").read()
+
+
+def string_table(d):
+    st, rt = struct.unpack_from("<II", d, 4)
+    return [struct.unpack_from("<I", d, o)[0] for o in range(st, rt, 4)]
+
+
+def decode_string(d, o):
+    """an SC3 string -> (speaker, text). Control codes: 00 line break, 01 name start, 02 dialogue
+    start, 04 colour (expression), 09/0A/0B ruby base / ruby / end (the ruby is dropped),
+    0C, 11, 12, 13 with two bytes, 15 an expression; FF the end. 0x80 | glyph id otherwise."""
+    name, text, cur, ruby = [], [], None, False
+    cur = text
+    i = o
+    while i < len(d) and d[i] != 0xFF:
+        b = d[i]
+        if b >= 0x80:
+            g = ((b & 0x7F) << 8) | d[i + 1]
+            if not ruby:
+                cur.append(CHARSET[g] if g < len(CHARSET) else "?")
+            i += 2
+            continue
+        i += 1
+        if b == 0x00:
+            cur.append(" ")
+        elif b == 0x01:
+            cur = name
+        elif b == 0x02:
+            cur = text
+        elif b in (0x04, 0x15):
+            while d[i] != 0:
+                i += 2 if d[i] < 0x80 else {0: 2, 0x20: 3, 0x40: 4}.get(d[i] & 0x60, 6)
+            i += 1
+        elif b == 0x0A:
+            ruby = True
+        elif b == 0x0B:
+            ruby = False
+        elif b in (0x0C, 0x11, 0x12, 0x13):
+            i += 2
+    clean = lambda s: re.sub(r"\s+", " ", unicodedata.normalize("NFKC", "".join(s))).strip()
+    return clean(name), clean(text)
+
+
+# ---------------------------------------------------------------------------- code
+def labels_of(d):
+    first = struct.unpack("<I", d[4:8])[0]
+    out, i = [], 12
+    while i + 4 <= first:
+        a = struct.unpack("<I", d[i:i + 4])[0]
+        if a == 0 or a >= len(d) or (out and i >= out[0]):
+            break
+        out.append(a)
+        i += 4
+    return sorted(set(out))
+
+
+def decode_at(d, i):
+    g, op = d[i], d[i + 1]
+    if g == 0xFE:
+        r = SC3.Reader(d, i + 1)
+        r.expr()
+        return ("expr",), [], r.i
+    key = (g & 0x7F, op)
+    if key not in SC3.OPS:
+        raise SC3.Bad(f"unknown {key[0]:02x}:{key[1]:02x}")
+    r = SC3.Reader(d, i + 2)
+    args = SC3.OPS[key](r)
+    return key, args, r.i
+
+
+def blocks(d):
+    """(label index, [(address, opcode, name, args)]) per code block; data after an End is left"""
+    labels = labels_of(d)
+    end_all = struct.unpack("<I", d[4:8])[0]
+    for k, a in enumerate(labels):
+        end = labels[k + 1] if k + 1 < len(labels) else end_all
+        i, ops = a, []
+        try:
+            while i < end:
+                j = i
+                key, args, i = decode_at(d, i)
+                ops.append((j, key, SC3.NAMES.get(key, "expr"), args))
+        except SC3.Bad:
+            if not (ops and ops[-1][1] in STOP):
+                print(f"  note: block {k} decoded only in part", file=sys.stderr)
+        yield k, ops
+
+
+# ---------------------------------------------------------------------------- the converter
+def quote(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("{", "\\{") + '"'
+
+
+class Converter:
+    def __init__(self, steam, out, script_mpk):
+        self.steam, self.out = steam, out
+        self.scripts = script_mpk
+        self.official = Mpk(os.path.join(steam, "script.mpk"))
+        self.arc = {n: Mpk(os.path.join(steam, n + ".mpk")) for n in ("bg", "bgm", "se", "voice", "chara")}
+        self.shown = {}      # character slot -> sprite name
+        self.done = set()
+        self.speakers = {}
+
+    def media(self, kind, eid, write):
+        """copies / converts an archive entry once; returns its name (no extension) or None"""
+        name = self.arc[kind].name(eid)
+        if name is None:
+            return None
+        base = os.path.splitext(name)[0].lower()
+        if (kind, base) not in self.done:
+            self.done.add((kind, base))
+            write(base, self.arc[kind].read(self.arc[kind].by_id[eid]))
+        return base
+
+    def write_bg(self, base, data):
+        from PIL import Image
+        image = Image.open(io.BytesIO(data)).convert("RGB")
+        os.makedirs(os.path.join(self.out, "hd", "bg"), exist_ok=True)
+        os.makedirs(os.path.join(self.out, "bg"), exist_ok=True)
+        image.save(os.path.join(self.out, "hd", "bg", base + ".jpg"), quality=92)
+        image.resize(SD_BG, Image.LANCZOS).save(os.path.join(self.out, "bg", base + ".jpg"), quality=90)
+
+    def sprite(self, eid):
+        """character eid (its sheet; eid + 1 is its .lay) -> a sprite name, composed once:
+        the body (state 1), the first face (0x2000000N) and its closed mouth (0x40000N00),
+        30x30 tiles placed around the centre of a 1920x1080 screen, cut at its bottom edge"""
+        from PIL import Image
+        sheet_name = self.arc["chara"].name(eid)
+        lay = self.arc["chara"].by_id.get(eid + 1)
+        if sheet_name is None or lay is None:
+            return None
+        base = os.path.splitext(sheet_name)[0].lower()
+        if ("chara", base) in self.done:
+            return base
+        self.done.add(("chara", base))
+        sheet = Image.open(io.BytesIO(self.arc["chara"].read(self.arc["chara"].by_id[eid]))).convert("RGBA")
+        d = self.arc["chara"].read(lay)
+        count = struct.unpack_from("<i", d, 0)[0]
+        states = {}
+        for k in range(count):
+            sid, start, n = struct.unpack_from("<iii", d, 8 + 12 * k)
+            states[sid & 0xFFFFFFFF] = (start, n)
+        faces = sorted(s for s in states if s >> 28 == 2)
+        face = faces[0] & 0xFFFF if faces else 0
+        want = [1, 0x20000000 | face, 0x40000000 | (face << 8)]
+        canvas = Image.new("RGBA", (1920, 1080), (0, 0, 0, 0))
+        table = 8 + 12 * count
+        for sid in want:
+            if sid not in states:
+                continue
+            start, n = states[sid]
+            for j in range(n):
+                x, y, u, v = struct.unpack_from("<ffff", d, table + 16 * (start + j))
+                tile = sheet.crop((int(u), int(v), int(u) + 30, int(v) + 30))
+                canvas.alpha_composite(tile, (int(960 + x), int(540 + y)))
+        box = canvas.getbbox()
+        if box is None:
+            return None
+        canvas = canvas.crop((box[0], box[1], box[2], 1080))   # stands on the screen's bottom edge
+        for folder, scale in (("hd/sprites", 1), ("sprites", 5)):
+            os.makedirs(os.path.join(self.out, folder), exist_ok=True)
+            image = canvas if scale == 1 else canvas.resize(
+                (max(1, canvas.width // scale), max(1, canvas.height // scale)), Image.LANCZOS)
+            image.save(os.path.join(self.out, folder, base + ".png"))
+        return base
+
+    def write_audio(self, folder):
+        def write(base, data):
+            path = os.path.join(self.out, "audio", folder, base + ".ogg")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        return write
+
+    def speaker_id(self, name):
+        if name not in self.speakers:
+            self.speakers[name] = f"c{len(self.speakers) + 1}"
+        return self.speakers[name]
+
+    def scene(self, scene):
+        entry = self.scripts.by_name.get(scene.upper() + ".SCX")
+        if entry is None:
+            raise SystemExit(f"no script {scene} in the archive")
+        d = self.scripts.read(entry)
+        offs = string_table(d)
+        parts = []
+        for k, ops in blocks(d):
+            lines = [o[3][-1] for o in ops if o[2] == "InstMes" and isinstance(o[3][-1], int)]
+            if lines:
+                parts.append((min(lines), k, ops))
+        out = [f"# {scene}"]
+        for _, k, ops in sorted(parts):
+            for _, key, name, args in ops:
+                out += self.op(d, offs, name, args)
+        return out
+
+    def op(self, d, offs, name, args):
+        if name == "InstMes":
+            t = args[0]
+            line = args[-1]
+            if not isinstance(line, int) or line >= len(offs):
+                return []
+            speaker, text = decode_string(d, offs[line])
+            if not text:
+                return []
+            lines = []
+            if t & 1 and isinstance(args[1], int):
+                voice = self.media("voice", args[1], self.write_audio("v"))
+                if voice:
+                    lines.append(f"sfx v/{voice}")
+            if speaker:
+                lines.append(f"{self.speaker_id(speaker)}: {quote(text)}")
+            else:
+                lines.append(quote(text))
+            return lines
+        if name == "InstBGload" and len(args) >= 2 and isinstance(args[1], int):
+            out = ["hide * fade 0.3"] if self.shown else []    # a new scene: the figures go
+            self.shown = {}
+            if args[1] < 0:
+                return out + ["bg black fade 0.4"]
+            bg = self.media("bg", args[1], self.write_bg)
+            return out + ([f"bg {bg} fade 0.4"] if bg else [])
+        if name == "InstCHAload" and len(args) >= 3 and isinstance(args[2], int):
+            sprite = self.sprite(args[2])
+            if sprite is None:
+                return []
+            slot = args[0] if isinstance(args[0], int) else 0
+            if self.shown.get(slot) == sprite:
+                return []
+            self.shown[slot] = sprite
+            spots = ["center", "left", "right", "farleft", "farright"]
+            return [f"show ch{slot} {sprite} at {spots[slot % len(spots)]} fade 0.3"]
+        if name == "InstBGMplay" and isinstance(args[-1], int):
+            music = self.media("bgm", args[-1], self.write_audio("bgm"))
+            return [f"music bgm/{music} fade 1"] if music else []
+        if name == "InstBGMstop":
+            return ["music stop fade 1"]
+        if name == "InstSEplayMO6" and len(args) == 4 and isinstance(args[2], int):
+            se = self.media("se", args[2], self.write_audio("se"))
+            loop = isinstance(args[3], int) and args[3] != 0
+            return [f"sfx se/{se}" + (" loop" if loop else "")] if se else []
+        if name == "InstSEstop":
+            return ["sfx stop"]
+        if name in ("InstWait", "InstMwait") and isinstance(args[0], int) and args[0] >= 30:
+            return [f"wait {args[0] / 60:.2f}"]
+        return []
+
+
+def script_archive(steam, patch):
+    if patch is None:
+        return Mpk(os.path.join(steam, "script.mpk"))
+    if patch.lower().endswith(".zip"):
+        with zipfile.ZipFile(patch) as z:
+            name = next(n for n in z.namelist() if n.endswith("languagebarrier/enscript.mpk"))
+            return Mpk(data=z.read(name))
+    return Mpk(patch)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--steam", required=True, help="the STEINS;GATE Steam folder (or its USRDIR)")
+    ap.add_argument("--out", required=True, help="the 3DVN game folder to write")
+    ap.add_argument("--patch", help="Committee of Zero's patch zip or enscript.mpk (their English)")
+    ap.add_argument("--scenes", default="SG00_01", help="comma-separated scene scripts (default: the prologue)")
+    a = ap.parse_args()
+    steam = a.steam if os.path.basename(a.steam.rstrip("/")) == "USRDIR" else os.path.join(a.steam, "USRDIR")
+    conv = Converter(steam, a.out, script_archive(steam, a.patch))
+    body = []
+    for scene in a.scenes.split(","):
+        print(f"converting {scene}", file=sys.stderr)
+        body += conv.scene(scene)
+    head = ["# STEINS;GATE, converted by tools/import_steinsgate.py from your own copy"]
+    for name, cid in conv.speakers.items():
+        head.append(f"character {cid} {quote(name)}")
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "main.3vs"), "w", encoding="utf-8") as f:
+        f.write("\n".join(head + body + ["stop", ""]))
+    with open(os.path.join(a.out, "game.3vc"), "w") as f:
+        f.write("title STEINS;GATE\nmenu_title STEINS;GATE\n")
+    says = sum(1 for line in body if line.startswith('"') or re.match(r"c\d+: ", line))
+    print(f"wrote {a.out}: {says} lines, {len(conv.speakers)} speakers, "
+          f"{len(conv.done)} pictures and sounds", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

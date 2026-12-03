@@ -1,0 +1,23 @@
+--- a/visual/gl/blend_functor_c.h
++++ b/visual/gl/blend_functor_c.h
+@@ -75,6 +75,7 @@
+ // copies an opaque source pixel. (_d / _do add their own alpha: alpha_blend_func stays as it is.)
+ struct alpha_blend_argb_func {
+ 	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s, tjs_uint32 a ) const {
++		if( !a ) return d;   // 3DVN: a transparent pixel (the same result, sooner: no SIMD on big-endian)
+ 		tjs_uint32 d1 = d & 0xff00ff;
+ 		d1 = (d1 + (((s & 0xff00ff) - d1) * a >> 8)) & 0xff00ff;
+ 		tjs_uint32 d2 = (d >> 8) & 0xff00ff;
+@@ -134,6 +135,12 @@
+ struct premulalpha_blend_argb_func {
+ 	premulalpha_blend_n_a_func blend_;
+ 	inline tjs_uint32 operator()( tjs_uint32 d, tjs_uint32 s ) const {
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++		// 3DVN: nothing to add (as SSE2 computes it: d - (d * 0 >> 8) + 0; this C formula gives
++		// d * 255 >> 8). Big-endian (Wii U) only: ARM's NEON versions (src/Neon3dvn.cpp) are kept
++		// bit for bit equal to this C, so there it stays as it was
++		if( !s ) return d;
++#endif
+ 		tjs_uint32 da = d >> 24, sa = s >> 24;
+ 		tjs_uint32 a = da - (da * sa >> 8) + sa;
+ 		return (blend_( d, s ) & 0xffffff) | ((a > 255 ? 255 : a) << 24);

@@ -1,0 +1,79 @@
+--- a/base/StorageIntf.cpp
++++ b/base/StorageIntf.cpp
+@@ -14,6 +14,7 @@
+ #include <stdexcept>
+ #include <memory>
+ #include <set>
++#include <map>
+ #include "StorageIntf.h"
+ #include "tjsUtils.h"
+ #include "MsgIntf.h"
+@@ -1038,7 +1039,9 @@
+ 		return ( Flag & EMPTY_FILE ) == 0;
+ 	}
+ };
+-#define TVP_AUTO_PATH_HASH_SIZE 1024
++// 3DVN: 16384 buckets (was 1024): Fate/hollow ataraxia's table has 42,000 names, 41 to a bucket
++// chain at 1024, walked on every lookup and every add
++#define TVP_AUTO_PATH_HASH_SIZE 16384
+ std::vector<ttstr> TVPAutoPathList;
+ tTJSHashCache<ttstr, ttstr> TVPAutoPathCache(TVP_DEFAULT_AUTOPATH_CACHE_NUM);
+ tTJSHashTable<ttstr, tTVPFileInfo, tTJSHashFunc<ttstr>, TVP_AUTO_PATH_HASH_SIZE>
+@@ -1053,6 +1056,11 @@
+ static size_t TVPAutoPathBuilt = 0;   // TVPAutoPathList entries the table has (0: none)
+ static tjs_uint TVPAutoPathBuiltTotal = 0;   // files found in them
+ static std::vector<std::set<ttstr> > TVPAutoPathBuiltFolders;   // their folder listings (archives: empty)
++// 3DVN: an archive path's names as the table gets them (lower case, with their hash), kept: a full
++// rebuild (Fate/hollow ataraxia removes and adds paths on scene changes: 44,700 names each time,
++// ~30 million instructions on the Wii U) then only adds them again. Archives do not change while
++// the game runs; forgotten with the table when the program is deactivated, as the table is.
++static std::map<ttstr, std::vector<std::pair<ttstr, tjs_uint32> > > TVPAutoPathArchiveNames;
+ //---------------------------------------------------------------------------
+ static void TVPClearAutoPathCache()
+ {
+@@ -1071,6 +1079,7 @@
+ 		{
+ 			// clear the auto search path cache on application deactivate
+ 			tTJSCriticalSectionHolder cs_holder(TVPCreateStreamCS);
++			TVPAutoPathArchiveNames.clear();   // 3DVN
+ 			TVPClearAutoPathCache();
+ 		}
+ 	}
+@@ -1175,6 +1184,18 @@
+ 		{
+ 			// this storagename indicates a file in an archive
+ 
++			// 3DVN: the names known from before
++			auto known = TVPAutoPathArchiveNames.find(path);
++			if(known != TVPAutoPathArchiveNames.end())
++			{
++				for(auto &n : known->second)
++					TVPAutoPathTable.AddWithHash(n.first, n.second, tTVPFileInfo(path));
++				count += (tjs_uint)known->second.size();
++				totalcount += count;
++				continue;
++			}
++			std::vector<std::pair<ttstr, tjs_uint32> > &names = TVPAutoPathArchiveNames[path];
++
+ 			ttstr arcname(path, (int)(sharp_pos - path.c_str()));
+ 			ttstr in_arc_name(sharp_pos + 1);
+ 			tTVPArchive::NormalizeInArchiveStorageName(in_arc_name);
+@@ -1203,7 +1224,9 @@
+ 								ttstr sname = TVPExtractStorageName(name);
+ 								sname.ToLowerCase();
+ 								// TODO アーカイブの時もプロパティ情報追加
+-								TVPAutoPathTable.Add(sname, tTVPFileInfo(path) );
++								tjs_uint32 hash = tTJSHashFunc<ttstr>::Make(sname);   // 3DVN: kept
++								names.push_back(std::make_pair(sname, hash));
++								TVPAutoPathTable.AddWithHash(sname, hash, tTVPFileInfo(path) );
+ 								count ++;
+ 							}
+ 						}
+@@ -1219,6 +1242,7 @@
+ 			catch(...)
+ 			{
+ 				arc->Release();
++				TVPAutoPathArchiveNames.erase(path);   // 3DVN: not complete
+ 				throw;
+ 			}
+ 			arc->Release();

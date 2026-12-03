@@ -5,6 +5,7 @@
 # the times are not the device's, but their ratio follows the instructions executed.
 #
 #   platform/kirikiri/test/tlg_test.sh [FILES.tlg...]     (e.g. $(find GAME_UNPACKED/image -name '*.tlg'))
+#   TLG_TEST_ABIS="ppc" ...   big-endian PowerPC (Wii U) in localhost/gba-ds-becross + qemu-ppc-static
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -31,5 +32,9 @@ for abi in ${TLG_TEST_ABIS:-x86_64 aarch64 armv7a}; do
 			else
 				qemu-arm-static "$OUT/tlg_test-$abi" $(cat "$LIST")
 			fi ;;
+		ppc)
+			# big-endian 32-bit PowerPC (as the Wii U), static, under qemu-ppc-static
+			podman run --rm -v "$HERE/..:/k:Z,ro" -v "$OUT:/o:Z" localhost/gba-ds-becross powerpc-linux-gnu-g++ -O2 -static -o /o/tlg_test-ppc /k/test/tlg_test.cpp
+			QEMU_CPU=7457 qemu-ppc-static "$OUT/tlg_test-ppc" $(cat "$LIST") ;;
 	esac
 done

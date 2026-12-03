@@ -2313,7 +2313,7 @@ static u32 read_keys(void)
 	if (k[SDL_SCANCODE_UP]) keys |= KEY_DUP;
 	if (k[SDL_SCANCODE_DOWN]) keys |= KEY_DDOWN;
 	if (k[SDL_SCANCODE_LEFT]) keys |= KEY_DLEFT;
-	if (k[SDL_SCANCODE_RIGHT]) keys |= KEY_DRIGHT;
+	if (k[SDL_SCANCODE_RIGHT] || k[SDL_SCANCODE_P]) keys |= KEY_DRIGHT;   /* P: the phone */
 	/* Controllers. On Wii U, SDL reports the GamePad buttons by their printed labels
 	   (A = A). Elsewhere SDL names buttons by position (A = bottom, Xbox style). Android
 	   (phones, Android TV: the Shield controller and other Xbox-style pads) keeps the

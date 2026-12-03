@@ -155,7 +155,7 @@ typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDIN
 	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT,
 	TITLE_ONSCRIPTER, TITLE_ONSCRIPTER_IMPORT } TitleItem;
 typedef enum {
-	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY
+	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY, PLAY_PHONE
 } Wait;
 
 static float lower_h(void);
@@ -3355,6 +3355,152 @@ static void start_effect(const GsEvent *e)
 	}
 }
 
+
+/* ---------- the phone (phonemail / phonecall / dmail / phone) ----------
+   Steins;Gate's phone trigger: mails arrive while the story runs (a notice, no wait); the
+   player opens the phone any time (D-pad right; P on a PC keyboard), reads them, and may
+   reply with one of a mail's [[reply words]] (sets the mail's reply variable). Calls ring
+   until answered or ignored; a D-mail picks one of a few messages to send. The inbox is
+   kept in script variables (_phn, _ph<k>f/s/b/v/r/a), so saves carry it. */
+enum { PHONE_LIST, PHONE_READ, PHONE_CALL, PHONE_DMAIL };
+#define PHONE_MAX_WORDS 8
+static int phone_mode, phone_cursor, phone_reading, phone_word, phone_choice;
+static Wait phone_prev_wait;
+static int phone_by_script;          /* opened by the script ("phone", a call, a D-mail) */
+static float phone_ring_total, phone_ring_left, phone_clock;
+static char phone_var[GS_NAME_LEN], phone_caller[GS_NAME_LEN];
+static int phone_dmail_count;
+static char phone_dmail[GS_MAX_CHOICES][GS_STR_LEN];
+static char phone_toast[96];
+static float phone_toast_left, phone_note_left;
+static char phone_note[64];
+
+static int phone_mail_count(void) { return (int)gs_variable_number(&state, "_phn"); }
+
+static const char *phone_field(int k, char field)
+{
+	char name[GS_NAME_LEN];
+	snprintf(name, sizeof(name), "_ph%d%c", k, field);
+	const char *text = gs_variable_text(&state, name);
+	return text != NULL ? text : "";
+}
+
+static int phone_unread(void)
+{
+	int unread = 0;
+	for (int k = 1; k <= phone_mail_count(); ++k) {
+		char name[GS_NAME_LEN];
+		snprintf(name, sizeof(name), "_ph%dr", k);
+		if (gs_variable_number(&state, name) == 0) ++unread;
+	}
+	return unread;
+}
+
+/* The body without the [[ ]] marks, and its reply words. */
+static int phone_parse_body(const char *body, char *plain, size_t plain_size,
+	char words[PHONE_MAX_WORDS][GS_NAME_LEN])
+{
+	int count = 0;
+	size_t length = 0;
+	while (*body != '\0' && length + 1 < plain_size) {
+		if (body[0] == '[' && body[1] == '[') {
+			const char *end = strstr(body + 2, "]]");
+			if (end != NULL) {
+				size_t word = (size_t)(end - body - 2);
+				if (count < PHONE_MAX_WORDS) {
+					size_t copy = word < GS_NAME_LEN - 1 ? word : GS_NAME_LEN - 1;
+					memcpy(words[count], body + 2, copy);
+					words[count][copy] = '\0';
+					++count;
+				}
+				for (size_t i = 0; i < word && length + 1 < plain_size; ++i) plain[length++] = body[2 + i];
+				body = end + 2;
+				continue;
+			}
+		}
+		plain[length++] = *body++;
+	}
+	plain[length] = '\0';
+	return count;
+}
+
+/* A sound from audio/ when the game has it (phone_mail, phone_ring, phone_send); else none. */
+static void phone_sound(const char *name, int loop)
+{
+	char path[400];
+	int found = 0;
+	static const char *extensions[] = {".ogg", ".wav", ".flac"};
+	for (int i = 0; i < 3 && !found; ++i) {
+		snprintf(path, sizeof(path), "%s/audio/%s%s", game_dir, name, extensions[i]);
+		found = vn_exists(path);
+	}
+	if (!found) return;
+	GsEvent sound;
+	memset(&sound, 0, sizeof(sound));
+	sound.type = GS_EV_SFX;
+	snprintf(sound.asset, sizeof(sound.asset), "%s", name);
+	if (loop) snprintf(sound.pos, sizeof(sound.pos), "loop");
+	play_audio_event(&sound, 0);
+}
+
+static void phone_open(int mode, int by_script)
+{
+	phone_prev_wait = waiting;
+	phone_by_script = by_script;
+	phone_mode = mode;
+	phone_cursor = phone_mail_count() > 0 ? phone_mail_count() - 1 : 0;   /* the newest */
+	phone_word = phone_choice = 0;
+	waiting = PLAY_PHONE;
+	ui_hidden = 0;
+	fast_forward = 0;
+}
+
+static void phone_close(void)
+{
+	waiting = phone_by_script ? PLAY_NONE : phone_prev_wait;
+	phone_by_script = 0;
+}
+
+/* GS_EV_PHONE from the script; returns 1 when the story waits for the phone. */
+static int phone_event(const GsEvent *e)
+{
+	if (!strcmp(e->asset, "mail")) {
+		snprintf(phone_toast, sizeof(phone_toast), "New mail: %s", e->name);
+		phone_toast_left = 3.0f;
+		phone_sound("phone_mail", 0);
+		return 0;
+	}
+	if (!strcmp(e->asset, "call")) {
+		snprintf(phone_caller, sizeof(phone_caller), "%s", e->name);
+		snprintf(phone_var, sizeof(phone_var), "%s", e->text);
+		phone_ring_total = phone_ring_left = e->seconds;
+		phone_open(PHONE_CALL, 1);
+		phone_sound("phone_ring", 1);
+		return 1;
+	}
+	if (!strcmp(e->asset, "dmail")) {
+		snprintf(phone_var, sizeof(phone_var), "%s", e->text);
+		phone_dmail_count = e->choice_count;
+		for (int i = 0; i < e->choice_count; ++i) {
+			snprintf(phone_dmail[i], sizeof(phone_dmail[i]), "%s", e->choices[i]);
+		}
+		phone_open(PHONE_DMAIL, 1);
+		return 1;
+	}
+	phone_open(PHONE_LIST, 1);   /* "phone" */
+	return 1;
+}
+
+static void phone_answer(int answered)
+{
+	audio_stop_sfx();
+	gs_variable_set_number(&state, phone_var, answered);
+	char entry[GS_STR_LEN];
+	snprintf(entry, sizeof(entry), answered ? "(Answered %s's call)" : "(Ignored %s's call)", phone_caller);
+	backlog_push("", 0, entry);
+	phone_close();
+}
+
 /* Runs the script until something needs the player's attention. */
 static void advance(void)
 {
@@ -3395,6 +3541,9 @@ static void advance(void)
 				ui_hidden = 0;
 			}
 			return;
+		case GS_EV_PHONE:
+			if (phone_event(&event)) return;
+			continue;
 		case GS_EV_BG:
 		case GS_EV_BGLOOP:
 		case GS_EV_SHOW:
@@ -4807,6 +4956,171 @@ static void draw_gallery(void)
 		C2D_Color32(165, 185, 180, 255), Z_OVERLAY_TEXT, 170);
 }
 
+
+/* ---------- the phone: drawing ---------- */
+static float phone_text_width(const char *text, float scale)
+{
+	float previous = swap_measure_scale(scale);
+	float width = measure_text(text, strlen(text), NULL);
+	swap_measure_scale(previous);
+	return width;
+}
+
+static void draw_phone(void)
+{
+	const u32 frame = C2D_Color32(34, 36, 42, 255), edge = C2D_Color32(70, 74, 84, 255);
+	const u32 screen = C2D_Color32(14, 20, 26, 255), bar = C2D_Color32(28, 44, 56, 255);
+	const u32 text = C2D_Color32(225, 232, 236, 255), dim = C2D_Color32(140, 156, 165, 255);
+	const u32 accent = theme_accent(), unread = C2D_Color32(90, 190, 255, 255);
+	float shake = 0.0f;
+	if (phone_mode == PHONE_CALL && fmodf(phone_clock, 1.2f) < 0.6f) {
+		shake = sinf(phone_clock * 60.0f) * 2.0f;   /* ringing: the phone buzzes */
+	}
+	rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 120), Z_OVERLAY - 0.02f);
+	const float w = 172.0f, h = 234.0f, x = (TOP_W - w) / 2.0f + shake, y = 3.0f;
+	rect(x - 1, y - 1, w + 2, h + 2, edge, Z_OVERLAY - 0.01f);
+	rect(x, y, w, h, frame, Z_OVERLAY);
+	rect(x + w / 2 - 16, y + 7, 32, 3, edge, Z_OVERLAY + 0.01f);   /* the speaker */
+	const float sx = x + 7, sy = y + 18, sw = w - 14, sh = h - 34;
+	rect(sx, sy, sw, sh, screen, Z_OVERLAY + 0.01f);
+	rect(x + w / 2 - 12, y + h - 13, 24, 9, edge, Z_OVERLAY + 0.01f);   /* the button */
+	rect(sx, sy, sw, 14, bar, Z_OVERLAY + 0.02f);
+	const float tz = Z_OVERLAY_TEXT;
+	int count = phone_mail_count();
+
+	if (phone_mode == PHONE_CALL) {
+		draw_line("Incoming call", sx + 4, sy + 1, 0.36f, dim, tz, sw - 8);
+		float scale = 0.62f, width = phone_text_width(phone_caller, scale);
+		if (width > sw - 10) { scale *= (sw - 10) / width; width = sw - 10; }
+		draw_line(phone_caller, sx + (sw - width) / 2, sy + 52, scale, text, tz, sw - 10);
+		if (fmodf(phone_clock, 1.2f) < 0.6f) {
+			draw_line("((( ringing )))", sx + 40, sy + 84, 0.4f, accent, tz, sw - 20);
+		}
+		if (phone_ring_total > 0.0f) {   /* how long it keeps ringing */
+			float left = phone_ring_left / phone_ring_total;
+			rect(sx + 10, sy + 108, (sw - 20) * (left > 0 ? left : 0), 3, accent, tz);
+		}
+		const char *labels[2] = {HINT("A Answer"), HINT("B Ignore")};
+		const u32 colors[2] = {C2D_Color32(40, 150, 80, 255), C2D_Color32(170, 50, 50, 255)};
+		for (int i = 0; i < 2; ++i) {
+			float bx = sx + 6 + (float)i * (sw / 2), bw = sw / 2 - 12, by = sy + sh - 44;
+			if (phone_choice == i) rect(bx - 2, by - 2, bw + 4, 30, text, tz - 0.005f);
+			rect(bx, by, bw, 26, colors[i], tz - 0.004f);
+			draw_line(labels[i], bx + 6, by + 6, 0.4f, text, tz, bw - 12);
+			hot_add(bx, by, bw, 26, &phone_choice, i);
+		}
+		return;
+	}
+
+	if (phone_mode == PHONE_DMAIL) {
+		draw_line("TO THE PAST", sx + 4, sy + 1, 0.38f, C2D_Color32(255, 110, 110, 255), tz, sw - 8);
+		draw_line("Send to the past:", sx + 6, sy + 20, 0.38f, dim, tz, sw - 12);
+		float row_y = sy + 38;
+		for (int i = 0; i < phone_dmail_count; ++i, row_y += 30) {
+			if (i == phone_choice) rect(sx + 3, row_y - 2, sw - 6, 28, C2D_Color32(80, 40, 46, 255), tz - 0.005f);
+			draw_wrapped(phone_dmail[i], sx + 7, row_y, sw - 14, 0.36f, i == phone_choice ? text : dim, tz);
+			hot_add(sx + 3, row_y - 2, sw - 6, 28, &phone_choice, i);
+		}
+		draw_line(HINT("A send   B don't send"), sx + 6, sy + sh - 14, 0.34f, dim, tz, sw - 12);
+		return;
+	}
+
+	if (phone_mode == PHONE_READ && phone_reading >= 1 && phone_reading <= count) {
+		int k = phone_reading;
+		char plain[GS_STR_LEN], words[PHONE_MAX_WORDS][GS_NAME_LEN];
+		int word_count = phone_parse_body(phone_field(k, 'b'), plain, sizeof(plain), words);
+		const char *reply_var = phone_field(k, 'v'), *sent = phone_field(k, 'a');
+		draw_line("Mail", sx + 4, sy + 1, 0.36f, dim, tz, sw - 8);
+		char header[GS_STR_LEN + 8];
+		snprintf(header, sizeof(header), "From: %s", phone_field(k, 'f'));
+		draw_line(header, sx + 5, sy + 17, 0.37f, accent, tz, sw - 10);
+		draw_line(phone_field(k, 's'), sx + 5, sy + 31, 0.37f, text, tz, sw - 10);
+		rect(sx + 4, sy + 45, sw - 8, 1, C2D_Color32(60, 80, 92, 255), tz);
+		draw_wrapped(plain, sx + 5, sy + 49, sw - 10, 0.34f, text, tz);
+		float base = sy + sh - 58;
+		if (reply_var[0] != '\0' && word_count > 0 && sent[0] == '\0') {
+			draw_line("Reply with:", sx + 5, base, 0.33f, dim, tz, sw - 10);
+			float cx = sx + 5, cy = base + 13;
+			for (int i = 0; i < word_count; ++i) {
+				float cw = phone_text_width(words[i], 0.34f) + 8;
+				if (cx + cw > sx + sw - 4) { cx = sx + 5; cy += 15; }
+				rect(cx, cy, cw, 13, i == phone_word ? C2D_Color32(40, 120, 200, 255)
+					: C2D_Color32(30, 50, 66, 255), tz - 0.005f);
+				draw_line(words[i], cx + 4, cy + 1, 0.34f, i == phone_word ? text : unread, tz, cw);
+				hot_add(cx, cy, cw, 13, &phone_word, i);
+				cx += cw + 4;
+			}
+			draw_line(HINT("Left/Right word  A reply"), sx + 5, sy + sh - 13, 0.31f, dim, tz,
+				sw - 10);
+		} else {
+			if (sent[0] != '\0') {
+				char line[GS_STR_LEN];
+				snprintf(line, sizeof(line), "Replied: %s", sent);
+				draw_line(line, sx + 5, base + 13, 0.34f, unread, tz, sw - 10);
+			}
+			draw_line(HINT("B back"), sx + 5, sy + sh - 13, 0.31f, dim, tz, sw - 10);
+		}
+		return;
+	}
+
+	/* the inbox */
+	if (phone_note_left > 0.0f) {
+		rect(sx + 4, sy + sh - 32, sw - 8, 15, C2D_Color32(30, 70, 40, 255), tz - 0.005f);
+		draw_line(phone_note, sx + 8, sy + sh - 31, 0.34f, C2D_Color32(220, 255, 220, 255), tz, sw - 16);
+	}
+	char title[32];
+	int unread_count = phone_unread();
+	snprintf(title, sizeof(title), unread_count ? "Inbox (%d new)" : "Inbox", unread_count);
+	draw_line(title, sx + 4, sy + 1, 0.36f, text, tz, sw - 8);
+	if (count == 0) {
+		draw_line("No mail", sx + 50, sy + 80, 0.42f, dim, tz, sw - 20);
+	}
+	const int visible = 5;
+	int at = count - 1 - phone_cursor;   /* the cursor's row, newest mail at the top */
+	int scroll = at >= visible ? at - visible + 1 : 0;
+	float row_y = sy + 17;
+	for (int row = 0; row < visible; ++row) {
+		int index = count - 1 - (scroll + row);   /* 0-based mail index */
+		if (index < 0) break;
+		int k = index + 1;
+		char name[GS_NAME_LEN];
+		snprintf(name, sizeof(name), "_ph%dr", k);
+		int is_new = gs_variable_number(&state, name) == 0;
+		if (index == phone_cursor) rect(sx + 2, row_y - 1, sw - 4, 31, C2D_Color32(36, 62, 80, 255), tz - 0.005f);
+		if (is_new) rect(sx + 5, row_y + 5, 5, 5, unread, tz);
+		draw_line(phone_field(k, 'f'), sx + 14, row_y + 1, 0.37f, is_new ? text : dim, tz, sw - 20);
+		draw_line(phone_field(k, 's'), sx + 14, row_y + 14, 0.33f, dim, tz, sw - 20);
+		hot_add(sx + 2, row_y - 1, sw - 4, 31, &phone_cursor, index);
+		row_y += 33;
+	}
+	draw_line(HINT("A read   B close"), sx + 6, sy + sh - 13, 0.33f, dim, tz, sw - 12);
+}
+
+/* A notice when mail arrives, and the unread count while playing. */
+static void draw_phone_status(void)
+{
+	if (phone_toast_left > 0.0f) {
+		float alpha = phone_toast_left < 0.5f ? phone_toast_left / 0.5f : 1.0f;
+		float width = phone_text_width(phone_toast, 0.42f) + 14;
+		rect((TOP_W - width) / 2, 6, width, 18, C2D_Color32(20, 40, 60, (u8)(220 * alpha)), Z_HEADER);
+		draw_line(phone_toast, (TOP_W - width) / 2 + 7, 8, 0.42f,
+			C2D_Color32(220, 240, 255, (u8)(255 * alpha)), Z_HEADER_TEXT, width);
+	}
+	if (phone_note_left > 0.0f) {
+		float width = phone_text_width(phone_note, 0.42f) + 14;
+		rect((TOP_W - width) / 2, 26, width, 18, C2D_Color32(30, 60, 30, 220), Z_HEADER);
+		draw_line(phone_note, (TOP_W - width) / 2 + 7, 28, 0.42f, C2D_Color32(220, 255, 220, 255),
+			Z_HEADER_TEXT, width);
+	}
+	int unread = phone_unread();
+	if (unread > 0 && (waiting == PLAY_TEXT || waiting == PLAY_MENU)) {
+		char badge[32];
+		snprintf(badge, sizeof(badge), HINT("Mail %d (Right)"), unread);   /* D-pad right opens the phone */
+		rect(4, 4, phone_text_width(badge, 0.4f) + 10, 16, C2D_Color32(20, 80, 140, 220), Z_HEADER);
+		draw_line(badge, 9, 6, 0.4f, C2D_Color32(235, 245, 255, 255), Z_HEADER_TEXT, 0.0f);
+	}
+}
+
 static void draw_title_menu(void)
 {
 	draw_backdrop(IMG_MENU_BG, 255);
@@ -5003,6 +5317,11 @@ static void draw_top(C3D_RenderTarget *target)
 		draw_gallery();
 		return;
 	}
+	if (waiting == PLAY_PHONE) {
+		draw_scene();
+		draw_phone();
+		return;
+	}
 	draw_scene();
 #ifdef __ANDROID__
 	draw_drawer();   /* sideways: the side panel, after a swipe in from the right edge */
@@ -5051,6 +5370,9 @@ static void draw_top(C3D_RenderTarget *target)
 	} else if (waiting == PLAY_END && (scene.bg[0] == '\0' || !strcmp(scene.bg, "black"))) {
 		/* Only over an empty screen: games that show their own end card keep it clean. */
 		draw_line("THE END", 150, 100, 0.8f, C2D_Color32(255, 255, 255, 255), Z_TEXT, 0.0f);
+	}
+	if (panel == PANEL_NONE) {
+		draw_phone_status();
 	}
 	if (ff_blocked && panel == PANEL_NONE && waiting == PLAY_TEXT) {
 		draw_line(HINT("UNREAD - press A"), TOP_W - 128, 4, 0.45f, COLOR_ACCENT, Z_HEADER_TEXT, 0.0f);
@@ -8926,6 +9248,14 @@ static void draw_bottom(C3D_RenderTarget *target)
 		draw_line(video.skippable ? "A or touch: skip" : "Please wait", 14, 40, 0.45f, dim, Z_TEXT, 0.0f);
 		return;
 	}
+	if (waiting == PLAY_PHONE) {
+		draw_line("Phone", 14, 6, 0.55f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
+		draw_line(phone_mode == PHONE_CALL ? HINT("A answer   B ignore")
+			: phone_mode == PHONE_DMAIL ? HINT("D-pad choose   A send   B don't send")
+			: phone_mode == PHONE_READ ? HINT("Left/Right reply word   A reply   B back")
+			: HINT("D-pad choose   A read   B close"), 14, 40, 0.44f, dim, Z_TEXT, BOTTOM_W - 28);
+		return;
+	}
 	if (waiting == PLAY_GALLERY) {
 		draw_line("CG Gallery", 14, 6, 0.55f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
 		draw_line(gallery_detail ? HINT("Left/Right browse  A grid") : HINT("D-pad choose  A preview"),
@@ -9550,8 +9880,108 @@ static void handle_panel_input(u32 down, u32 repeat)
 	}
 }
 
+
+static void phone_input(u32 down, float dt)
+{
+	int count = phone_mail_count();
+	if (phone_mode == PHONE_CALL) {
+		if (phone_ring_total > 0.0f) {
+			phone_ring_left -= dt;
+			if (phone_ring_left <= 0.0f) {
+				phone_answer(0);
+				return;
+			}
+		}
+		if (down & (KEY_DLEFT | KEY_DRIGHT)) phone_choice = !phone_choice;
+		if (down & KEY_B) phone_answer(0);
+		else if (down & KEY_A) phone_answer(phone_choice == 0);
+		return;
+	}
+	if (phone_mode == PHONE_DMAIL) {
+		if ((down & KEY_DDOWN) && phone_dmail_count > 0) phone_choice = (phone_choice + 1) % phone_dmail_count;
+		if ((down & KEY_DUP) && phone_dmail_count > 0)
+			phone_choice = (phone_choice + phone_dmail_count - 1) % phone_dmail_count;
+		if (down & KEY_B) {
+			gs_variable_set_number(&state, phone_var, 0);
+			backlog_push("", 0, "(No D-mail sent)");
+			phone_close();
+		} else if ((down & KEY_A) && phone_choice < phone_dmail_count) {
+			gs_variable_set_number(&state, phone_var, phone_choice + 1);
+			char entry[GS_STR_LEN + 24];
+			snprintf(entry, sizeof(entry), "(D-mail sent: %s)", phone_dmail[phone_choice]);
+			backlog_push("", 0, entry);
+			phone_sound("phone_send", 0);
+			GsEvent flash;
+			memset(&flash, 0, sizeof(flash));
+			snprintf(flash.asset, sizeof(flash.asset), "flash");
+			snprintf(flash.pos, sizeof(flash.pos), "white");
+			flash.seconds = 1.2f;
+			start_effect(&flash);
+			phone_close();
+		}
+		return;
+	}
+	if (phone_mode == PHONE_READ) {
+		char plain[GS_STR_LEN], words[PHONE_MAX_WORDS][GS_NAME_LEN];
+		int word_count = phone_parse_body(phone_field(phone_reading, 'b'), plain, sizeof(plain), words);
+		const char *reply_var = phone_field(phone_reading, 'v');
+		int can_reply = reply_var[0] != '\0' && word_count > 0 && phone_field(phone_reading, 'a')[0] == '\0';
+		if (down & KEY_B) {
+			phone_mode = PHONE_LIST;
+		} else if (can_reply && (down & KEY_DRIGHT)) {
+			phone_word = (phone_word + 1) % word_count;
+		} else if (can_reply && (down & KEY_DLEFT)) {
+			phone_word = (phone_word + word_count - 1) % word_count;
+		} else if (can_reply && (down & KEY_A) && phone_word < word_count) {
+			char name[GS_NAME_LEN];
+			char reply_var_copy[GS_NAME_LEN];
+			snprintf(reply_var_copy, sizeof(reply_var_copy), "%s", reply_var);
+			snprintf(name, sizeof(name), "_ph%da", phone_reading);
+			gs_variable_set_text(&state, name, words[phone_word]);
+			gs_variable_set_text(&state, reply_var_copy, words[phone_word]);
+			char entry[GS_STR_LEN];
+			snprintf(entry, sizeof(entry), "(Replied to %s: %s)", phone_field(phone_reading, 'f'), words[phone_word]);
+			backlog_push("", 0, entry);
+			snprintf(phone_note, sizeof(phone_note), "Reply sent: %s", words[phone_word]);
+			phone_note_left = 2.0f;
+			phone_sound("phone_send", 0);
+			phone_mode = PHONE_LIST;
+		}
+		return;
+	}
+	/* the inbox: index 0 = the oldest; the list shows the newest at the top */
+	if (count > 0) {
+		if (down & KEY_DUP) phone_cursor = phone_cursor + 1 < count ? phone_cursor + 1 : phone_cursor;
+		if (down & KEY_DDOWN) phone_cursor = phone_cursor > 0 ? phone_cursor - 1 : 0;
+		if (phone_cursor >= count) phone_cursor = count - 1;
+	}
+	if (down & KEY_B) {
+		phone_close();
+	} else if ((down & KEY_A) && count > 0) {
+		phone_reading = phone_cursor + 1;
+		char name[GS_NAME_LEN];
+		snprintf(name, sizeof(name), "_ph%dr", phone_reading);
+		gs_variable_set_number(&state, name, 1);
+		phone_word = 0;
+		phone_mode = PHONE_READ;
+	}
+}
+
 static void handle_play_input(u32 down, u32 held, float dt)
 {
+	phone_clock += dt;
+	if (phone_toast_left > 0.0f) phone_toast_left -= dt;
+	if (phone_note_left > 0.0f) phone_note_left -= dt;
+	if (waiting == PLAY_PHONE) {
+		phone_input(down, dt);
+		fast_forward = 0;
+		return;
+	}
+	if ((down & KEY_DRIGHT) && panel == PANEL_NONE && phone_mail_count() > 0
+		&& (waiting == PLAY_TEXT || waiting == PLAY_MENU)) {
+		phone_open(PHONE_LIST, 0);   /* the player looks at the phone */
+		return;
+	}
 	if (waiting == PLAY_GALLERY) {
 		if (gallery_detail) {
 			if (down & KEY_B) {
@@ -9779,6 +10209,7 @@ static void handle_play_input(u32 down, u32 held, float dt)
 	case PLAY_END:
 	case PLAY_VIDEO:
 	case PLAY_GALLERY:
+	case PLAY_PHONE:
 		break;
 	}
 }

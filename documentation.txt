@@ -438,6 +438,32 @@ blocks. Words are separated by spaces; text containing spaces goes in
                                    and current full-size CG, keeping texture use bounded. An empty or missing
                                    thumbnail folder is reported as an error.
 
+6.10d The phone (mails, calls, messages to the past)
+    phonemail FROM "Subject" "Body" [reply VAR]
+  A mail arrives: a notice shows for a few seconds and the story goes on at once.
+  FROM is a character ID (its display name is used) or a quoted name. Mark reply
+  words in the body as [[word]]; with "reply VAR" the player may answer with one
+  of them, which sets VAR to that word (text). VAR stays as it was until the
+  player replies, so set it first ("set food = \"\"") and test it later. The
+  body may hold up to 255 characters and {variables}.
+    phonecall FROM VAR [ring SECONDS]
+  The phone rings and the story waits: A answers (VAR = 1), B ignores (VAR = 0).
+  With ring, the call ends unanswered after SECONDS.
+    dmail VAR "message" "message" ...
+  The player picks one of up to 8 messages to send to the past, or none: VAR =
+  1 for the first message, 2 for the second ..., 0 for none. Sending flashes the
+  screen white.
+    phone
+  Opens the phone and waits until the player closes it (B).
+  The player can open the phone any time a line or a choice is shown: D-pad
+  right (P or the right arrow on a PC keyboard). A badge in the top-left corner
+  counts unread mails. In the inbox: up/down choose, A reads, B closes; reading
+  a mail with reply words: left/right choose a word, A replies, B goes back. The
+  mouse works on PC. Optional sounds in audio/: phone_mail (a mail arrives),
+  phone_ring (loops while a call rings), phone_send (a reply or message sent).
+  The inbox is kept in variables (_phn, _ph<k>...), so it is saved with the game;
+  up to 99 mails a game. A demo: python3 tools/make_phone_demo.py FOLDER.
+
 6.11 Complete example
     character mira "Mira" #e87890
     set trust = 0

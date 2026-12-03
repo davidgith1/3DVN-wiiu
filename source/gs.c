@@ -155,13 +155,13 @@ int gs_bgloop_decode_optional(GsBgLoop *loop, const unsigned char *data, size_t 
 typedef enum {
 	OP_SAY, OP_BG, OP_SHOW, OP_HIDE, OP_MUSIC, OP_SFX, OP_VIDEO, OP_WAIT, OP_SET,
 	OP_JUMP, OP_JUMPF, OP_CALL, OP_RET, OP_END, OP_MENU, OP_BGLOOP, OP_WAITBG,
-	OP_PAGE, OP_SCRIPT, OP_EFFECT, OP_GALLERY
+	OP_PAGE, OP_SCRIPT, OP_EFFECT, OP_GALLERY, OP_PHONEMAIL, OP_PHONECALL, OP_DMAIL, OP_PHONE
 } Op;
 
 typedef struct {
 	Op op;
 	int line;
-	char *a, *b, *c;
+	char *a, *b, *c, *d;
 	float seconds, loop_fade;
 	float transition;
 	int target;
@@ -310,6 +310,18 @@ int gs_variable_set_number(GsState *state, const char *name, long number)
 	memset(&value, 0, sizeof(value));
 	value.num = number;
 	return set_var(state, name, &value);
+}
+
+int gs_variable_set_text(GsState *state, const char *name, const char *text)
+{
+	GsValue value = make_string(text);
+	return set_var(state, name, &value);
+}
+
+long gs_variable_number(const GsState *state, const char *name)
+{
+	const GsValue *value = find_var(state, name);
+	return value != NULL && !value->is_str ? value->num : 0;
 }
 
 const char *gs_variable_text(const GsState *state, const char *name)
@@ -617,6 +629,8 @@ typedef struct {
 	size_t err_size;
 	int failed;
 } Compiler;
+
+static const Character *find_character(const GsProgram *program, const char *id);
 
 static int fail(Compiler *compiler, const char *format, const char *detail)
 {
@@ -1045,6 +1059,76 @@ static int compile_line(Compiler *compiler, const char *line)
 		return emit(compiler, OP_GALLERY) < 0 ? -1 : 0;
 	}
 
+	/* the phone (Steins;Gate-style): mails with reply words, calls, D-mails */
+	if (is_word(&tokens[0], "phonemail")) {
+		/* phonemail FROM "Subject" "Body" [reply VAR]: [[word]] in the body is a reply word */
+		if (!(count == 4 || (count == 6 && is_word(&tokens[4], "reply")))) {
+			return fail(compiler, "usage: phonemail FROM \"Subject\" \"Body\" [reply VAR]%s", "");
+		}
+		if (count == 6 && (tokens[5].is_string || !valid_name(tokens[5].text))) {
+			return fail(compiler, "phonemail: bad variable name '%s'", tokens[5].text);
+		}
+		if (strlen(tokens[3].text) >= GS_STR_LEN) {
+			return fail(compiler, "phonemail: the body is longer than %s characters", "255");
+		}
+		int index = emit(compiler, OP_PHONEMAIL);
+		if (index < 0) return -1;
+		Instr *instr = &program->code[index];
+		const Character *who = tokens[1].is_string ? NULL : find_character(program, tokens[1].text);
+		instr->a = dup_string(who != NULL ? who->name : tokens[1].text);
+		instr->b = dup_string(tokens[2].text);
+		instr->c = dup_string(tokens[3].text);
+		instr->d = dup_string(count == 6 ? tokens[5].text : "");
+		return 0;
+	}
+	if (is_word(&tokens[0], "phonecall")) {
+		/* phonecall FROM VAR [ring SECONDS]: VAR = 1 answered, 0 not */
+		if (!(count == 3 || (count == 5 && is_word(&tokens[3], "ring") && is_number_token(&tokens[4])))) {
+			return fail(compiler, "usage: phonecall FROM VAR [ring SECONDS]%s", "");
+		}
+		if (tokens[2].is_string || !valid_name(tokens[2].text)) {
+			return fail(compiler, "phonecall: bad variable name '%s'", tokens[2].text);
+		}
+		int index = emit(compiler, OP_PHONECALL);
+		if (index < 0) return -1;
+		Instr *instr = &program->code[index];
+		const Character *who = tokens[1].is_string ? NULL : find_character(program, tokens[1].text);
+		instr->a = dup_string(who != NULL ? who->name : tokens[1].text);
+		instr->b = dup_string(tokens[2].text);
+		instr->seconds = count == 5 ? (float)atof(tokens[4].text) : 0.0f;
+		return 0;
+	}
+	if (is_word(&tokens[0], "dmail")) {
+		/* dmail VAR "message" ...: VAR = the number of the message sent (1, 2, ...), 0 = none */
+		if (count < 3 || count - 2 > GS_MAX_CHOICES) {
+			return fail(compiler, "usage: dmail VAR \"message\" ... (1 to 8 messages)%s", "");
+		}
+		if (tokens[1].is_string || !valid_name(tokens[1].text)) {
+			return fail(compiler, "dmail: bad variable name '%s'", tokens[1].text);
+		}
+		size_t total = 0;
+		for (int index = 2; index < count; ++index) total += strlen(tokens[index].text) + 1;
+		char *joined = malloc(total + 1);
+		if (joined == NULL) return fail(compiler, "out of memory%s", "");
+		joined[0] = '\0';
+		for (int index = 2; index < count; ++index) {
+			if (index > 2) strcat(joined, "\n");
+			strcat(joined, tokens[index].text);
+		}
+		int index = emit(compiler, OP_DMAIL);
+		if (index < 0) {
+			free(joined);
+			return -1;
+		}
+		program->code[index].a = dup_string(tokens[1].text);
+		program->code[index].c = joined;
+		return 0;
+	}
+	if (is_word(&tokens[0], "phone")) {
+		if (count != 1) return fail(compiler, "usage: phone%s", "");
+		return emit(compiler, OP_PHONE) < 0 ? -1 : 0;
+	}
+
 	if (is_word(&tokens[0], "camera")) {
 		const char *angle = "c";
 		float seconds = 0.5f;
@@ -1325,6 +1409,7 @@ static void free_instr(Instr *instr)
 	free(instr->a);
 	free(instr->b);
 	free(instr->c);
+	free(instr->d);
 }
 
 void gs_free(GsProgram *program)
@@ -1646,6 +1731,73 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 		}
 		case OP_GALLERY:
 			event->type = GS_EV_GALLERY;
+			return;
+		case OP_PHONEMAIL: {
+			/* the inbox lives in variables (saved with the game): _phn = count; for mail k:
+			   _ph<k>f sender, _ph<k>s subject, _ph<k>b body, _ph<k>v reply variable,
+			   _ph<k>r read (0/1), _ph<k>a the reply sent ("" = none) */
+			long k = gs_variable_number(state, "_phn") + 1;
+			if (k > GS_PHONE_MAX_MAILS) {
+				runtime_error(event, instr->line, "phonemail: more than 99 mails");
+				return;
+			}
+			char name[GS_NAME_LEN], text[GS_STR_LEN];
+			int ok = gs_variable_set_number(state, "_phn", k);
+			interpolate(state, instr->a, text, sizeof(text));
+			snprintf(name, sizeof(name), "_ph%ldf", k);
+			ok = ok && gs_variable_set_text(state, name, text);
+			copy_text(event->name, sizeof(event->name), text);
+			interpolate(state, instr->b, text, sizeof(text));
+			snprintf(name, sizeof(name), "_ph%lds", k);
+			ok = ok && gs_variable_set_text(state, name, text);
+			copy_text(event->text, sizeof(event->text), text);
+			interpolate(state, instr->c, text, sizeof(text));
+			snprintf(name, sizeof(name), "_ph%ldb", k);
+			ok = ok && gs_variable_set_text(state, name, text);
+			snprintf(name, sizeof(name), "_ph%ldv", k);
+			ok = ok && gs_variable_set_text(state, name, instr->d);
+			snprintf(name, sizeof(name), "_ph%ldr", k);
+			ok = ok && gs_variable_set_number(state, name, 0);
+			snprintf(name, sizeof(name), "_ph%lda", k);
+			ok = ok && gs_variable_set_text(state, name, "");
+			if (!ok) {
+				runtime_error(event, instr->line, "too many variables");
+				return;
+			}
+			event->type = GS_EV_PHONE;
+			copy_text(event->asset, sizeof(event->asset), "mail");
+			return;
+		}
+		case OP_PHONECALL:
+			event->type = GS_EV_PHONE;
+			copy_text(event->asset, sizeof(event->asset), "call");
+			interpolate(state, instr->a, event->name, sizeof(event->name));
+			copy_text(event->text, sizeof(event->text), instr->b);
+			event->seconds = instr->seconds;
+			return;
+		case OP_DMAIL: {
+			event->type = GS_EV_PHONE;
+			copy_text(event->asset, sizeof(event->asset), "dmail");
+			copy_text(event->text, sizeof(event->text), instr->a);
+			event->choice_count = 0;
+			const char *cursor = instr->c;
+			while (*cursor != '\0' && event->choice_count < GS_MAX_CHOICES) {
+				const char *end = strchr(cursor, '\n');
+				size_t length = end != NULL ? (size_t)(end - cursor) : strlen(cursor);
+				char piece[GS_STR_LEN];
+				if (length >= sizeof(piece)) length = sizeof(piece) - 1;
+				memcpy(piece, cursor, length);
+				piece[length] = '\0';
+				interpolate(state, piece, event->choices[event->choice_count],
+					sizeof(event->choices[event->choice_count]));
+				++event->choice_count;
+				cursor = end != NULL ? end + 1 : cursor + length;
+			}
+			return;
+		}
+		case OP_PHONE:
+			event->type = GS_EV_PHONE;
+			copy_text(event->asset, sizeof(event->asset), "open");
 			return;
 		case OP_END:
 			event->type = GS_EV_END;

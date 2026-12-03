@@ -1,6 +1,6 @@
 --- a/src/core/sdl2/SDLApplication.cpp
 +++ b/src/core/sdl2/SDLApplication.cpp
-@@ -54,6 +54,12 @@
+@@ -54,6 +54,12 @@ EM_JS_DEPS(main, "$FS,$IDBFS");
  #define KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
  #endif
  
@@ -13,7 +13,7 @@
  // 3DVN: the game's picture (e.g. 1280x720) on a screen an exact multiple of it (2x at 1440p,
  // 3x at 4K): every game pixel becomes a sharp block (text stays crisp) instead of a bilinear
  // blur; any other size keeps smooth scaling (uneven pixel blocks would make text wobble).
-@@ -553,6 +559,13 @@
+@@ -555,6 +561,13 @@ protected:
  #endif
  	int lastMouseX;
  	int lastMouseY;
@@ -27,7 +27,7 @@
  
  #ifdef KRKRSDL2_ENABLE_ZOOM
  	tTVPRect FullScreenDestRect;
-@@ -816,6 +829,14 @@
+@@ -818,6 +831,14 @@ TVPWindowWindow::TVPWindowWindow(tTJSNI_Window *w)
  	window_flags |= SDL_WINDOW_HIDDEN;
  #endif
  
@@ -42,7 +42,7 @@
  	this->window = SDL_CreateWindow("krkrsdl2", new_window_x, new_window_y, new_window_w, new_window_h, window_flags);
  	if (!this->window)
  	{
-@@ -851,7 +872,8 @@
+@@ -853,7 +874,8 @@ TVPWindowWindow::TVPWindowWindow(tTJSNI_Window *w)
  #endif
  	{
  #if !defined(__EMSCRIPTEN__) || (defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
@@ -52,7 +52,7 @@
  		if (!this->renderer)
  		{
  			TVPAddLog(ttstr("Cannot create SDL renderer: ") + ttstr(SDL_GetError()));
-@@ -927,6 +949,16 @@
+@@ -929,6 +951,16 @@ TVPWindowWindow::~TVPWindowWindow()
  		SDL_FreeSurface(this->surface);
  		this->surface = nullptr;
  	}
@@ -69,7 +69,7 @@
  	if (this->renderer)
  	{
  		SDL_DestroyRenderer(this->renderer);
-@@ -957,6 +989,8 @@
+@@ -959,6 +991,8 @@ TVPWindowWindow::~TVPWindowWindow()
  
  void TVPWindowWindow::SetPaintBoxSize(tjs_int w, tjs_int h)
  {
@@ -78,7 +78,7 @@
  #ifdef KRKRSDL2_ENABLE_ZOOM
  	this->LayerWidth = w;
  	this->LayerHeight = h;
-@@ -998,7 +1032,7 @@
+@@ -1000,7 +1034,7 @@ void TVPWindowWindow::SetPaintBoxSize(tjs_int w, tjs_int h)
  #ifdef KRKRSDL2_ENABLE_ZOOM
  		this->UpdateActualZoom();
  #else
@@ -87,7 +87,7 @@
  #endif
  	}
  	if (this->TJSNativeInstance)
-@@ -1023,6 +1057,14 @@
+@@ -1025,6 +1059,14 @@ static int MulDiv(int nNumber, int nNumerator, int nDenominator)
  
  void TVPWindowWindow::TranslateWindowToDrawArea(int &x, int &y)
  {
@@ -102,7 +102,7 @@
  #ifdef KRKRSDL2_ENABLE_ZOOM
  #ifdef KRKRZ_ENABLE_CANVAS
  	if (this->context)
-@@ -1039,6 +1081,14 @@
+@@ -1041,6 +1083,14 @@ void TVPWindowWindow::TranslateWindowToDrawArea(int &x, int &y)
  
  void TVPWindowWindow::TranslateDrawAreaToWindow(int &x, int &y)
  {
@@ -117,7 +117,7 @@
  #ifdef KRKRSDL2_ENABLE_ZOOM
  #ifdef KRKRZ_ENABLE_CANVAS
  	if (this->context)
-@@ -1241,7 +1291,7 @@
+@@ -1243,7 +1293,7 @@ void TVPWindowWindow::BringToFront()
  }
  void TVPWindowWindow::ShowWindowAsModal()
  {
@@ -126,7 +126,7 @@
  	TVPThrowExceptionMessage(TJS_W("Showing window as modal is not supported"));
  #else
  	this->in_mode_ = true;
-@@ -1264,11 +1314,17 @@
+@@ -1266,11 +1316,17 @@ void TVPWindowWindow::ShowWindowAsModal()
  }
  bool TVPWindowWindow::GetVisible()
  {
@@ -144,7 +144,26 @@
  	if (!this->visibilityHasInitialized)
  	{
  		return;
-@@ -1454,6 +1510,12 @@
+@@ -1317,6 +1373,9 @@ void TVPWindowWindow::SetFullScreenMode(bool fullscreen)
+ bool TVPWindowWindow::GetFullScreenMode()
+ {
+ #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
++	// 3DVN: a shared window (a dialog in the main window's SDL window) is not full screen itself
++	// (else scripts' borderStyle etc. throw "Invalid property in fullscreen")
++	if (this->shared3dvn) return false;
+ 	return !!this->window && !!(SDL_GetWindowFlags(this->window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP));
+ #else
+ 	return false;
+@@ -1325,7 +1384,7 @@ bool TVPWindowWindow::GetFullScreenMode()
+ void TVPWindowWindow::SetBorderStyle(tTVPBorderStyle bs)
+ {
+ #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
+-	if (this->window)
++	if (this->window && !this->shared3dvn)   // 3DVN: not the main window's (shared window)
+ 	{
+ 		SDL_SetWindowBordered(this->window, (bs == bsNone) ? SDL_FALSE : SDL_TRUE);
+ 		SDL_SetWindowResizable(this->window, (bs == bsSizeable || bs == bsSizeToolWin) ? SDL_TRUE : SDL_FALSE);
+@@ -1456,6 +1515,12 @@ void TVPWindowWindow::GetSize(tjs_int &w, tjs_int &h)
  {
  	w = 0;
  	h = 0;
@@ -157,7 +176,7 @@
  #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
  	if (this->window)
  	{
-@@ -1474,6 +1536,7 @@
+@@ -1476,6 +1541,7 @@ void TVPWindowWindow::GetSize(tjs_int &w, tjs_int &h)
  tjs_int TVPWindowWindow::GetWidth() const
  {
  	int w = 0;
@@ -165,7 +184,7 @@
  #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
  	if (this->window)
  	{
-@@ -1495,6 +1558,7 @@
+@@ -1497,6 +1563,7 @@ tjs_int TVPWindowWindow::GetWidth() const
  tjs_int TVPWindowWindow::GetHeight() const
  {
  	int h = 0;
@@ -173,7 +192,7 @@
  #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
  	if (this->window)
  	{
-@@ -1719,6 +1783,15 @@
+@@ -1721,6 +1788,15 @@ void TVPWindowWindow::TickBeat()
  		if (SDL_TICKS_PASSED(SDL_GetTicks(), this->presentAgainUntil)) this->presentAgainUntil = 0;
  		else if (!this->bitmapCompletion->update_rect.is_empty()) this->needsGraphicUpdate = true;
  	}
@@ -189,7 +208,7 @@
  #if !defined(KRKRSDL2_ENABLE_ZOOM)
  	// 3DVN: a full-screen transition drawn on the GPU: its latest step instead of the picture
  #if defined(KRKRSDL2_RENDERER_FULL_UPDATES)
-@@ -1837,6 +1910,62 @@
+@@ -1853,6 +1929,62 @@ void TVPWindowWindow::TickBeat()
  	}
  #endif
  }
@@ -252,7 +271,7 @@
  void TVPWindowWindow::InvalidateClose()
  {
  	this->TJSNativeInstance = nullptr;
-@@ -2050,7 +2179,12 @@
+@@ -2066,7 +2198,12 @@ void TVPWindowWindow::UpdateWindow(tTVPUpdateType type)
  	r.bottom = this->LayerHeight;
  #else
  	r.clear();
@@ -266,7 +285,7 @@
  	{
  		SDL_RenderGetLogicalSize(this->renderer, &(r.right), &(r.bottom));
  		SDL_RenderSetLogicalSize(this->renderer, r.right, r.bottom);
-@@ -2620,6 +2754,18 @@
+@@ -2636,6 +2773,18 @@ void TVPWindowWindow::window_receive_event(SDL_Event event)
  					refresh_controllers();
  					return;
  				}

@@ -1,8 +1,16 @@
 diff --git a/KAGParser.cpp b/KAGParser.cpp
-index b0951c2..bfef886 100644
+index b0951c2..e0f518b 100644
 --- a/KAGParser.cpp
 +++ b/KAGParser.cpp
-@@ -396,9 +396,27 @@ tjs_error TJS_INTF_METHOD
+@@ -340,6 +340,7 @@ tTJSNI_KAGParser::tTJSNI_KAGParser()
+ 	Scenario = NULL;
+ 	Lines = NULL;
+ 	CurLineStr = NULL;
++	LineBufferUsing = false;   // 3DVN: was read uninitialised when a parser was copied (assign)
+ 	ProcessSpecialTags = true;
+ 	IgnoreCR = false;
+ 	DicClear = NULL;
+@@ -396,9 +397,27 @@ tjs_error TJS_INTF_METHOD
  	return TJS_S_OK;
  }
  //---------------------------------------------------------------------------
@@ -30,7 +38,7 @@ index b0951c2..bfef886 100644
  
  	// release objects
  	if(DicAssign) DicAssign->Release();
-@@ -2478,7 +2496,7 @@ TJS_BEGIN_NATIVE_PROP_DECL(curLineStr)
+@@ -2478,7 +2497,7 @@ TJS_BEGIN_NATIVE_PROP_DECL(curLineStr)
  	TJS_BEGIN_NATIVE_PROP_GETTER
  	{
  		TJS_GET_NATIVE_INSTANCE(/*var. name*/_this, /*var. type*/tTJSNI_KAGParser);
@@ -40,10 +48,18 @@ index b0951c2..bfef886 100644
  	}
  	TJS_END_NATIVE_PROP_GETTER
 diff --git a/KAGParser.h b/KAGParser.h
-index f24afa1..5e40e3c 100644
+index f24afa1..2e70cc6 100644
 --- a/KAGParser.h
 +++ b/KAGParser.h
-@@ -299,6 +299,14 @@ public:
+@@ -19,6 +19,7 @@
+ #include "tp_stub.h"
+ #include "tjsHashSearch.h"
+ #include <vector>
++#include <cstring>
+ using namespace TJS;
+ /*[*/
+ //---------------------------------------------------------------------------
+@@ -299,6 +300,14 @@ public:
  	tjs_int GetCurLine() const { return CurLine; }
  	tjs_int GetCurPos() const { return CurPos; }
  	const tjs_char* GetCurLineStr() const { return CurLineStr; }

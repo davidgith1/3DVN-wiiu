@@ -23,6 +23,15 @@
 // and the rest of the transition go back to the CPU, from the whole frame. When a transition
 // ends, the whole frame is composed again by the engine (the end state as before).
 //
+// Without OpenGL (the Wii U's GX2 renderer, SDL's software renderer) the same steps are drawn
+// with SDL's renderer API instead of a shader ("SDL drawing"): the two pictures as textures, the
+// source drawn over the layer's picture with an alpha: for a crossfade the texture's alpha
+// modulation (no work per step on the CPU), for universal the rule turned into the source's
+// alpha channel by a table each step (one pass over the pixels, then an upload). The GPU's blend
+// rounds as it does (s1 + (s2 - s1) * a / 255), not as the handler (floor of / 256): a step can
+// differ from the CPU's by a level or so per channel; the end state is the engine's again.
+// Mosaic stays on the CPU there.
+//
 // -gputrans=no turns it off. KRKR_LOG=1 or -gputranslog=yes (on Android: logcat) logs per
 // transition: GPU or CPU (and why), frames and the main thread's CPU time. KRKR_GPUTRANS_CHECK=1
 // or -gputranscheck=yes compares every GPU step with the handler's own CPU result (read back),
@@ -46,6 +55,7 @@
 #include <cstring>
 #include <ctime>
 #include <algorithm>
+#include <cmath>
 
 void TVP3dvnPeekTrans(iTVPDivisibleTransHandler *h, bool universal, tjs_int &phase, tjs_int &phasemax,
 	tTVPLayerType &type, tjs_int &vague, iTVPScanLineProvider *&rule);   // TransIntf.cpp (patched)
@@ -123,7 +133,7 @@ struct State
 	// statistics
 	Uint32 startTicks = 0;
 	double startCpu = 0;
-	int cpuSteps = 0, gpuSteps = 0;
+	int cpuSteps = 0, gpuSteps = 0, recaptures = 0;
 	double composeMs = 0, gpuMs = 0;          // the engine composing a step; our step and drawing
 	std::vector<tTJSNI_BaseLayer *> clear;   // visible layers above it that add nothing (at the start)
 } S;
@@ -165,6 +175,7 @@ void ComparePicture(const char *what, SDL_Surface *surf, const std::vector<tjs_u
 }
 
 bool GLFailed = false;   // the GPU drawing failed once: transitions stay on the CPU
+bool SdlDrawing = false; // the window's renderer is not GL: steps drawn with SDL's renderer API
 
 } // namespace
 
@@ -402,6 +413,7 @@ void tTVP3dvnGpuTrans::Started(tTJSNI_BaseLayer *l, const ttstr &method)
 	if (!Enabled()) { S.gaveUp = true; S.why = "-gputrans=no"; }
 	else if (S.kind == kNone) { S.gaveUp = true; S.why = "method"; }
 	else if (GLFailed) { S.gaveUp = true; S.why = "no GPU drawing"; }
+	else if (SdlDrawing && S.kind == kMosaic) { S.gaveUp = true; S.why = "mosaic (SDL drawing)"; }
 }
 
 bool tTVP3dvnGpuTrans::Tick(tTJSNI_BaseLayer *l)
@@ -412,8 +424,18 @@ bool tTVP3dvnGpuTrans::Tick(tTJSNI_BaseLayer *l)
 	if (*why) { Impl::GiveUp(why); return false; }
 	// drawn since the last frame: in the window, or in the pictures (the source is hidden: its
 	// changes only mark its cache, as the layer's own changes mark its)
-	bool others = l->Manager->GetUpdateRegionForCompletion().GetCount() != 0 ||
-		(S.active && (l->CacheRecalcRegion.GetCount() != 0 || l->TransSrc->CacheRecalcRegion.GetCount() != 0));
+	bool others = l->Manager->GetUpdateRegionForCompletion().GetCount() != 0;
+	// 3DVN: drawing in the two pictures only (not elsewhere in the window: Fate/hollow ataraxia
+	// draws into the back page, the source, during its crossfades): both taken again from their
+	// caches (the engine composes only what changed) and uploaded, as the CPU path would blend the
+	// pictures as they are now
+	if (S.active && !others && (l->CacheRecalcRegion.GetCount() != 0 || l->TransSrc->CacheRecalcRegion.GetCount() != 0))
+	{
+		Uint64 tc = SDL_GetPerformanceCounter();
+		if (!Impl::Capture(l)) { Impl::GiveUp("pictures"); return false; }
+		S.recaptures++;
+		S.gpuMs += Ms(tc);
+	}
 	if (!S.active)
 	{
 		if (others) return false;   // try again at the next step
@@ -422,7 +444,19 @@ bool tTVP3dvnGpuTrans::Tick(tTJSNI_BaseLayer *l)
 		S.lastPresent = SDL_GetTicks();
 		if (Log()) Say("(3DVN) gputrans: %s on the GPU (%dx%d)\n", S.method.c_str(), (int)S.w, (int)S.h);
 	}
-	else if (others) { Impl::GiveUp("other drawing during the transition"); return false; }
+	else if (others)
+	{
+		if (Log())
+		{
+			const tTVPComplexRect &u = l->Manager->GetUpdateRegionForCompletion();
+			tTVPRect b = u.GetCount() ? u.GetBound() : tTVPRect(0, 0, 0, 0);
+			Say("(3DVN) gputrans: other drawing: window %d,%d-%d,%d (%d rects), layer %d, source %d\n",
+				(int)b.left, (int)b.top, (int)b.right, (int)b.bottom, (int)u.GetCount(),
+				(int)l->CacheRecalcRegion.GetCount(), (int)l->TransSrc->CacheRecalcRegion.GetCount());
+		}
+		Impl::GiveUp("other drawing during the transition");
+		return false;
+	}
 	else if (SDL_GetTicks() - S.lastPresent > 300) { Impl::GiveUp("not presented"); return false; }
 
 	// one step, as BeforeCompletion / AfterCompletion do it around a composition
@@ -451,9 +485,9 @@ void tTVP3dvnGpuTrans::Stopping(tTJSNI_BaseLayer *l)
 		int steps = S.cpuSteps + S.gpuSteps;
 		double cpu = ThreadCpuMs() - S.startCpu;
 		Say("(3DVN) gputrans: %s done, %u ms, %d CPU + %d GPU frames, main thread CPU %.1f ms (%.2f ms/frame); "
-			"composing %.2f ms/CPU frame, GPU step + drawing %.2f ms/GPU frame%s%s\n",
+			"composing %.2f ms/CPU frame, GPU step + drawing %.2f ms/GPU frame, pictures taken again %d times%s%s\n",
 			S.method.c_str(), (unsigned)(SDL_GetTicks() - S.startTicks), S.cpuSteps, S.gpuSteps, cpu,
-			steps ? cpu / steps : 0.0, S.cpuSteps ? S.composeMs / S.cpuSteps : 0.0, S.gpuSteps ? S.gpuMs / S.gpuSteps : 0.0,
+			steps ? cpu / steps : 0.0, S.cpuSteps ? S.composeMs / S.cpuSteps : 0.0, S.gpuSteps ? S.gpuMs / S.gpuSteps : 0.0, S.recaptures,
 			S.why.empty() ? "" : ", CPU: ", S.why.c_str());
 	}
 	S.layer = nullptr;
@@ -582,6 +616,10 @@ struct Renderer
 	GTint uS1, uS2, uRl, uSize, uTexmax, uMode, uOpa, uPhase, uVague, uMosaic;
 	SDL_Texture *t1 = nullptr, *t2 = nullptr, *tr = nullptr, *target = nullptr;
 	int tw = 0, th = 0;
+	bool sdl = false;                  // SDL drawing (no GL): see the top of this file
+	std::vector<tjs_uint32> stage;     // (SDL drawing) the source with the step's alpha
+	int stagedFor = -1;                // (SDL drawing) what the source texture has: -1 none,
+	                                   // 0 opaque (crossfade), 1 a universal step
 } R;
 
 bool Fail(const char *what)
@@ -635,7 +673,17 @@ bool Init(SDL_Renderer *ren)
 	SDL_RendererInfo info;
 	if (SDL_GetRendererInfo(ren, &info) != 0 || !info.name) return Fail("renderer");
 	bool es = strcmp(info.name, "opengles2") == 0;
-	if (!es && strcmp(info.name, "opengl") != 0) return Fail(info.name);
+	if (!es && strcmp(info.name, "opengl") != 0)
+	{
+		// 3DVN: SDL drawing (crossfade, universal) with this renderer's own blending
+		if (!(info.flags & SDL_RENDERER_ACCELERATED) && strcmp(info.name, "software") != 0) return Fail(info.name);
+		R.ren = ren;
+		R.prog = 1;   // (ready)
+		R.sdl = true;
+		SdlDrawing = true;
+		if (Log()) Say("(3DVN) gputrans: SDL drawing (%s)\n", info.name);
+		return true;
+	}
 	if (!SDL_RenderTargetSupported(ren)) return Fail("render targets");
 	bool ok = Load(gl.CreateShader, "glCreateShader") && Load(gl.ShaderSource, "glShaderSource") &&
 		Load(gl.CompileShader, "glCompileShader") && Load(gl.GetShaderiv, "glGetShaderiv") &&
@@ -826,6 +874,110 @@ bool Draw(SDL_Renderer *ren)
 	return true;
 }
 
+// (SDL drawing) the textures: the layer's picture and the source, both at the game's size
+bool TexturesSdl(SDL_Renderer *ren, int w, int h)
+{
+	if (R.t1 && R.tw == w && R.th == h) return true;
+	for (SDL_Texture **t : { &R.t1, &R.t2, &R.tr, &R.target })
+		if (*t) { SDL_DestroyTexture(*t); *t = nullptr; }
+	R.t1 = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+	R.t2 = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
+	if (!R.t1 || !R.t2) return Fail("textures");
+	SDL_SetTextureBlendMode(R.t1, SDL_BLENDMODE_NONE);
+	SDL_SetTextureBlendMode(R.t2, SDL_BLENDMODE_BLEND);
+	R.tw = w; R.th = h;
+	R.stagedFor = -1;
+	return true;
+}
+
+// (SDL drawing) the source texture for this step: opaque (crossfade: the alpha modulation does
+// the step), or with the rule's alpha (universal: the table of the shader's arithmetic, per rule
+// value: 255 where the source shows, 0 where the layer's picture still does)
+void StageSdl()
+{
+	const size_t n = (size_t)S.w * S.h;
+	R.stage.resize(n);
+	if (S.mode == 0)
+	{
+		if (R.stagedFor == 0) return;
+		for (size_t i = 0; i < n; i++) R.stage[i] = S.pix2[i] | 0xff000000u;
+		R.stagedFor = 0;
+	}
+	else
+	{
+		tjs_uint32 tab[256];
+		const float lo = S.phase - S.vague;
+		for (int r = 0; r < 256; r++)
+		{
+			float o = r < lo ? 255.0f : (r >= S.phase ? 0.0f : 255.0f - floorf(((r - lo) * 255.0f + 0.5f) / S.vague));
+			if (o < 0) o = 0;
+			if (o > 255) o = 255;
+			tab[r] = (tjs_uint32)o << 24;
+		}
+		const tjs_uint32 *rule = S.rule.data(), *p2 = S.pix2.data();
+		tjs_uint32 *d = R.stage.data();
+		for (size_t i = 0; i < n; i++) d[i] = (p2[i] & 0x00ffffffu) | tab[rule[i] & 0xff];
+		R.stagedFor = 1;
+	}
+	SDL_UpdateTexture(R.t2, nullptr, R.stage.data(), S.w * 4);
+}
+
+// (SDL drawing) one step into the back buffer, scaled as the window's picture
+void DrawSdl(SDL_Renderer *ren)
+{
+	if (S.upload)
+	{
+		SDL_UpdateTexture(R.t1, nullptr, S.pix1.data(), S.w * 4);
+		R.stagedFor = -1;
+		S.upload = false;
+	}
+	bool two = !(S.mode == 0 && S.opa <= 0);
+	if (two) StageSdl();
+	Scaling(ren, R.t1);
+	Scaling(ren, R.t2);
+	SDL_RenderCopy(ren, R.t1, nullptr, nullptr);
+	if (two)
+	{
+		SDL_SetTextureAlphaMod(R.t2, S.mode == 0 ? (Uint8)(S.opa >= 255 ? 255 : S.opa) : 255);
+		SDL_RenderCopy(ren, R.t2, nullptr, nullptr);
+	}
+}
+
+// (SDL drawing, KRKR_GPUTRANS_CHECK=1) the step read back, against the handler's CPU result
+void CheckSdl(SDL_Renderer *ren)
+{
+	int ow = 0, oh = 0;
+	if (SDL_GetRendererOutputSize(ren, &ow, &oh) != 0 || ow != S.w || oh != S.h)
+	{
+		Say("(3DVN) gputrans check: output %dx%d is not the picture's size: not compared\n", ow, oh);
+		return;
+	}
+	static std::vector<tjs_uint32> got, want;
+	got.resize((size_t)S.w * S.h);
+	if (SDL_RenderReadPixels(ren, nullptr, SDL_PIXELFORMAT_ARGB8888, got.data(), S.w * 4) != 0 || !Impl::Reference(want))
+	{
+		Say("(3DVN) gputrans check: no read back / reference\n");
+		return;
+	}
+	int maxd = 0;
+	double sum = 0;
+	size_t differ = 0;
+	for (size_t i = 0; i < want.size(); i++)
+	{
+		int m = 0;
+		for (int sh = 0; sh < 24; sh += 8)
+		{
+			int d = abs((int)((got[i] >> sh) & 0xff) - (int)((want[i] >> sh) & 0xff));
+			sum += d;
+			if (d > m) m = d;
+		}
+		if (m > maxd) maxd = m;
+		if (m) differ++;
+	}
+	Say("(3DVN) gputrans check: %s (SDL drawing) mode %d opa %g phase %g: max %d, avg %.4f, %u pixels differ\n",
+		S.method.c_str(), S.mode, S.opa, S.phase, maxd, sum / (want.size() * 3.0), (unsigned)differ);
+}
+
 } // namespace
 
 // Called by the window every beat: draws the latest step of a GPU transition shown in this window.
@@ -857,6 +1009,27 @@ bool TVP3dvnGpuTransPresent(SDL_Renderer *ren, SDL_Texture *wintex, SDL_Surface 
 	Uint64 t0 = SDL_GetPerformanceCounter();
 	if (S.gpuSteps == 0 && Checking())   // the last picture drawn by the engine against our "before"
 		ComparePicture((S.method + ": start, the window's picture vs the transition's first").c_str(), surf, S.pix1, S.w, S.h);
+	if (!GLFailed && Init(ren) && R.sdl)
+	{
+		// 3DVN: SDL drawing (no GL)
+		if (!TexturesSdl(ren, S.w, S.h)) { Impl::GiveUp("no GPU drawing"); return false; }
+		SDL_Rect lr;
+		SDL_RenderGetLogicalSize(ren, &lr.w, &lr.h);
+		for (int pass = 0; pass < passes; pass++)
+		{
+			SDL_RenderSetLogicalSize(ren, 0, 0);
+			SDL_RenderClear(ren);
+			SDL_RenderSetLogicalSize(ren, lr.w, lr.h);
+			DrawSdl(ren);
+			if (pass == 0 && Checking()) CheckSdl(ren);
+			if (pass == 0) SDL_RenderPresent(ren);
+		}
+		S.gpuMs += Ms(t0);
+		S.dirty = false;
+		S.lastPresent = SDL_GetTicks();
+		S.gpuSteps++;
+		return true;
+	}
 	if (GLFailed || !Init(ren) || !Textures(ren, S.w, S.h) || !Draw(ren))
 	{
 		Impl::GiveUp("no GPU drawing");

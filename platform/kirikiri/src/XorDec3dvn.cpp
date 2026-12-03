@@ -20,6 +20,7 @@
 #include "ScriptMgnIntf.h"
 #include "BinaryStream.h"
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 #include <zlib.h>
@@ -40,9 +41,22 @@ void TVP_tTVPXP3ArchiveExtractionFilter_CONVENTION Filter(tTVPXP3ExtractionFilte
 	const uint8_t key = (uint8_t)(info->FileHash >> 12);
 	if (!key) return;
 	uint8_t *p = (uint8_t *)info->Buffer;
-	tjs_uint64 pos = info->Offset;
-	for (tjs_uint i = 0; i < info->BufferSize; i++, pos++)
-		if (pos >= 5) p[i] ^= key;
+	tjs_uint n = info->BufferSize;
+	// the first 5 bytes of the file stay as they are
+	tjs_uint skip = info->Offset >= 5 ? 0 : (tjs_uint)(5 - info->Offset);
+	if (skip >= n) return;
+	p += skip; n -= skip;
+	// then byte by byte to a word boundary, a word at a time, the rest by bytes (the same
+	// result; the byte loop was 6-8 instructions a byte on the Wii U's 32-bit CPU)
+	while (n && ((uintptr_t)p & 3)) { *p++ ^= key; n--; }
+	const uint32_t k4 = key * 0x01010101u;
+	for (; n >= 4; n -= 4, p += 4) {   // (memcpy: aligned word loads / stores, no aliasing question)
+		uint32_t v;
+		memcpy(&v, p, 4);
+		v ^= k4;
+		memcpy(p, &v, 4);
+	}
+	while (n--) *p++ ^= key;
 }
 
 bool ReadAll(const ttstr &name, std::vector<uint8_t> &out)

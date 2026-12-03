@@ -39,6 +39,13 @@ namespace {
 inline tjs_uint32 load32(const tjs_uint8 *p) { tjs_uint32 v; memcpy(&v, p, 4); return v; }
 inline void store32(tjs_uint8 *p, tjs_uint32 v) { memcpy(p, &v, 4); }
 
+// a 32-bit word of four bytes as they lie in memory (b0 first), in the host's byte order
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+inline tjs_uint32 pack(tjs_uint32 b0, tjs_uint32 b1, tjs_uint32 b2, tjs_uint32 b3) { return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3; }
+#else
+inline tjs_uint32 pack(tjs_uint32 b0, tjs_uint32 b1, tjs_uint32 b2, tjs_uint32 b3) { return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24); }
+#endif
+
 // the four bytes of a and b added each on its own (mod 256)
 inline tjs_uint32 addb(tjs_uint32 a, tjs_uint32 b)
 {
@@ -161,9 +168,9 @@ void TVP3dvnTLG5ComposeColors3To4(tjs_uint8 *outp, const tjs_uint8 *upper, tjs_u
 	for (; x < width; x++)
 	{
 		tjs_uint32 g = b1[x];
-		tjs_uint32 c = addb(b0[x] | (g << 8) | (b2[x] << 16), g | (g << 16));
+		tjs_uint32 c = addb(pack(b0[x], g, b2[x], 0), pack(g, 0, g, 0));
 		pc = addb(pc, c);
-		store32(outp + x * 4, addb(pc, load32(upper + x * 4)) | 0xff000000u);
+		store32(outp + x * 4, addb(pc, load32(upper + x * 4)) | pack(0, 0, 0, 0xff));
 	}
 }
 
@@ -196,7 +203,7 @@ void TVP3dvnTLG5ComposeColors4To4(tjs_uint8 *outp, const tjs_uint8 *upper, tjs_u
 	for (; x < width; x++)
 	{
 		tjs_uint32 g = b1[x];
-		tjs_uint32 c = addb(b0[x] | (g << 8) | (b2[x] << 16) | ((tjs_uint32)b3[x] << 24), g | (g << 16));
+		tjs_uint32 c = addb(pack(b0[x], g, b2[x], b3[x]), pack(g, 0, g, 0));
 		pc = addb(pc, c);
 		store32(outp + x * 4, addb(pc, load32(upper + x * 4)));
 	}
@@ -211,7 +218,11 @@ void TVPTLG5ComposeColors4To4_c(tjs_uint8 *outp, const tjs_uint8 *upper, tjs_uin
 
 void TVP3dvnTlgInit()
 {
-#if !TJS_HOST_IS_BIG_ENDIAN
+#if TJS_HOST_IS_BIG_ENDIAN
+	// big-endian (Wii U): the C routines. Counted under qemu-ppc (tlg_test, G-Senjou's images):
+	// this DecompressSlide's memcpy calls cost what they save (1716 vs 1657 million instructions),
+	// the word ComposeColors (correct there too, through pack()) take more (1189 vs 1003 million)
+#else
 	if (TVPTLG5DecompressSlide == TVPTLG5DecompressSlide_c) TVPTLG5DecompressSlide = TVP3dvnTLG5DecompressSlide;
 #ifdef TVP3DVN_TLG_NEON
 	// (without NEON the compilers' code for the C is as fast as the 32-bit word version)

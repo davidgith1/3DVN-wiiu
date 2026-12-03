@@ -98,12 +98,14 @@ static void fail(const char *what, const char *where, long at)
 	if (bad++ < 20) printf("DIFFERENT: %s %s at %ld\n", what, where, at);
 }
 
+// the file's numbers are little-endian (load32 is the host's order: the routines' own words)
+static tjs_uint32 le32(const tjs_uint8 *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((tjs_uint32)p[3] << 24); }
 // decodes a TLG5 body (after "TLG5.0\0raw\x1a") into 32-bit pixels; false if malformed
 static bool decode(const tjs_uint8 *p, const tjs_uint8 *end, Slide slide, Compose c3, Compose c4, std::vector<tjs_uint8> &pixels)
 {
 	if (end - p < 13) return false;
 	int colors = p[0];
-	tjs_int width = (tjs_int)load32(p + 1), height = (tjs_int)load32(p + 5), bh = (tjs_int)load32(p + 9);
+	tjs_int width = (tjs_int)le32(p + 1), height = (tjs_int)le32(p + 5), bh = (tjs_int)le32(p + 9);
 	if ((colors != 3 && colors != 4) || width <= 0 || height <= 0 || bh <= 0) return false;
 	p += 13;
 	int blocks = (height - 1) / bh + 1;
@@ -118,7 +120,7 @@ static bool decode(const tjs_uint8 *p, const tjs_uint8 *end, Slide slide, Compos
 		{
 			if (end - p < 5) return false;
 			int mark = p[0];
-			tjs_int size = (tjs_int)load32(p + 1);
+			tjs_int size = (tjs_int)le32(p + 1);
 			p += 5;
 			if (size < 0 || end - p < size || size > bh * width * 2 + 64) return false;
 			if (mark == 0)

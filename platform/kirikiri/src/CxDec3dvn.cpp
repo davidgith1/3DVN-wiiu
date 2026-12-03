@@ -281,7 +281,12 @@ bool FindBlock(const std::vector<uint8_t> &tpm, uint32_t *block)
 	{
 		if (tpm[at] == ' ' && !memcmp(&tpm[at], sig, n))
 		{
-			memcpy(block, &tpm[at], 0x1000);   // little-endian dwords (all our targets)
+			// the .tpm's little-endian dwords, in the CPU's order (the Wii U: big-endian)
+			for (size_t i = 0; i < 1024; i++)
+			{
+				const uint8_t *d = &tpm[at + i * 4];
+				block[i] = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 24);
+			}
 			return true;
 		}
 	}

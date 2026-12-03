@@ -1,0 +1,185 @@
+--- a/visual/LoadTLG.cpp
++++ b/visual/LoadTLG.cpp
+@@ -40,6 +40,167 @@
+ //---------------------------------------------------------------------------
+ // TLG5 loading handler
+ //---------------------------------------------------------------------------
++//---------------------------------------------------------------------------
++// 3DVN: TLG5 with the reading and decompressing of the next block of lines on a second thread
++// while this one composes the current block (big-endian: the Wii U, no SIMD; its CPU has 3
++// cores). The steps and their order per block are those of TVPLoadTLG5 below; the LZSS window
++// (text, r) is used by the second thread only, the picture (scanlinecallback) by this one only.
++// Two sets of block buffers: block k is decompressed into set k % 2 once block k - 2 is composed.
++//---------------------------------------------------------------------------
++#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
++#define TVP3DVN_TLG5_THREAD
++#include <thread>
++#include <mutex>
++#include <condition_variable>
++#include <exception>
++static void TVP3dvnLoadTLG5Threaded(void *callbackdata, tTVPGraphicScanLineCallback scanlinecallback,
++	tTJSBinaryStream *src, tjs_int width, tjs_int height, tjs_int colors, tjs_int blockheight,
++	tTVPGraphicLoadMode mode)
++{
++	const tjs_int blockcount = (height - 1) / blockheight + 1;
++	const size_t bufsize = (size_t)blockheight * width + 10 + 16;
++	struct tBufs
++	{
++		tjs_uint8 *text = nullptr, *inbuf = nullptr, *out[2][4] = { { nullptr } };
++		~tBufs()
++		{
++			if(text) TJSAlignedDealloc(text);
++			if(inbuf) TJSAlignedDealloc(inbuf);
++			for(auto &set : out) for(auto *b : set) if(b) TJSAlignedDealloc(b);
++		}
++	} bufs;
++	bufs.text = (tjs_uint8*)TJSAlignedAlloc(4096 + 16, 4);
++	memset(bufs.text, 0, 4096);
++	bufs.inbuf = (tjs_uint8*)TJSAlignedAlloc(bufsize, 4);
++	for(int s = 0; s < 2; s++)
++		for(tjs_int c = 0; c < colors; c++)
++			bufs.out[s][c] = (tjs_uint8*)TJSAlignedAlloc(bufsize, 4);
++
++	std::mutex m;
++	std::condition_variable cv;
++	tjs_int ready = -1, composed = -1;   // the last block decompressed / composed
++	bool stop = false;
++	std::exception_ptr error;
++
++	std::thread worker([&]() {
++		try
++		{
++			tjs_int r = 0;
++			unsigned char mark[1];
++			for(tjs_int k = 0; k < blockcount; k++)
++			{
++				{
++					std::unique_lock<std::mutex> lock(m);
++					cv.wait(lock, [&] { return stop || composed >= k - 2; });
++					if(stop) return;
++				}
++				tjs_uint8 **out = bufs.out[k % 2];
++				for(tjs_int c = 0; c < colors; c++)
++				{
++					src->ReadBuffer(mark, 1);
++					tjs_int size = src->ReadI32LE();
++					if(mark[0] == 0)
++					{
++						if(size < 0 || (size_t)size > bufsize)
++							TVPThrowExceptionMessage(TVPTLGLoadError, TJS_W("a TLG5 block too big"));
++						src->ReadBuffer(bufs.inbuf, size);
++						r = TVPTLG5DecompressSlide(out[c], bufs.inbuf, size, bufs.text, r);
++					}
++					else
++					{
++						if(size < 0 || (size_t)size > bufsize)
++							TVPThrowExceptionMessage(TVPTLGLoadError, TJS_W("a TLG5 block too big"));
++						src->ReadBuffer(out[c], size);
++					}
++				}
++				std::lock_guard<std::mutex> lock(m);
++				ready = k;
++				cv.notify_all();
++			}
++		}
++		catch(...)
++		{
++			std::lock_guard<std::mutex> lock(m);
++			error = std::current_exception();
++			cv.notify_all();
++		}
++	});
++	struct tJoin
++	{
++		std::thread &t; std::mutex &m; std::condition_variable &cv; bool &stop;
++		~tJoin() { { std::lock_guard<std::mutex> lock(m); stop = true; cv.notify_all(); } t.join(); }
++	} join { worker, m, cv, stop };
++
++	tjs_uint8 *prevline = NULL;
++	for(tjs_int k = 0; k < blockcount; k++)
++	{
++		{
++			std::unique_lock<std::mutex> lock(m);
++			cv.wait(lock, [&] { return ready >= k || error; });
++			if(ready < k) std::rethrow_exception(error);
++		}
++		tjs_int y_blk = k * blockheight;
++		tjs_int y_lim = y_blk + blockheight;
++		if(y_lim > height) y_lim = height;
++		tjs_uint8 *outbufp[4];
++		for(tjs_int c = 0; c < colors; c++) outbufp[c] = bufs.out[k % 2][c];
++		for(tjs_int y = y_blk; y < y_lim; y++)
++		{
++			tjs_uint8 *current = (tjs_uint8*)scanlinecallback(callbackdata, y);
++			tjs_uint8 *current_org = current;
++			if(prevline)
++			{
++				if(colors == 3) TVPTLG5ComposeColors3To4(current, prevline, outbufp, width);
++				else TVPTLG5ComposeColors4To4(current, prevline, outbufp, width);
++			}
++			else if(colors == 3)
++			{
++				for(tjs_int pr = 0, pg = 0, pb = 0, x = 0; x < width; x++)
++				{
++					tjs_int b = outbufp[0][x];
++					tjs_int g = outbufp[1][x];
++					tjs_int r = outbufp[2][x];
++					b += g; r += g;
++					0[current++] = pb += b;
++					0[current++] = pg += g;
++					0[current++] = pr += r;
++					0[current++] = 0xff;
++				}
++			}
++			else
++			{
++				for(tjs_int pr = 0, pg = 0, pb = 0, pa = 0, x = 0; x < width; x++)
++				{
++					tjs_int b = outbufp[0][x];
++					tjs_int g = outbufp[1][x];
++					tjs_int r = outbufp[2][x];
++					tjs_int a = outbufp[3][x];
++					b += g; r += g;
++					0[current++] = pb += b;
++					0[current++] = pg += g;
++					0[current++] = pr += r;
++					0[current++] = pa += a;
++				}
++			}
++			for(tjs_int c = 0; c < colors; c++) outbufp[c] += width;
++			scanlinecallback(callbackdata, -1);
++			prevline = current_org;
++		}
++		std::lock_guard<std::mutex> lock(m);
++		composed = k;
++		cv.notify_all();
++	}
++	if(mode == glmNormalRGBA)
++	{
++		for(tjs_int y = 0; y < height; y++)
++		{
++			tjs_uint32 *current = (tjs_uint32*)scanlinecallback(callbackdata, y);
++			TVPRedBlueSwap( current, width );
++		}
++	}
++}
++#endif
++//---------------------------------------------------------------------------
+ void TVPLoadTLG5(void* formatdata, void *callbackdata,
+ 	tTVPGraphicSizeCallback sizecallback,
+ 	tTVPGraphicScanLineCallback scanlinecallback,
+@@ -70,6 +231,14 @@
+ 
+ 	// decomperss
+ 	sizecallback(callbackdata, width, height);
++#ifdef TVP3DVN_TLG5_THREAD
++	// 3DVN: a picture of three blocks or more: decompressing on a second thread (see above)
++	if(blockcount >= 3 && !getenv("KRKR_TLG5_NOTHREAD"))
++	{
++		TVP3dvnLoadTLG5Threaded(callbackdata, scanlinecallback, src, width, height, colors, blockheight, mode);
++		return;
++	}
++#endif
+ 
+ 	tjs_uint8 *inbuf = NULL;
+ 	tjs_uint8 *outbuf[4];

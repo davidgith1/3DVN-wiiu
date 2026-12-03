@@ -40,10 +40,14 @@ git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-focus.patch"   # arrow k
 # C pixel routines (ARM): alpha as KiriKiri 2's MMX / the SSE2 ones, Photoshop blends as SSE2
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-psalpha.patch"
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-autopath.patch"   # auto path table extended, not rebuilt
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-autopathcache.patch"   # archives' names kept for full rebuilds; 16384 hash buckets
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-tjsspeed.patch"   # TJS speed-ups (src/TjsSpeed3dvn.cpp)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-sjis.patch"   # text that is not UTF-8 read as Shift_JIS (CP932, user area to U+E000..)
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-fontja.patch"   # a Japanese face name the system lacks: font-ja.otf
 git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-moviealias.patch"   # a missing .mp4 movie: the .mpg of that name
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-objectlist.patch"   # tObjectList: delete[] what new[] made (was TJS_free)
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-blendskip.patch"   # C blends: a transparent source pixel skipped (where the C runs: Wii U; ARM/x86 have NEON/SSE2 for these)
+git -C "$SRC/external/krkrz" apply "$HERE/patches/krkrz-tlg5thread.patch"   # TLG5: the next block decompressed on a second thread (big-endian: Wii U)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-android.patch"   # Android only (#ifdef)
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-storage.patch"   # folder listings kept; exePath
 git -C "$SRC" apply "$HERE/patches/krkrsdl2-lookups.patch"   # missing names answered from the listings
@@ -117,11 +121,13 @@ podman run --rm -v "$OUT:/b:Z" -w /b localhost/3dvn-krkr-build sh -ec '
 	rm -rf stub && mkdir stub
 	(cd krkrsdl2 && python3 ./src/core/base/sdl2/makestub.py /b/stub >/dev/null)
 	cmake -S krkrsdl2 -B krkrsdl2/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL_PIPEWIRE=OFF >/dev/null
-	cmake --build krkrsdl2/build | tail -1
+	cmake --build krkrsdl2/build > /tmp/build.log 2>&1 || { grep -B2 -A8 "error" /tmp/build.log | head -60; echo "build failed"; exit 1; }
+	tail -1 /tmp/build.log
 	rm -rf kagbuild && mkdir kagbuild && cp stub/tp_stub.* kagbuild/ && cp -r KAGParser kagbuild/KAGParser
 	cmake -S kagbuild/KAGParser -B kagbuild/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_POLICY_VERSION_MINIMUM=3.5 >/dev/null
-	cmake --build kagbuild/build | tail -1
+	cmake --build kagbuild/build > /tmp/kag.log 2>&1 || { tail -40 /tmp/kag.log; echo "KAGParser build failed"; exit 1; }
+	tail -1 /tmp/kag.log
 	rm -rf dist && mkdir dist
 	cp krkrsdl2/build/krkrsdl2 kagbuild/build/libkagparser.so dist/
 	cp /usr/share/fonts/liberation-serif-fonts/LiberationSerif-Regular.ttf dist/font.ttf

@@ -136,6 +136,10 @@ struct State
 	int cpuSteps = 0, gpuSteps = 0, recaptures = 0;
 	double composeMs = 0, gpuMs = 0;          // the engine composing a step; our step and drawing
 	std::vector<tTJSNI_BaseLayer *> clear;   // visible layers above it that add nothing (at the start)
+	// a small part of the window the engine composes itself during the transition (a layer
+	// above it that started drawing: G-Senjou's BGM title at the top right), shown over the
+	// GPU's picture from the engine's; composed again by the engine at every step
+	tTVPRect overlay = tTVPRect(0, 0, 0, 0);
 } S;
 
 // (KRKR_GPUTRANS_CHECK) after a GPU transition: the next picture of that window, against its "after" picture
@@ -388,6 +392,25 @@ bool Impl::Step(tTJSNI_BaseLayer *l)
 	return true;
 }
 
+// a region drawn in the window during a GPU transition: taken into the overlay (shown from the
+// engine's picture) when the overlay stays a quarter of the picture at most; false: too big
+static bool Absorb(const tTVPComplexRect &u)
+{
+	tTVPRect o = S.overlay;
+	const tTVPRect &b = u.GetBound();
+	if (o.is_empty()) o = b;
+	else
+	{
+		if (b.left < o.left) o.left = b.left;
+		if (b.top < o.top) o.top = b.top;
+		if (b.right > o.right) o.right = b.right;
+		if (b.bottom > o.bottom) o.bottom = b.bottom;
+	}
+	if ((tjs_int64)o.get_width() * o.get_height() * 4 > (tjs_int64)S.w * S.h) return false;
+	S.overlay = o;
+	return true;
+}
+
 void tTVP3dvnGpuTrans::Started(tTJSNI_BaseLayer *l, const ttstr &method)
 {
 	if (S.layer && S.layer != l && S.layer->InTransition) return;     // (another window's runs)
@@ -424,7 +447,9 @@ bool tTVP3dvnGpuTrans::Tick(tTJSNI_BaseLayer *l)
 	if (*why) { Impl::GiveUp(why); return false; }
 	// drawn since the last frame: in the window, or in the pictures (the source is hidden: its
 	// changes only mark its cache, as the layer's own changes mark its)
-	bool others = l->Manager->GetUpdateRegionForCompletion().GetCount() != 0;
+	// (a small region: the overlay, see Absorb)
+	bool others = l->Manager->GetUpdateRegionForCompletion().GetCount() != 0 &&
+		!(S.active && Absorb(l->Manager->GetUpdateRegionForCompletion()));
 	// 3DVN: drawing in the two pictures only (not elsewhere in the window: Fate/hollow ataraxia
 	// draws into the back page, the source, during its crossfades): both taken again from their
 	// caches (the engine composes only what changed) and uploaded, as the CPU path would blend the
@@ -467,7 +492,8 @@ bool tTVP3dvnGpuTrans::Tick(tTJSNI_BaseLayer *l)
 	S.dirty = true;
 	S.gpuMs += Ms(t0);
 	er = l->DivisibleTransHandler->EndProcess();
-	if (er != TJS_S_TRUE) l->StopTransitionByHandler();
+	if (er != TJS_S_TRUE) { l->StopTransitionByHandler(); return true; }
+	if (!S.overlay.is_empty()) l->Manager->AddUpdateRegion(S.overlay);   // (composed with this step)
 	return true;
 }
 
@@ -500,6 +526,20 @@ void tTVP3dvnGpuTrans::Composing(tTJSNI_BaseLayer *primary)
 	Compositions++;
 	if (!S.layer || primary != S.primary) return;
 	ComposeStart = SDL_GetPerformanceCounter();
+	if (S.active && Log() && primary->Manager)
+	{
+		const tTVPComplexRect &u = primary->Manager->GetUpdateRegionForCompletion();
+		tTVPRect b = u.GetCount() ? u.GetBound() : tTVPRect(0, 0, 0, 0);
+		Say("(3DVN) gputrans: the window composed during it: %d,%d-%d,%d (%d rects)\n",
+			(int)b.left, (int)b.top, (int)b.right, (int)b.bottom, (int)u.GetCount());
+	}
+	if (S.active && primary->Manager)
+	{
+		// a small part (a quarter of the picture at most, in all): composed by the engine and
+		// shown over the GPU's picture (S.overlay); anything bigger: the CPU again
+		const tTVPComplexRect &u = primary->Manager->GetUpdateRegionForCompletion();
+		if (u.GetCount() != 0 && Absorb(u)) return;
+	}
 	if (S.active) Impl::GiveUp("other drawing during the transition");
 	S.cpuSteps++;
 }
@@ -978,6 +1018,21 @@ void CheckSdl(SDL_Renderer *ren)
 		S.method.c_str(), S.mode, S.opa, S.phase, maxd, sum / (want.size() * 3.0), (unsigned)differ);
 }
 
+// the engine's picture of the overlay (S.overlay) over the GPU's step: uploaded from the window's
+// surface to its texture there and drawn at that place (in the game's coordinates)
+void DrawOverlay(SDL_Renderer *ren, SDL_Texture *wintex, SDL_Surface *surf)
+{
+	if (S.overlay.is_empty() || !surf || !wintex) return;
+	SDL_Rect r = { (int)S.overlay.left, (int)S.overlay.top, (int)S.overlay.get_width(), (int)S.overlay.get_height() };
+	if (r.x < 0 || r.y < 0 || r.x + r.w > surf->w || r.y + r.h > surf->h) return;
+	SDL_UpdateTexture(wintex, &r, (const Uint8 *)surf->pixels + r.y * surf->pitch + r.x * 4, surf->pitch);
+	SDL_BlendMode bm;
+	SDL_GetTextureBlendMode(wintex, &bm);
+	SDL_SetTextureBlendMode(wintex, SDL_BLENDMODE_NONE);
+	SDL_RenderCopy(ren, wintex, &r, &r);
+	SDL_SetTextureBlendMode(wintex, bm);
+}
+
 } // namespace
 
 // Called by the window every beat: draws the latest step of a GPU transition shown in this window.
@@ -1022,6 +1077,7 @@ bool TVP3dvnGpuTransPresent(SDL_Renderer *ren, SDL_Texture *wintex, SDL_Surface 
 			SDL_RenderSetLogicalSize(ren, lr.w, lr.h);
 			DrawSdl(ren);
 			if (pass == 0 && Checking()) CheckSdl(ren);
+			DrawOverlay(ren, wintex, surf);
 			if (pass == 0) SDL_RenderPresent(ren);
 		}
 		S.gpuMs += Ms(t0);
@@ -1045,6 +1101,7 @@ bool TVP3dvnGpuTransPresent(SDL_Renderer *ren, SDL_Texture *wintex, SDL_Surface 
 		SDL_RenderFillRect(ren, nullptr);
 		SDL_RenderSetLogicalSize(ren, lr.w, lr.h);
 		SDL_RenderCopy(ren, R.target, nullptr, nullptr);
+		DrawOverlay(ren, wintex, surf);
 		if (pass == 0) SDL_RenderPresent(ren);
 	}
 	S.dirty = false;

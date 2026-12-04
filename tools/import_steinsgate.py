@@ -2,7 +2,7 @@
 """Converts scenes of the Steam STEINS;GATE (2016) into a 3DVN game folder.
 
     python3 tools/import_steinsgate.py --steam "STEINS;GATE folder" --out GAME_FOLDER
-        [--patch SGPatch-v2.2.0-Setup.zip | enscript.mpk] [--scenes SG00_01,...]
+        [--patch SGPatch-v2.2.0-Setup.zip | enscript.mpk] [--scenes SG00_01,... | --chapters N]
 
 Reads your own copy at conversion time: nothing from the game is in this repository.
 --patch takes Committee of Zero's Steam patch (its zip, or its enscript.mpk) for their
@@ -591,11 +591,17 @@ def main():
     ap.add_argument("--patch", help="Committee of Zero's patch zip or enscript.mpk (their English)")
     ap.add_argument("--font", help="a .ttf / .otf for the text (default: Noto Sans, else Open Sans)")
     ap.add_argument("--scenes", default="SG00_01", help="comma-separated scene scripts (default: the prologue)")
+    ap.add_argument("--chapters", type=int, help="the prologue and chapters 1 to N, in story order")
     a = ap.parse_args()
     steam = a.steam if os.path.basename(a.steam.rstrip("/")) == "USRDIR" else os.path.join(a.steam, "USRDIR")
-    conv = Converter(steam, a.out, script_archive(steam, a.patch))
+    scripts = script_archive(steam, a.patch)
+    conv = Converter(steam, a.out, scripts)
+    scenes = a.scenes.split(",")
+    if a.chapters:   # the main route's scenes (SGcc_nn, no route letter), as MAIN00 loads them
+        scenes = sorted(n[:-4] for n in scripts.by_name if re.fullmatch(r"SG\d\d_\d\d\.SCX", n)
+                        and int(n[2:4]) <= a.chapters)
     body = []
-    for scene in a.scenes.split(","):
+    for scene in scenes:
         print(f"converting {scene}", file=sys.stderr)
         body += conv.scene(scene)
     head = ["# STEINS;GATE, converted by tools/import_steinsgate.py from your own copy"]
@@ -606,7 +612,8 @@ def main():
         f.write("\n".join(head + body + ["stop", ""]))
     font = write_theme(a.out, steam, a.patch, a.font)
     with open(os.path.join(a.out, "game.3vc"), "w") as f:
-        f.write("title STEINS;GATE\nmenu_title STEINS;GATE\n" + ("font sgfont\n" if font else "") + THEME)
+        name = f"STEINS;GATE (to chapter {a.chapters})" if a.chapters else "STEINS;GATE"
+        f.write(f"title {name}\nmenu_title STEINS;GATE\n" + ("font sgfont\n" if font else "") + THEME)
     print(f"theme: the game's dialogue box and name plate; font: {font or '3DVN default'}", file=sys.stderr)
     says = sum(1 for line in body if line.startswith('"') or re.match(r"c\d+: ", line))
     print(f"wrote {a.out}: {says} lines, {len(conv.speakers)} speakers, "

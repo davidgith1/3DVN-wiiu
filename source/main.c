@@ -5282,7 +5282,7 @@ static void draw_phone_at(int blank)
 		draw_line(title, sx + 4, sy + 1, 0.36f, text, tz, sw - 8);
 	}
 	if (count == 0) {
-		draw_line("No mail", sx + 50, sy + 80, 0.42f, dim, tz, sw - 20);
+		draw_line("No mail", sx + sw / 2.0f - 18.0f, sy + sh / 2.0f - 8.0f, 0.42f, dim, tz, sw - 8);
 	}
 	const int visible = (int)((sh - head - 18.0f) / 33.0f);
 	int at = count - 1 - phone_cursor;   /* the cursor's row, newest mail at the top */
@@ -10222,7 +10222,8 @@ static void handle_play_input(u32 down, u32 held, float dt)
 		}
 	}
 #endif
-	if ((down & KEY_DRIGHT) && panel == PANEL_NONE && phone_mail_count() > 0
+	/* the phone opens once a mail came, or any time in a game with its own phone (phone_img) */
+	if ((down & KEY_DRIGHT) && panel == PANEL_NONE && (phone_mail_count() > 0 || config.images[IMG_PHONE][0])
 		&& (waiting == PLAY_TEXT || waiting == PLAY_MENU)) {
 		phone_open(PHONE_LIST, 0);   /* the player looks at the phone */
 		return;

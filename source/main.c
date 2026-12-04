@@ -5256,7 +5256,16 @@ static void draw_phone_at(int blank)
 		draw_line("Mail", sx + 4, sy + 1, 0.36f, dim, tz, sw - 8);
 		/* the sheet reaches the hint line, or the reply words when there are some */
 		int replying = reply_var[0] != '\0' && word_count > 0 && sent[0] == '\0';
-		float base = sy + sh - (replying || sent[0] != '\0' ? 58.0f : 16.0f);
+		int word_rows = 1;   /* rows the reply words take (as they are laid out below) */
+		if (replying) {
+			float cx = sx + 5;
+			for (int i = 0; i < word_count; ++i) {
+				float cw = phone_text_width(words[i], 0.34f) + 8;
+				if (cx + cw > sx + sw - 4) { cx = sx + 5; ++word_rows; }
+				cx += cw + 4;
+			}
+		}
+		float base = sy + sh - (replying ? 16.0f + 15.0f * word_rows : sent[0] != '\0' ? 30.0f : 16.0f);
 		u32 ink = text, ink_head = accent;
 		if (paper_img != NULL) {   /* the mail on the game's white sheet, in dark ink */
 			C2D_DrawImageAt(paper_img->image, sx + 2, sy + 15, Z_OVERLAY + 0.02f, NULL,
@@ -5305,8 +5314,7 @@ static void draw_phone_at(int blank)
 			}
 		}
 		if (reply_var[0] != '\0' && word_count > 0 && sent[0] == '\0') {
-			draw_line("Reply with:", sx + 5, base, 0.33f, dim, tz, sw - 10);
-			float cx = sx + 5, cy = base + 13;
+			float cx = sx + 5, cy = base + 1;   /* one row of words above the hint */
 			for (int i = 0; i < word_count; ++i) {
 				float cw = phone_text_width(words[i], 0.34f) + 8;
 				if (cx + cw > sx + sw - 4) { cx = sx + 5; cy += 15; }
@@ -5322,7 +5330,7 @@ static void draw_phone_at(int blank)
 			if (sent[0] != '\0') {
 				char line[GS_STR_LEN];
 				snprintf(line, sizeof(line), "Replied: %s", sent);
-				draw_line(line, sx + 5, base + 13, 0.34f, unread, tz, sw - 10);
+				draw_line(line, sx + 5, base + 1, 0.34f, unread, tz, sw - 10);
 			}
 			draw_line(HINT("B back"), sx + 5, sy + sh - 13, 0.31f, dim, tz, sw - 10);
 		}

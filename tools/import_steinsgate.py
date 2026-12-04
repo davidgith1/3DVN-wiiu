@@ -109,9 +109,13 @@ def decode_string(d, o, breaks=False):
             while d[i] != 0:
                 i += 2 if d[i] < 0x80 else {0: 2, 0x20: 3, 0x40: 4}.get(d[i] & 0x60, 6)
             i += 1
+        elif b == 0x09 and breaks:
+            cur.append("[[")      # a mail's highlighted (reply) word starts
         elif b == 0x0A:
             ruby = True
         elif b == 0x0B:
+            if breaks and not ruby:
+                cur.append("]]")
             ruby = False
         elif b in (0x0C, 0x11, 0x12, 0x13):
             i += 2
@@ -180,6 +184,11 @@ DATE_WORK = 1430
 # mail comes in or is read) or 110 (Okabe sends one)
 MAIL_WORK = 1422
 MAIL_MACROS = (55, 56, 75, 87, 110)
+# optional mail threads: a received mail (box 2) whose highlighted words each lead to one of
+# Okabe's replies (box 3, links 1..), each reply to the next mail (its link 1). A scene's
+# checkpoint (PhoneSG 19) moves on the threads in the bit mask ScrWork[1421]; bit k is the
+# k-th thread to start (by date and time), a thread taking one step per checkpoint.
+THREAD_WORK = 1421
 DATE_YEAR = 2010
 # the plate's pieces on Steam's PHONE.DDS: the plate, its large glyphs (0-9 # * X / :, 36 apart),
 # the weekdays (SUN MON TUE on one row, WED THU FRI SAT below) and the brackets, battery, signal
@@ -229,6 +238,7 @@ class Converter:
         self.done = set()
         self.speakers = {}
         self.done_mails = set()
+        self.prelude = []   # script lines that go before the story (thread variables)
 
     def media(self, kind, eid, write):
         """copies / converts an archive entry once; returns its name (no extension) or None"""
@@ -351,7 +361,70 @@ class Converter:
         self.shown, self.cha, self.cha_dirty = {}, {}, set()
         return out
 
-    def mail(self, mid):
+    def mail_records(self):
+        self.mail(-1)
+        return self._mails[2]
+
+    def mail_checkpoint(self, mask):
+        """one step of each optional mail thread in `mask` (see THREAD_WORK)"""
+        records = self.mail_records()
+        if not hasattr(self, "threads"):
+            linked = {x for r in records for x in r[4:12] if x != 999}
+            self.roots = sorted((r[1], r[2], i) for i, r in enumerate(records)
+                                if r[0] == 2 and i not in linked)
+            self.threads = {}
+        out = []
+        for bit in range(16):
+            if not mask & (1 << bit):
+                continue
+            if bit not in self.threads:
+                taken = set(self.threads.values())
+                due = [i for d, t, i in self.roots if i not in taken and d <= getattr(self, "date", 0)]
+                if not due:
+                    continue
+                self.threads[bit] = due[0]
+                self.prelude.append(f"set mt{due[0]} = 0")
+            out += self.thread_step(self.threads[bit])
+        return out
+
+    def thread_step(self, root):
+        """the script for one step of the thread from `root`: the next mail after the reply given"""
+        records = self.mail_records()
+        var, out, seen, todo = f"mt{root}", [], set(), [root]
+        while todo:   # every received mail of the thread, and where each reply leads
+            m = todo.pop(0)
+            if m in seen or m >= len(records):
+                continue
+            seen.add(m)
+            replies = [x for x in records[m][4:12] if x != 999 and x < len(records)]
+            words = re.findall(r"\[\[(.+?)\]\]", self.mail_text(m)[2])
+            branches = []
+            for word, reply in zip(words, replies):
+                follow = [x for x in records[reply][4:12] if x != 999]
+                branches.append((word, reply, follow[0] if follow else None))
+                if follow:
+                    todo.append(follow[0])
+            if not branches:
+                continue
+            out.append(f"if {var} == {m}")
+            for j, (word, reply, follow) in enumerate(branches):
+                word = word.encode()[:31].decode(errors="ignore")   # as the phone keeps it
+                out.append(("if" if j == 0 else "elif") + f" mr{m} == {quote(word)}")
+                out += self.mail(reply, again=True)
+                if follow is not None:
+                    out += self.mail(follow, again=True)
+                out.append(f"set {var} = {follow if follow is not None else 1}")
+            out.append("end")
+            out.append("end")
+        out += [f"if {var} == 0"] + self.mail(root, again=True) + [f"set {var} = {root}", "end"]
+        return out
+
+    def mail_text(self, mid):
+        d, offs, records = self._mails
+        return tuple(decode_string(d, offs[s], breaks=True)[1].strip() if s < len(offs) else ""
+                     for s in records[mid][12:15])
+
+    def mail(self, mid, again=False):
         """a mail from _MAIL.SCX: after its last label a table of 30-byte records (box: 0 received,
         1 sent; date; time; 9 links, 999 = none; subject, contact, body string numbers)"""
         if not hasattr(self, "_mails"):
@@ -360,21 +433,26 @@ class Converter:
             self._mails = (d, string_table(d), [struct.unpack_from("<15H", d, start + 30 * i)
                                                 for i in range((end - start) // 30)])
         d, offs, records = self._mails
-        if mid >= len(records) or mid in self.done_mails:
+        if mid < 0 or mid >= len(records) or (mid in self.done_mails and not again):
             return []
         self.done_mails.add(mid)
         record = records[mid]
-        subject, contact, body = (decode_string(d, offs[s], breaks=True)[1].strip()
-                                  if s < len(offs) else "" for s in record[12:15])
+        subject, contact, body = self.mail_text(mid)
+        has_words = record[0] == 2 and "[[" in body
+        if not has_words:
+            body = body.replace("[[", "").replace("]]", "")
         if len(body.encode()) > 240:   # a long mail: in the game folder (3DVN reads "file:")
             os.makedirs(os.path.join(self.out, "mail"), exist_ok=True)
             with open(os.path.join(self.out, "mail", f"{mid}.txt"), "w", encoding="utf-8") as f:
                 f.write(body)
             body = f"file:mail/{mid}.txt"
-        if record[0] == 1:
+        if record[0] in (1, 3):   # Okabe's own (sent) mails
             contact = "To: " + contact if contact else "Sent"
         def q(text):
             return quote(text.replace("\n", "\x00")).replace("\x00", "\\n")
+        if has_words:   # the player may answer with one of the highlighted words
+            return [f"set mr{mid} = \"\"",
+                    f"phonemail {q(contact or '?')} {q(subject)} {q(body)} reply mr{mid}"]
         return [f"phonemail {q(contact or '?')} {q(subject)} {q(body)}"]
 
     def date_plate(self, value):
@@ -465,6 +543,10 @@ class Converter:
                             out.append(f"phone date {plate}")
                     if len(t) == 4 and t[:3] == ["op28", MAIL_WORK, "op14"] and isinstance(t[3], int):
                         self.mail_work = t[3]
+                    if len(t) == 4 and t[:3] == ["op28", THREAD_WORK, "op14"] and isinstance(t[3], int):
+                        self.thread_mask = t[3]
+                    if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
+                        self.date = t[3]
                     continue
                 out += self.op(d, offs, name, args)
         return out
@@ -541,6 +623,8 @@ class Converter:
             return out
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in PHONE_MACROS:
             return [PHONE_MACROS[args[1]]]
+        if name == "InstPhoneSG" and args and args[0] == 19:
+            return self.mail_checkpoint(getattr(self, "thread_mask", 0) or 0)
         if name == "InstPhoneSG" and len(args) == 3 and args[0] == 0 and args[1] == 0 and isinstance(args[2], int):
             return self.mail(args[2])   # mail flag 0 set: the mail is in the phone now
         if name in ("InstWait", "InstMwait") and isinstance(args[0], int) and args[0] >= 30:
@@ -714,6 +798,7 @@ def main():
     head = ["# STEINS;GATE, converted by tools/import_steinsgate.py from your own copy"]
     for name, cid in conv.speakers.items():
         head.append(f"character {cid} {quote(name)}")
+    head += conv.prelude
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "main.3vs"), "w", encoding="utf-8") as f:
         f.write("\n".join(head + body + ["stop", ""]))

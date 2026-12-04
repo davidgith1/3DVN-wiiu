@@ -2530,6 +2530,9 @@ static void load_game_extras(void)
 		free(text);
 	}
 	set_game_font(config.font);
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__)
+	vn_set_keyboard_mages(config.num[NUM_KEYBOARD_MAGES]);
+#endif
 	custom_textbox_available = config.images[IMG_TEXTBOX][0] != '\0'
 		&& get_picture("ui", config.images[IMG_TEXTBOX]) != NULL;
 	custom_nvl_available = config.images[IMG_NVL_TEXTBOX][0] != '\0'
@@ -4320,6 +4323,19 @@ static void draw_textbox(void)
 	text_shadow = 0;
 }
 
+
+/* The left edge of the phone's picture when it is up (TOP_W if none is drawn there). */
+static float phone_left_edge(void)
+{
+	const int *n = config.num;
+	Picture *skin = config.images[IMG_PHONE][0] != '\0' && n[NUM_PHONE_SCREEN_W] > 0 && n[NUM_PHONE_SCREEN_H] > 0
+		? get_picture("ui", config.images[IMG_PHONE]) : NULL;
+	if (skin == NULL) return (TOP_W - 172.0f) / 2.0f;
+	float k = (float)n[NUM_PHONE_SIZE] / (float)n[NUM_PHONE_SCREEN_H];
+	float centre = n[NUM_PHONE_X] > 0 ? (float)SCENE_X + (float)n[NUM_PHONE_X] : TOP_W / 2.0f;
+	return centre - ((float)n[NUM_PHONE_SCREEN_X] + (float)n[NUM_PHONE_SCREEN_W] / 2.0f) * k;
+}
+
 static void draw_textbox_contents(void)
 {
 	GameConfig defaults;
@@ -4433,6 +4449,13 @@ static void draw_textbox_contents(void)
 	float text_y = display_options.nvl ? (float)n[NUM_NVL_MARGIN_Y] + (named ? 22.0f : 0.0f)
 		: (float)(named ? n[NUM_TEXT_Y] : n[NUM_NARRATION_Y]);
 	float width = bw - text_x - right_margin;
+	if (!display_options.nvl && gs_variable_number(&state, "_phup")) {
+		/* the phone is up at the side ("phone up"): the lines wrap before it */
+		float phone_left = phone_left_edge();
+		if (phone_left > bx + text_x + 60.0f && bx + text_x + width > phone_left - 4.0f) {
+			width = phone_left - 4.0f - bx - text_x;
+		}
+	}
 	float scale = (float)n[NUM_TEXT_SIZE] / 100.0f;
 	u32 color = custom && config.has_text ? theme_text() : C2D_Color32(235, 235, 235, 255);
 	if (accumulating && nvl_page.length == 0 && waiting == PLAY_TEXT && event.type == GS_EV_SAY) {
@@ -5038,6 +5061,16 @@ static void draw_phone_shown(void)
 
 static void draw_phone_at(int blank)
 {
+	{   /* the status plate ("phone date IMG"): top left while the phone is up, fading with it */
+		const char *date = gs_variable_text(&state, "_phdate");
+		Picture *plate = date != NULL && date[0] ? get_picture("ui", date) : NULL;
+		if (plate != NULL) {
+			C2D_ImageTint tint;
+			C2D_AlphaImageTint(&tint, phone_anim);
+			C2D_DrawImageAt(plate->image, (float)SCENE_X + (float)config.num[NUM_PHONE_DATE_X],
+				(float)config.num[NUM_PHONE_DATE_Y], Z_OVERLAY, &tint, 1.0f, 1.0f);
+		}
+	}
 	const u32 frame = C2D_Color32(34, 36, 42, 255), edge = C2D_Color32(70, 74, 84, 255);
 	const u32 screen = C2D_Color32(14, 20, 26, 255), bar = C2D_Color32(28, 44, 56, 255);
 	const u32 text = C2D_Color32(225, 232, 236, 255), dim = C2D_Color32(140, 156, 165, 255);
@@ -10130,6 +10163,25 @@ static void handle_play_input(u32 down, u32 held, float dt)
 		fast_forward = 0;
 		return;
 	}
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__)
+	{   /* PC function keys (the MAGES. games' own): F1 help (the guide), F4 TIPS (the glossary),
+		   F5 load, F6 save, F9 options, F10 back to the title (asked first), F12 a screenshot */
+		int fkey = vn_take_fkey();
+		if (fkey == 12) {
+			vn_screenshot();
+		} else if (fkey == 100 && panel == PANEL_NONE) {
+			reader_skip = !reader_skip;   /* E: skip mode on / off */
+		} else if (fkey != 0 && panel == PANEL_NONE && !extras_mode) {
+			Panel open = fkey == 1 && guide_file[0] ? PANEL_GUIDE : fkey == 4 && glossary.count > 0 ? PANEL_GLOSSARY
+				: fkey == 5 ? PANEL_LOAD : fkey == 6 ? PANEL_SAVE : fkey == 9 ? PANEL_OPTIONS
+				: fkey == 10 ? PANEL_QUIT : PANEL_NONE;
+			if (open != PANEL_NONE) {
+				open_panel(open);
+				return;
+			}
+		}
+	}
+#endif
 	if ((down & KEY_DRIGHT) && panel == PANEL_NONE && phone_mail_count() > 0
 		&& (waiting == PLAY_TEXT || waiting == PLAY_MENU)) {
 		phone_open(PHONE_LIST, 0);   /* the player looks at the phone */

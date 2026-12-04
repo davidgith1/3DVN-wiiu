@@ -463,7 +463,11 @@ blocks. Words are separated by spaces; text containing spaces goes in
     phone up / phone down
   Shows the phone without input (its screen dark, e.g. during a call in the
   story) or puts it away; the story goes on at once. The phone slides up and
-  down; a save remembers whether it is up.
+  down; a save remembers whether it is up. While it is up at the side, the
+  lines wrap before it.
+    phone date IMG
+  The phone's status plate (e.g. the date): ui/IMG, shown in the top-left
+  corner while the phone is up (game.3vc phone_date_x / phone_date_y place it).
   The player can open the phone any time a line or a choice is shown: D-pad
   right (P or the right arrow on a PC keyboard). A badge in the top-left corner
   counts unread mails. In the inbox: up/down choose, A reads, B closes; reading
@@ -483,6 +487,14 @@ blocks. Words are separated by spaces; text containing spaces goes in
   the phone away. Where it is: phone_x (its screen's centre on the 400-wide
   scene; 0 = the middle), phone_y (the screen's top) and phone_size (the
   screen's height, 80-220; default 200).
+
+  PC keys (every game): Ctrl held skips, Insert or F2 opens the backlog, Delete
+  or F3 switches auto on and off, F1 the guide, F4 the glossary (TIPS), F5
+  load, F6 save, F9 options, F10 back to the title (asked first), F11 full
+  screen, F12 a screenshot (into shots/). game.3vc keyboard_mages 1 uses the
+  MAGES. games' own keys too: Tab opens the menu, Shift hides the text, Z or C
+  the phone, E switches skip on and off (Z, Tab and Shift then no longer
+  advance, skip or quit).
 
 6.11 Complete example
     character mira "Mira" #e87890

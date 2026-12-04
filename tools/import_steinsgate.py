@@ -15,6 +15,7 @@ dialogue box with a free font like its own (Noto Sans). Blocks are put in story 
 their string numbers (the scripts run them as threads). Needs Pillow.
 """
 import argparse
+import datetime
 import io
 import os
 import re
@@ -137,6 +138,44 @@ def decode_at(d, i):
     return key, args, r.i
 
 
+def expr_tokens(d, i):
+    """an expression's tokens: numbers, and operators as 'opNN' (0x28 ScrWork[], 0x14 =)"""
+    out = []
+    while d[i] != 0:
+        b = d[i]
+        if b < 0x80:
+            out.append(f"op{b:02x}")
+            i += 2
+            continue
+        t = b & 0x60
+        if t == 0:
+            v, k = b & 0x1F, 2
+        elif t == 0x20:
+            v, k = ((b & 0x1F) << 8) + d[i + 1], 3
+        elif t == 0x40:
+            v, k = ((b & 0x1F) << 16) + (d[i + 2] << 8) + d[i + 1], 4
+        else:
+            v, k = struct.unpack("<i", d[i + 1:i + 5])[0], 6
+        out.append(v)
+        i += k
+    return out
+
+
+# the story's date (ScrWork[1430] = month * 100 + day, as 728), shown on the phone's status
+# plate; the story is set in 2010
+DATE_WORK = 1430
+DATE_YEAR = 2010
+# the plate's pieces on Steam's PHONE.DDS: the plate, its large glyphs (0-9 # * X / :, 36 apart),
+# the weekdays (SUN MON TUE on one row, WED THU FRI SAT below) and the brackets, battery, signal
+PLATE = (580, 1120, 941, 1211)
+BIG_X, BIG_Y, BIG_W, BIG_H = 505, 1367, 28, 44
+DAYS = {"SUN": (506, 1237), "MON": (582, 1237), "TUE": (659, 1237), "WED": (429, 1264),
+        "THU": (506, 1264), "FRI": (583, 1264), "SAT": (659, 1264)}
+DAY_W, DAY_H = 52, 26
+OPEN_BRACKET, CLOSE_BRACKET = (418, 1237, 427, 1263), (483, 1237, 492, 1263)
+BATTERY, SIGNAL = (456, 1213, 493, 1235), (498, 1213, 530, 1235)
+
+
 def blocks(d):
     """(label index, [(address, opcode, name, args)]) per code block; data after an End is left"""
     labels = labels_of(d)
@@ -245,6 +284,44 @@ class Converter:
                 image.save(os.path.join(self.out, folder, base + suffix + ".png"))
         return base
 
+    def date_plate(self, value):
+        """the phone's status plate for a date (728: 7/28 (WED)), from the game's own pieces"""
+        month, day = divmod(value, 100)
+        try:
+            weekday = datetime.date(DATE_YEAR, month, day).strftime("%a").upper()
+        except ValueError:
+            return None
+        base = f"date_{value:04d}"
+        if base in self.done:
+            return base
+        self.done.add(base)
+        from PIL import Image
+        if not hasattr(self, "_phone_sheet"):
+            system = Mpk(os.path.join(self.steam, "system.mpk"))
+            self._phone_sheet = Image.open(io.BytesIO(system.read(system.by_name["PHONE.DDS"]))).convert("RGBA")
+        sheet = self._phone_sheet
+        plate = sheet.crop(PLATE)
+        def put(box, x, y):
+            plate.alpha_composite(sheet.crop(box), (x, y))
+        put(BATTERY, 263, 13)
+        put(SIGNAL, 305, 13)
+        x = 52
+        for ch in f"{month}/{day}":
+            i = "0123456789#*X/:".index(ch)
+            put((BIG_X + 36 * i, BIG_Y, BIG_X + 36 * i + BIG_W, BIG_Y + BIG_H), x, 33)
+            x += 36
+        put(OPEN_BRACKET, 207, 56)
+        dx, dy = DAYS[weekday]
+        put((dx, dy, dx + DAY_W, dy + DAY_H), 218, 56)
+        put(CLOSE_BRACKET, 272, 56)
+        hd, sd = os.path.join(self.out, "hd", "ui"), os.path.join(self.out, "ui")
+        os.makedirs(hd, exist_ok=True)
+        os.makedirs(sd, exist_ok=True)
+        plate.save(os.path.join(hd, base + ".png"))
+        plate.resize((plate.width * 400 // 1920, plate.height * 400 // 1920), Image.LANCZOS).save(
+            os.path.join(sd, base + ".png"))
+        return base
+
     def stop_channel(self, channel):
         if channel not in self.loops:
             return []                     # a one-shot: it ends by itself
@@ -284,7 +361,14 @@ class Converter:
                 pending.append((k, ops))
         out = [f"# {scene}"]
         for _, k, ops in sorted(parts):
-            for _, key, name, args in ops:
+            for at, key, name, args in ops:
+                if name == "expr":
+                    t = expr_tokens(d, at + 1)
+                    if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
+                        plate = self.date_plate(t[3])
+                        if plate:
+                            out.append(f"phone date {plate}")
+                    continue
                 out += self.op(d, offs, name, args)
         return out
 
@@ -461,9 +545,12 @@ phone_screen_x 24
 phone_screen_y 61
 phone_screen_w 219
 phone_screen_h 272
-phone_x 336
-phone_y 30
-phone_size 150
+phone_x 335
+phone_y 38
+phone_size 118
+phone_date_x 9
+phone_date_y 14
+keyboard_mages 1
 """
 
 

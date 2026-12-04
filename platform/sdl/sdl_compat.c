@@ -1,4 +1,5 @@
 /* SDL2 implementation of the 3DS API subset in sdl_compat.h. See that file for the model. */
+#include <time.h>
 #include "sdl_compat.h"
 
 #include <SDL.h>
@@ -1997,6 +1998,28 @@ void vn_wiiu_exit_to_menu(void)
 }
 #endif
 
+/* Keyboard layouts and function keys (PC) */
+static int keyboard_mages;   /* the MAGES. games' layout (game.3vc keyboard_mages 1) */
+static int fkey_pending;     /* F1, F4, F5, F6, F9, F10, F12 pressed, for main.c */
+static char shot_request[48];
+
+void vn_set_keyboard_mages(int on) { keyboard_mages = on; }
+
+int vn_take_fkey(void)
+{
+	int key = fkey_pending;
+	fkey_pending = 0;
+	return key;
+}
+
+/* F12: a screenshot of the window into <root>/shots (or VN_SHOTS) on the next frame */
+void vn_screenshot(void)
+{
+	time_t now = time(NULL);
+	strftime(shot_request, sizeof(shot_request), "shot-%Y%m%d-%H%M%S", localtime(&now));
+	pending_shot = shot_request;
+}
+
 int vn_desktop_mode(void)
 {
 	return desktop;
@@ -2221,6 +2244,14 @@ bool aptMainLoop(void)
 	}
 #endif
 	while (SDL_PollEvent(&e)) {
+		if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+			static const SDL_Keycode fkeys[] = {SDLK_F1, SDLK_F4, SDLK_F5, SDLK_F6, SDLK_F9, SDLK_F10, SDLK_F12};
+			static const int numbers[] = {1, 4, 5, 6, 9, 10, 12};
+			for (size_t f = 0; f < sizeof(fkeys) / sizeof(fkeys[0]); ++f) {
+				if (e.key.keysym.sym == fkeys[f]) fkey_pending = numbers[f];
+			}
+			if (keyboard_mages && e.key.keysym.sym == SDLK_e) fkey_pending = 100;   /* skip mode */
+		}
 		if (e.type == SDL_QUIT) running = 0;
 		if (e.type == SDL_RENDER_TARGETS_RESET || e.type == SDL_RENDER_DEVICE_RESET) ++sharp_generation;
 		/* Wii U HOME (and phones): the app goes to the background */
@@ -2288,8 +2319,16 @@ static u32 read_keys(void)
 	   Esc = START, Shift = SELECT, arrows = D-pad. */
 	/* SELECT, MENU, AUDIOPLAY, AUDIOFASTFORWARD, AUDIOREWIND: an Android TV remote (Shield)
 	   or a media keyboard: its centre button, Menu, play/pause (auto), fast-forward, rewind */
-	if (k[SDL_SCANCODE_Z] || k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_SPACE] || k[SDL_SCANCODE_SELECT]
-		|| k[SDL_SCANCODE_KP_ENTER]) keys |= KEY_A;
+	if ((k[SDL_SCANCODE_Z] && !keyboard_mages) || k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_SPACE]
+		|| k[SDL_SCANCODE_SELECT] || k[SDL_SCANCODE_KP_ENTER]) keys |= KEY_A;
+	/* every game: Ctrl held = skip, Insert / F2 = backlog, Delete / F3 = auto (as in the MAGES.
+	   games; these keys were free) */
+	if (k[SDL_SCANCODE_LCTRL] || k[SDL_SCANCODE_RCTRL]) keys |= KEY_R;
+	if (k[SDL_SCANCODE_INSERT] || k[SDL_SCANCODE_F2]) keys |= KEY_L;
+	if (k[SDL_SCANCODE_DELETE] || k[SDL_SCANCODE_F3]) keys |= KEY_Y;
+	/* keyboard_mages (STEINS;GATE's own keys): Tab = the menu, Shift = hide the text, Z / C =
+	   the phone; elsewhere Tab skips, Shift quits, Z advances */
+	if (keyboard_mages && (k[SDL_SCANCODE_Z] || k[SDL_SCANCODE_C])) keys |= KEY_DRIGHT;
 	if (k[SDL_SCANCODE_MENU] || k[SDL_SCANCODE_APPLICATION]) keys |= KEY_X;
 	if (k[SDL_SCANCODE_AUDIOPLAY]) keys |= KEY_Y;
 	if (k[SDL_SCANCODE_AUDIOFASTFORWARD]) keys |= KEY_R;
@@ -2298,7 +2337,8 @@ static u32 read_keys(void)
 	if (k[SDL_SCANCODE_S]) keys |= KEY_X;
 	if (k[SDL_SCANCODE_A]) keys |= KEY_Y;
 	if (k[SDL_SCANCODE_Q]) keys |= KEY_L;
-	if (k[SDL_SCANCODE_W] || k[SDL_SCANCODE_TAB]) keys |= KEY_R;
+	if (k[SDL_SCANCODE_W] || (k[SDL_SCANCODE_TAB] && !keyboard_mages)) keys |= KEY_R;
+	if (k[SDL_SCANCODE_TAB] && keyboard_mages) keys |= KEY_X;
 	/* Esc: START (exit) in the two-screen layout; in desktop mode menu / back instead, and the
 	   window's close button (or the game list's Exit) quits */
 	{   /* Esc: the menu (desktop, nothing open), back (a panel open), or START. Decided when it
@@ -2309,7 +2349,7 @@ static u32 read_keys(void)
 		else if (esc_means == 0) esc_means = desktop ? (overlay_visible ? KEY_B : KEY_X) : KEY_START;
 		keys |= esc_means;
 	}
-	if (k[SDL_SCANCODE_LSHIFT] || k[SDL_SCANCODE_RSHIFT]) keys |= KEY_SELECT;
+	if (k[SDL_SCANCODE_LSHIFT] || k[SDL_SCANCODE_RSHIFT]) keys |= keyboard_mages ? KEY_B : KEY_SELECT;
 	if (k[SDL_SCANCODE_UP]) keys |= KEY_DUP;
 	if (k[SDL_SCANCODE_DOWN]) keys |= KEY_DDOWN;
 	if (k[SDL_SCANCODE_LEFT]) keys |= KEY_DLEFT;

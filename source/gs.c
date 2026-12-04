@@ -1132,7 +1132,14 @@ static int compile_line(Compiler *compiler, const char *line)
 			program->code[index].a = dup_string(tokens[1].text);
 			return 0;
 		}
-		if (count != 1) return fail(compiler, "usage: phone [up|down]%s", "");
+		if (count == 3 && is_word(&tokens[1], "date")) {   /* phone date IMG: its status plate */
+			int index = emit(compiler, OP_PHONE);
+			if (index < 0) return -1;
+			program->code[index].a = dup_string("date");
+			program->code[index].b = dup_string(tokens[2].text);
+			return 0;
+		}
+		if (count != 1) return fail(compiler, "usage: phone [up|down|date IMG]%s", "");
 		return emit(compiler, OP_PHONE) < 0 ? -1 : 0;
 	}
 
@@ -1803,6 +1810,13 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 			return;
 		}
 		case OP_PHONE:
+			if (instr->a != NULL && instr->b != NULL) {   /* date: the plate's picture, in _phdate */
+				if (!gs_variable_set_text(state, "_phdate", instr->b)) {
+					runtime_error(event, instr->line, "too many variables");
+					return;
+				}
+				break;
+			}
 			if (instr->a != NULL) {   /* up / down: kept in _phup, so a save shows it again */
 				if (!gs_variable_set_number(state, "_phup", instr->a[0] == 'u')) {
 					runtime_error(event, instr->line, "too many variables");

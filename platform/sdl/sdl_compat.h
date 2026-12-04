@@ -36,6 +36,11 @@ typedef void (*ThreadFunc)(void *);
    one resizable window with the top screen; the bottom (touch) screen appears as an overlay
    only when main.c says it's needed (menus, choices, title, game list). */
 int vn_desktop_mode(void);
+/* PC keyboard: the MAGES. games' layout on (1) or off; a function key pressed since the last
+   call (1, 4, 5, 6, 9, 10, 12; 0 = none); a screenshot of the window on the next frame. */
+void vn_set_keyboard_mages(int on);
+int vn_take_fkey(void);
+void vn_screenshot(void);
 /* PC: hide the windows (1) while another program runs, or show and raise them again (0). */
 void vn_hide_windows(int hidden);
 /* Desktop mode: whether the lower screen shows as an overlay (1); 2 = no overlay, but a

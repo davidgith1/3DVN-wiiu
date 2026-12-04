@@ -383,9 +383,17 @@ def write_theme(out, steam, patch, font=None):
     save(plate, "namebox.png")
     # the phone: the open flip phone on Steam's PHONE.DDS (body x 7-557, y 26-1080; its screen
     # x 55-492, y 148-691), halved in ui/ (images there stay within 1024 pixels)
-    phone = Image.open(io.BytesIO(entry("PHONE.DDS"))).convert("RGBA").crop((7, 26, 558, 1081))
-    phone.save(os.path.join(hd_ui, "phone.png"))
-    phone.resize((phone.width // 2, phone.height // 2), Image.LANCZOS).save(os.path.join(ui, "phone.png"))
+    sheet = Image.open(io.BytesIO(entry("PHONE.DDS"))).convert("RGBA")
+    pieces = {"phone": (7, 26, 558, 1081),           # the open flip phone
+              "phone_bar": (2656, 0, 3072, 44),      # the screen's status bar (signal, battery)
+              "phone_bg": (2656, 280, 3072, 760),    # the screen's wallpaper
+              "phone_title": (2656, 760, 3072, 830), # the mail screen's title strip
+              "phone_paper": (2656, 830, 3072, 1056)}  # the white sheet a mail is read on
+    for name, box in pieces.items():
+        piece = sheet.crop(box)
+        piece.save(os.path.join(hd_ui, name + ".png"))
+        piece.resize((max(1, piece.width // 2), max(1, piece.height // 2)), Image.LANCZOS).save(
+            os.path.join(ui, name + ".png"))
     return copy_font(out, font)
 
 
@@ -406,6 +414,10 @@ namebox_x 34
 namebox_y 15
 text_shadow 1
 phone_img phone
+phone_bar_img phone_bar
+phone_bg_img phone_bg
+phone_title_img phone_title
+phone_paper_img phone_paper
 phone_screen_x 24
 phone_screen_y 61
 phone_screen_w 219

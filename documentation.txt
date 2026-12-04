@@ -467,7 +467,11 @@ blocks. Words are separated by spaces; text containing spaces goes in
   bigger hd/ui/NAME.png on PC and Wii U) and phone_screen_x / _y / _w / _h, where
   its screen is in that picture (pixels of ui/NAME.png). The phone is scaled so
   its screen is 200 high, near the top; the rest of it may go off the bottom.
-  Without phone_img a plain phone is drawn.
+  Its screen's own graphics, all optional: phone_bar_img (a status bar across the
+  top), phone_bg_img (the wallpaper), phone_title_img (the inbox's title strip)
+  and phone_paper_img (a light sheet a mail is read on, in dark ink).
+  Without phone_img a plain phone is drawn. Right (P) again, B, Start or Esc puts
+  the phone away.
 
 6.11 Complete example
     character mira "Mira" #e87890

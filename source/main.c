@@ -4987,10 +4987,10 @@ static void draw_phone(void)
 		float k = 200.0f / (float)n[NUM_PHONE_SCREEN_H];
 		float px = (TOP_W - (float)skin->width * k) / 2.0f + shake, py = 22.0f - (float)n[NUM_PHONE_SCREEN_Y] * k;
 		C2D_DrawImageAt(skin->image, px, py, Z_OVERLAY, NULL, k, k);
-		sx = px + (float)n[NUM_PHONE_SCREEN_X] * k;
-		sy = 22.0f;
-		sw = (float)n[NUM_PHONE_SCREEN_W] * k;
-		sh = 200.0f;
+		sx = px + (float)n[NUM_PHONE_SCREEN_X] * k + 1.0f;   /* inside the screen's own edge */
+		sy = 23.0f;
+		sw = (float)n[NUM_PHONE_SCREEN_W] * k - 2.0f;
+		sh = 198.0f;
 	} else {
 		const float w = 172.0f, h = 234.0f, x = (TOP_W - w) / 2.0f + shake, y = 3.0f;
 		rect(x - 1, y - 1, w + 2, h + 2, edge, Z_OVERLAY - 0.01f);
@@ -5002,8 +5002,33 @@ static void draw_phone(void)
 		sw = w - 14;
 		sh = h - 34;
 	}
-	rect(sx, sy, sw, sh, screen, Z_OVERLAY + 0.01f);
-	rect(sx, sy, sw, 14, bar, Z_OVERLAY + 0.02f);
+	/* the game's own screen graphics, when it has them: a status bar, a wallpaper, the inbox's
+	   title strip and a sheet for reading mail (phone_bar_img, _bg_img, _title_img, _paper_img) */
+	Picture *bar_img = skin && config.images[IMG_PHONE_BAR][0] ? get_picture("ui", config.images[IMG_PHONE_BAR]) : NULL;
+	Picture *bg_img = skin && config.images[IMG_PHONE_BG][0] ? get_picture("ui", config.images[IMG_PHONE_BG]) : NULL;
+	Picture *title_img = skin && config.images[IMG_PHONE_TITLE][0] ? get_picture("ui", config.images[IMG_PHONE_TITLE]) : NULL;
+	Picture *paper_img = skin && config.images[IMG_PHONE_PAPER][0] ? get_picture("ui", config.images[IMG_PHONE_PAPER]) : NULL;
+	if (bar_img != NULL) {
+		float hb = sw * (float)bar_img->height / (float)bar_img->width;
+		C2D_DrawImageAt(bar_img->image, sx, sy, Z_OVERLAY + 0.02f, NULL, sw / (float)bar_img->width,
+			hb / (float)bar_img->height);
+		sy += hb;
+		sh -= hb;
+	}
+	if (bg_img != NULL) {
+		C2D_DrawImageAt(bg_img->image, sx, sy, Z_OVERLAY + 0.01f, NULL, sw / (float)bg_img->width,
+			sh / (float)bg_img->height);
+	} else {
+		rect(sx, sy, sw, sh, screen, Z_OVERLAY + 0.01f);
+	}
+	float head = 14.0f;   /* the header's height (the inbox's title strip may be taller) */
+	if (title_img != NULL && phone_mode == PHONE_LIST) {
+		head = sw * (float)title_img->height / (float)title_img->width;
+		C2D_DrawImageAt(title_img->image, sx, sy, Z_OVERLAY + 0.02f, NULL, sw / (float)title_img->width,
+			head / (float)title_img->height);
+	} else if (bg_img == NULL || phone_mode != PHONE_LIST) {
+		rect(sx, sy, sw, 14, bar, Z_OVERLAY + 0.02f);
+	}
 	const float tz = Z_OVERLAY_TEXT;
 	int count = phone_mail_count();
 
@@ -5050,13 +5075,20 @@ static void draw_phone(void)
 		int word_count = phone_parse_body(phone_field(k, 'b'), plain, sizeof(plain), words);
 		const char *reply_var = phone_field(k, 'v'), *sent = phone_field(k, 'a');
 		draw_line("Mail", sx + 4, sy + 1, 0.36f, dim, tz, sw - 8);
+		float base = sy + sh - 58;
+		u32 ink = text, ink_head = accent;
+		if (paper_img != NULL) {   /* the mail on the game's white sheet, in dark ink */
+			C2D_DrawImageAt(paper_img->image, sx + 2, sy + 15, Z_OVERLAY + 0.02f, NULL,
+				(sw - 4) / (float)paper_img->width, (base - sy - 18) / (float)paper_img->height);
+			ink = C2D_Color32(30, 30, 40, 255);
+			ink_head = C2D_Color32(30, 70, 150, 255);
+		}
 		char header[GS_STR_LEN + 8];
 		snprintf(header, sizeof(header), "From: %s", phone_field(k, 'f'));
-		draw_line(header, sx + 5, sy + 17, 0.37f, accent, tz, sw - 10);
-		draw_line(phone_field(k, 's'), sx + 5, sy + 31, 0.37f, text, tz, sw - 10);
-		rect(sx + 4, sy + 45, sw - 8, 1, C2D_Color32(60, 80, 92, 255), tz);
-		draw_wrapped(plain, sx + 5, sy + 49, sw - 10, 0.34f, text, tz);
-		float base = sy + sh - 58;
+		draw_line(header, sx + 7, sy + 18, 0.37f, ink_head, tz, sw - 14);
+		draw_line(phone_field(k, 's'), sx + 7, sy + 31, 0.37f, ink, tz, sw - 14);
+		rect(sx + 6, sy + 45, sw - 12, 1, paper_img ? C2D_Color32(170, 170, 180, 255) : C2D_Color32(60, 80, 92, 255), tz);
+		draw_wrapped(plain, sx + 7, sy + 49, sw - 14, 0.34f, ink, tz);
 		if (reply_var[0] != '\0' && word_count > 0 && sent[0] == '\0') {
 			draw_line("Reply with:", sx + 5, base, 0.33f, dim, tz, sw - 10);
 			float cx = sx + 5, cy = base + 13;
@@ -5089,15 +5121,20 @@ static void draw_phone(void)
 	}
 	char title[32];
 	int unread_count = phone_unread();
-	snprintf(title, sizeof(title), unread_count ? "Inbox (%d new)" : "Inbox", unread_count);
-	draw_line(title, sx + 4, sy + 1, 0.36f, text, tz, sw - 8);
+	if (title_img != NULL) {   /* the strip is the title: the count goes small, at its right */
+		snprintf(title, sizeof(title), unread_count ? "%d new" : "", unread_count);
+		draw_line(title, sx + sw - 4 - phone_text_width(title, 0.34f), sy + head - 12, 0.34f, text, tz, sw - 8);
+	} else {
+		snprintf(title, sizeof(title), unread_count ? "Inbox (%d new)" : "Inbox", unread_count);
+		draw_line(title, sx + 4, sy + 1, 0.36f, text, tz, sw - 8);
+	}
 	if (count == 0) {
 		draw_line("No mail", sx + 50, sy + 80, 0.42f, dim, tz, sw - 20);
 	}
-	const int visible = 5;
+	const int visible = (int)((sh - head - 18.0f) / 33.0f);
 	int at = count - 1 - phone_cursor;   /* the cursor's row, newest mail at the top */
 	int scroll = at >= visible ? at - visible + 1 : 0;
-	float row_y = sy + 17;
+	float row_y = sy + head + 3;
 	for (int row = 0; row < visible; ++row) {
 		int index = count - 1 - (scroll + row);   /* 0-based mail index */
 		if (index < 0) break;
@@ -5105,7 +5142,12 @@ static void draw_phone(void)
 		char name[GS_NAME_LEN];
 		snprintf(name, sizeof(name), "_ph%dr", k);
 		int is_new = gs_variable_number(&state, name) == 0;
-		if (index == phone_cursor) rect(sx + 2, row_y - 1, sw - 4, 31, C2D_Color32(36, 62, 80, 255), tz - 0.005f);
+		if (index == phone_cursor) {
+			rect(sx + 2, row_y - 1, sw - 4, 31, bg_img != NULL ? C2D_Color32(70, 110, 190, 200)
+				: C2D_Color32(36, 62, 80, 255), tz - 0.005f);
+		} else if (bg_img != NULL) {
+			rect(sx + 2, row_y - 1, sw - 4, 31, C2D_Color32(10, 20, 50, 140), tz - 0.006f);
+		}
 		if (is_new) rect(sx + 5, row_y + 5, 5, 5, unread, tz);
 		draw_line(phone_field(k, 'f'), sx + 14, row_y + 1, 0.37f, is_new ? text : dim, tz, sw - 20);
 		draw_line(phone_field(k, 's'), sx + 14, row_y + 14, 0.33f, dim, tz, sw - 20);
@@ -9945,7 +9987,9 @@ static void phone_input(u32 down, float dt)
 		int word_count = phone_parse_body(phone_field(phone_reading, 'b'), plain, sizeof(plain), words);
 		const char *reply_var = phone_field(phone_reading, 'v');
 		int can_reply = reply_var[0] != '\0' && word_count > 0 && phone_field(phone_reading, 'a')[0] == '\0';
-		if (down & KEY_B) {
+		if (down & (KEY_B | KEY_START | KEY_SELECT)) {
+			phone_mode = PHONE_LIST;
+		} else if (!can_reply && (down & (KEY_DLEFT | KEY_DRIGHT))) {
 			phone_mode = PHONE_LIST;
 		} else if (can_reply && (down & KEY_DRIGHT)) {
 			phone_word = (phone_word + 1) % word_count;
@@ -9974,7 +10018,7 @@ static void phone_input(u32 down, float dt)
 		if (down & KEY_DDOWN) phone_cursor = phone_cursor > 0 ? phone_cursor - 1 : 0;
 		if (phone_cursor >= count) phone_cursor = count - 1;
 	}
-	if (down & KEY_B) {
+	if (down & (KEY_B | KEY_START | KEY_SELECT | KEY_DLEFT | KEY_DRIGHT)) {   /* right / P again: put it away */
 		phone_close();
 	} else if ((down & KEY_A) && count > 0) {
 		phone_reading = phone_cursor + 1;

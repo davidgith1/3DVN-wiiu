@@ -162,6 +162,7 @@ class Converter:
         self.official = Mpk(os.path.join(steam, "script.mpk"))
         self.arc = {n: Mpk(os.path.join(steam, n + ".mpk")) for n in ("bg", "bgm", "se", "voice", "chara")}
         self.shown = {}      # character slot -> sprite name
+        self.loops = {}      # sound channel -> a looping sound playing on it
         self.done = set()
         self.speakers = {}
 
@@ -228,6 +229,12 @@ class Converter:
             image.save(os.path.join(self.out, folder, base + ".png"))
         return base
 
+    def stop_channel(self, channel):
+        if channel not in self.loops:
+            return []                     # a one-shot: it ends by itself
+        del self.loops[channel]
+        return ["sfx stop"] + [f"sfx se/{se} loop" for se in self.loops.values()]
+
     def write_audio(self, folder):
         def write(base, data):
             path = os.path.join(self.out, "audio", folder, base + ".ogg")
@@ -285,11 +292,18 @@ class Converter:
                 lines.append(quote(text))
             return lines
         if name == "InstBGload" and len(args) >= 2 and isinstance(args[1], int):
+            # the game loads pictures into several buffers (1, 2, 4, 8 ...) and shows one: buffer 1
+            # is the scene; on the others only event pictures (EV_...) are shown here, not the
+            # effect layers (IBG...) and pictures loaded ahead for a later swap
+            layer, picture = args[0], args[1]
+            entry = self.arc["bg"].name(picture) if picture >= 0 else None
+            if layer != 1 and not (entry and entry.upper().startswith("EV_")):
+                return []
             out = ["hide * fade 0.3"] if self.shown else []    # a new scene: the figures go
             self.shown = {}
-            if args[1] < 0:
+            if picture < 0:
                 return out + ["bg black fade 0.4"]
-            bg = self.media("bg", args[1], self.write_bg)
+            bg = self.media("bg", picture, self.write_bg)
             return out + ([f"bg {bg} fade 0.4"] if bg else [])
         if name == "InstCHAload" and len(args) >= 3 and isinstance(args[2], int):
             sprite = self.sprite(args[2])
@@ -309,9 +323,16 @@ class Converter:
         if name == "InstSEplayMO6" and len(args) == 4 and isinstance(args[2], int):
             se = self.media("se", args[2], self.write_audio("se"))
             loop = isinstance(args[3], int) and args[3] != 0
+            channel = args[0]
+            if se and loop:
+                self.loops[channel] = se
+            elif channel in self.loops:   # a one-shot on a loop's channel replaces the loop
+                return self.stop_channel(channel) + ([f"sfx se/{se}"] if se else [])
             return [f"sfx se/{se}" + (" loop" if loop else "")] if se else []
-        if name == "InstSEstop":
-            return ["sfx stop"]
+        if name == "InstSEstop" and isinstance(args[0], int):
+            # per channel in the game; 3DVN's "sfx stop" stops all: only a loop's own channel
+            # stopping stops it (and the other channels' loops start again)
+            return self.stop_channel(args[0])
         if name in ("InstWait", "InstMwait") and isinstance(args[0], int) and args[0] >= 30:
             return [f"wait {args[0] / 60:.2f}"]
         return []
@@ -375,12 +396,9 @@ def write_theme(out, steam, patch, font=None):
     sheet = Image.open(io.BytesIO(entry("DATA01.DDS"))).convert("RGBA")
     # positions: Impacto's STEINS;GATE (PS3) profile, x1.5 for the Steam sheet
     save(sheet.crop((1150, 1209, 1150 + 1920, 1209 + 324)), "textbox.png")
-    left = sheet.crop((1152, 1180, 1152 + 293, 1180 + 17))
-    right = sheet.crop((1446, 1180, 1446 + 300, 1180 + 17))
-    plate = Image.new("RGBA", (left.width + right.width, 17))
-    plate.paste(left, (0, 0))
-    plate.paste(right, (left.width, 0))
-    save(plate, "namebox.png")
+    # the name plate: two halves, drawn either side of the speaker's name (name_center)
+    save(sheet.crop((1152, 1180, 1152 + 293, 1180 + 17)), "namebox.png")
+    save(sheet.crop((1446, 1180, 1446 + 300, 1180 + 17)), "namebox_right.png")
     # the phone: the open flip phone on Steam's PHONE.DDS (body x 7-557, y 26-1080; its screen
     # x 55-492, y 148-691), halved in ui/ (images there stay within 1024 pixels)
     sheet = Image.open(io.BytesIO(entry("PHONE.DDS"))).convert("RGBA")
@@ -403,15 +421,16 @@ textbox_x 0
 textbox_y 168
 textbox_w 400
 textbox_h 72
-text_x 40
-text_y 22
-narration_y 22
-text_size 50
-name_x 40
-name_y 3
-name_size 48
-namebox_x 34
-namebox_y 15
+namebox_right_img namebox_right
+text_x 46
+text_y 9
+narration_y 9
+text_size 52
+name_center 1
+name_x 0
+name_y 57
+name_size 46
+namebox_y 62
 text_shadow 1
 phone_img phone
 phone_bar_img phone_bar

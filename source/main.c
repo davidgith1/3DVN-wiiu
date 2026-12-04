@@ -4359,12 +4359,27 @@ static void draw_textbox_contents(void)
 	}
 	if (named) {
 		Picture *plate = custom && !display_options.nvl ? ui_image(IMG_NAMEBOX) : NULL;
+		Picture *plate_right = custom && !display_options.nvl && config.images[IMG_NAMEBOX_RIGHT][0]
+			? ui_image(IMG_NAMEBOX_RIGHT) : NULL;
+		float name_x = display_options.nvl ? (float)n[NUM_NVL_MARGIN_X] : fmaxf((float)n[NUM_NAME_X], face_inset);
+		if (!display_options.nvl && custom && n[NUM_NAME_CENTER]) {
+			/* the name centred in the box (name_x moves it), a plate's two halves either side */
+			float previous = swap_measure_scale((float)n[NUM_NAME_SIZE] / 100.0f);
+			float name_w = measure_text(speaker, strlen(speaker), NULL);
+			swap_measure_scale(previous);
+			name_x = bw / 2.0f + (float)n[NUM_NAME_X] - name_w / 2.0f;
+			if (plate != NULL && plate_right != NULL) {
+				float py = by + (float)n[NUM_NAMEBOX_Y];
+				C2D_DrawImageAt(plate->image, bx + name_x - 4.0f - (float)plate->width, py, Z_BOX + 0.02f, NULL, 1.0f, 1.0f);
+				C2D_DrawImageAt(plate_right->image, bx + name_x + name_w + 4.0f, py, Z_BOX + 0.02f, NULL, 1.0f, 1.0f);
+				plate = NULL;
+			}
+		}
 		if (plate != NULL) {
 			C2D_DrawImageAt(plate->image, bx + (float)n[NUM_NAMEBOX_X], by + (float)n[NUM_NAMEBOX_Y],
 				Z_BOX + 0.02f, NULL, 1.0f, 1.0f);
 		}
-		draw_line(speaker, bx + (display_options.nvl ? (float)n[NUM_NVL_MARGIN_X]
-			: fmaxf((float)n[NUM_NAME_X], face_inset)),
+		draw_line(speaker, bx + name_x,
 			by + (display_options.nvl ? (float)n[NUM_NVL_MARGIN_Y] - 2.0f : (float)n[NUM_NAME_Y]),
 			(float)n[NUM_NAME_SIZE] / 100.0f,
 			speaker_color_value != 0 || custom ? speaker_color(speaker_color_value) : COLOR_ACCENT, Z_TEXT, 0.0f);
@@ -10191,7 +10206,7 @@ static void handle_play_input(u32 down, u32 held, float dt)
 			ff_wait += dt;
 			if (ff_wait >= FF_STEP) {
 				ff_wait = 0.0f;
-				audio_stop_sfx();
+				audio_stop_sfx_oneshots();   /* looping ambience goes on */
 				mark_read(current_script, text_pc);
 				waiting = PLAY_NONE;
 			}
@@ -10199,7 +10214,7 @@ static void handle_play_input(u32 down, u32 held, float dt)
 			if (chars_shown < (float)total) {
 				chars_shown = (float)total;
 			} else {
-				audio_stop_sfx();
+				audio_stop_sfx_oneshots();   /* looping ambience goes on */
 				mark_read(current_script, text_pc);
 				waiting = PLAY_NONE;
 			}

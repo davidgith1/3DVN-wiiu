@@ -23,6 +23,8 @@ int audio_play_sfx(const char *path, char *err, int err_size);
    file), then continues at loop_start. Running loops keep their slot. */
 int audio_play_sfx_loop(const char *path, int loop, float loop_start, float loop_end, char *err, int err_size);
 void audio_stop_sfx(void);
+/* Stops all sound effects except looping ones (advancing a line). */
+void audio_stop_sfx_oneshots(void);
 /* 1 while any sound effect (including voice clips) is still playing. */
 int audio_sfx_playing(void);
 

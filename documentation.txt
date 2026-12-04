@@ -419,7 +419,8 @@ blocks. Words are separated by spaces; text containing spaces goes in
                                    sounds come and go, and does not count as a voice
                                    still playing for auto mode.
     sfx stop                       Silences all playing sound effects, loops included
-                                   (music keeps playing).
+                                   (music keeps playing). Advancing to the next line stops
+                                   voices and other sounds but not loops.
 
 6.10b Video command
     video NAME [noskip]            Play video/NAME.3vv full screen on the top
@@ -639,6 +640,9 @@ Dialogue box (pixels on the 400x240 top screen; defaults in brackets)
     text_y [26]            ... from its top when someone is speaking
     narration_y [10]       ... from its top for narration (no speaker)
     text_size [50]         Dialogue size in percent
+    name_center [0]        1: the name is centred in the box (name_x moves it from the
+                           middle); with namebox_right_img the plate's left half
+                           (namebox_img) and right half are drawn either side of it
     name_x [10] name_y [5] Speaker name position, relative to the box; may be
                            negative (to put the name above the box)
     name_size [55]         Name size in percent

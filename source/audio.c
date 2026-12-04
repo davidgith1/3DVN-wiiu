@@ -249,6 +249,33 @@ static void stop_sfx(void)
 	next_sfx = 0;
 }
 
+/* Stops the sounds that are not loops (a line's voice, one-shot effects); looping ambience
+   (cicadas, rain: "sfx NAME loop") keeps playing until "sfx stop". */
+void audio_stop_sfx_oneshots(void)
+{
+	if (!ready) {
+		return;
+	}
+	AUDIO_LOCK();
+#ifdef VN_AUDIO_THREAD
+	int kept = 0;
+	for (int r = 0; r < request_count; ++r) {
+		if (requests[r].loop) requests[kept++] = requests[r];
+	}
+	request_count = kept;
+	if (loading && !loading_loop) {
+		++sfx_generation;   /* the voice being loaded is dropped when it arrives */
+		loading = 0;
+	}
+#endif
+	for (int index = 0; index < SFX_SLOTS; ++index) {
+		if (sfx[index].loop) continue;
+		ndspChnReset(SFX_FIRST + index);
+		sfx_release(&sfx[index]);
+	}
+	AUDIO_UNLOCK();
+}
+
 void audio_stop_sfx(void)
 {
 	if (!ready) {

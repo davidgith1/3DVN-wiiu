@@ -10,8 +10,9 @@ English script; without it the official English is used.
 
 The scripts are MAGES. SC3 (tools/sg_sc3.py); their text is decoded with Committee of
 Zero's sc3tools character table (tools/data/sghd_charset.utf8, MIT). Per scene: lines with
-speakers and voices, backgrounds, music, sound effects and waits. Blocks are put in story
-order by their string numbers (the scripts run them as threads). Needs Pillow.
+speakers and voices, backgrounds, music, sound effects and waits, characters; the game's
+dialogue box with a free font like its own (Noto Sans). Blocks are put in story order by
+their string numbers (the scripts run them as threads). Needs Pillow.
 """
 import argparse
 import io
@@ -320,11 +321,33 @@ def patch_archive(patch, name):
     return Mpk(path) if os.path.exists(path) else None
 
 
-def write_theme(out, steam, patch, chars):
+FONTS = ["/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+         "/usr/share/fonts/open-sans/OpenSans-Regular.ttf",
+         "/usr/share/fonts/truetype/open-sans/OpenSans-Regular.ttf"]
+LICENSES = ["/usr/share/licenses/google-noto-fonts-common/LICENSE",
+            "/usr/share/doc/fonts-noto-core/copyright", "/usr/share/licenses/open-sans-fonts/LICENSE"]
+
+
+def copy_font(out, font):
+    """a free font close to the game's (a humanist sans: Noto Sans, else Open Sans; --font for
+    another) as ui/sgfont.ttf, with its licence next to it. None when none is found."""
+    import shutil
+    path = font or next((f for f in FONTS if os.path.exists(f)), None)
+    if path is None:
+        return None
+    shutil.copyfile(path, os.path.join(out, "ui", "sgfont.ttf"))
+    licence = next((f for f in LICENSES if os.path.exists(f)), None)
+    if licence is not None and font is None:
+        shutil.copyfile(licence, os.path.join(out, "ui", "sgfont-LICENSE.txt"))
+    return os.path.basename(path)
+
+
+def write_theme(out, steam, patch, font=None):
     """the game's own dialogue box and name plate (Committee of Zero's sheet when given) and a
-    TrueType font traced from the glyph atlas (theirs, or Steam's), as ui/ + game.3vc"""
+    free font like the game's, as ui/ + game.3vc"""
     from PIL import Image
-    import sg_font
     system = Mpk(os.path.join(steam, "system.mpk"))
     c0 = patch_archive(patch, "c0data.mpk")
 
@@ -350,13 +373,10 @@ def write_theme(out, steam, patch, chars):
     plate.paste(left, (0, 0))
     plate.paste(right, (left.width, 0))
     save(plate, "namebox.png")
-    glyphs = sg_font.build_font(entry("FONT.PNG"), CHARSET, chars, os.path.join(ui, "sgfont.ttf"),
-                                family="SG CoZ" if c0 else "SG")
-    return glyphs
+    return copy_font(out, font)
 
 
-THEME = """font sgfont
-textbox_img textbox
+THEME = """textbox_img textbox
 namebox_img namebox
 textbox_x 0
 textbox_y 168
@@ -388,6 +408,7 @@ def main():
     ap.add_argument("--steam", required=True, help="the STEINS;GATE Steam folder (or its USRDIR)")
     ap.add_argument("--out", required=True, help="the 3DVN game folder to write")
     ap.add_argument("--patch", help="Committee of Zero's patch zip or enscript.mpk (their English)")
+    ap.add_argument("--font", help="a .ttf / .otf for the text (default: Noto Sans, else Open Sans)")
     ap.add_argument("--scenes", default="SG00_01", help="comma-separated scene scripts (default: the prologue)")
     a = ap.parse_args()
     steam = a.steam if os.path.basename(a.steam.rstrip("/")) == "USRDIR" else os.path.join(a.steam, "USRDIR")
@@ -402,11 +423,10 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "main.3vs"), "w", encoding="utf-8") as f:
         f.write("\n".join(head + body + ["stop", ""]))
-    chars = set("".join(body)) | set("".join(conv.speakers))
-    glyphs = write_theme(a.out, steam, a.patch, chars)
+    font = write_theme(a.out, steam, a.patch, a.font)
     with open(os.path.join(a.out, "game.3vc"), "w") as f:
-        f.write("title STEINS;GATE\nmenu_title STEINS;GATE\n" + THEME)
-    print(f"theme: the game's dialogue box and name plate; a font of {glyphs} glyphs", file=sys.stderr)
+        f.write("title STEINS;GATE\nmenu_title STEINS;GATE\n" + ("font sgfont\n" if font else "") + THEME)
+    print(f"theme: the game's dialogue box and name plate; font: {font or '3DVN default'}", file=sys.stderr)
     says = sum(1 for line in body if line.startswith('"') or re.match(r"c\d+: ", line))
     print(f"wrote {a.out}: {says} lines, {len(conv.speakers)} speakers, "
           f"{len(conv.done)} pictures and sounds", file=sys.stderr)

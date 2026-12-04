@@ -308,6 +308,71 @@ class Converter:
         return []
 
 
+def patch_archive(patch, name):
+    """an archive from Committee of Zero's patch (its zip, or a folder holding enscript.mpk)"""
+    if patch is None:
+        return None
+    if patch.lower().endswith(".zip"):
+        with zipfile.ZipFile(patch) as z:
+            hits = [n for n in z.namelist() if n.endswith("languagebarrier/" + name)]
+            return Mpk(data=z.read(hits[0])) if hits else None
+    path = os.path.join(os.path.dirname(patch), name)
+    return Mpk(path) if os.path.exists(path) else None
+
+
+def write_theme(out, steam, patch, chars):
+    """the game's own dialogue box and name plate (Committee of Zero's sheet when given) and a
+    TrueType font traced from the glyph atlas (theirs, or Steam's), as ui/ + game.3vc"""
+    from PIL import Image
+    import sg_font
+    system = Mpk(os.path.join(steam, "system.mpk"))
+    c0 = patch_archive(patch, "c0data.mpk")
+
+    def entry(name):
+        for arc in (c0, system):
+            if arc is not None and name.upper() in arc.by_name:
+                return arc.read(arc.by_name[name.upper()])
+        return None
+    ui, hd_ui = os.path.join(out, "ui"), os.path.join(out, "hd", "ui")
+    os.makedirs(ui, exist_ok=True)
+    os.makedirs(hd_ui, exist_ok=True)
+
+    def save(image, name):   # ui/ at the 400x240 screen's size (images there stay within 1024
+        image.save(os.path.join(hd_ui, name))   # pixels); hd/ui/ at full size for PC, Wii U
+        image.resize((max(1, image.width * 400 // 1920), max(1, image.height * 400 // 1920)),
+                     Image.LANCZOS).save(os.path.join(ui, name))
+    sheet = Image.open(io.BytesIO(entry("DATA01.DDS"))).convert("RGBA")
+    # positions: Impacto's STEINS;GATE (PS3) profile, x1.5 for the Steam sheet
+    save(sheet.crop((1150, 1209, 1150 + 1920, 1209 + 324)), "textbox.png")
+    left = sheet.crop((1152, 1180, 1152 + 293, 1180 + 17))
+    right = sheet.crop((1446, 1180, 1446 + 300, 1180 + 17))
+    plate = Image.new("RGBA", (left.width + right.width, 17))
+    plate.paste(left, (0, 0))
+    plate.paste(right, (left.width, 0))
+    save(plate, "namebox.png")
+    glyphs = sg_font.build_font(entry("FONT.PNG"), CHARSET, chars, os.path.join(ui, "sgfont.ttf"),
+                                family="SG CoZ" if c0 else "SG")
+    return glyphs
+
+
+THEME = """font sgfont
+textbox_img textbox
+namebox_img namebox
+textbox_x 0
+textbox_y 168
+textbox_w 400
+textbox_h 72
+text_x 44
+text_y 22
+narration_y 12
+text_size 52
+name_x 58
+name_y 3
+name_size 50
+text_shadow 1
+"""
+
+
 def script_archive(steam, patch):
     if patch is None:
         return Mpk(os.path.join(steam, "script.mpk"))
@@ -337,8 +402,11 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "main.3vs"), "w", encoding="utf-8") as f:
         f.write("\n".join(head + body + ["stop", ""]))
+    chars = set("".join(body)) | set("".join(conv.speakers))
+    glyphs = write_theme(a.out, steam, a.patch, chars)
     with open(os.path.join(a.out, "game.3vc"), "w") as f:
-        f.write("title STEINS;GATE\nmenu_title STEINS;GATE\n")
+        f.write("title STEINS;GATE\nmenu_title STEINS;GATE\n" + THEME)
+    print(f"theme: the game's dialogue box and name plate; a font of {glyphs} glyphs", file=sys.stderr)
     says = sum(1 for line in body if line.startswith('"') or re.match(r"c\d+: ", line))
     print(f"wrote {a.out}: {says} lines, {len(conv.speakers)} speakers, "
           f"{len(conv.done)} pictures and sounds", file=sys.stderr)

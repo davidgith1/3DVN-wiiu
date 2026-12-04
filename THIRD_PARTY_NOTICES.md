@@ -197,3 +197,6 @@ Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licen
 - `tools/sg_sc3.py`: the instruction layouts were worked out with the help of Impacto's opcode
   numbering (<https://github.com/CommitteeOfZero/impacto>, ISC license) and 3DVN's own Never7 SC3
   decoder. No game data is in the repository: the converter reads your own copy.
+- `tools/sg_font.py` traces the game's own glyph atlas (Steam's, or Committee of Zero's redrawn
+  one from your copy of their patch) into a TrueType font with potrace (a separate program, GPL,
+  run, not linked) and fontTools (MIT). The font is made on your computer, into your game folder.

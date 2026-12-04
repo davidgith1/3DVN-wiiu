@@ -67,6 +67,21 @@ int main(void)
 	CHECK(event.type == GS_EV_SAY && !strcmp(event.text, "all good"));
 	gs_free(program);
 
+	/* "sent": the player's own mail, filed as read, the event says so */
+	{
+		GsProgram *p = gs_compile("phonemail \"To: Ren\" \"Re\" \"ok\" sent\n\"x\"\n", err, sizeof(err));
+		CHECK(p != NULL);
+		if (p != NULL) {
+			GsState s;
+			GsEvent e;
+			gs_state_init(p, &s);
+			gs_next(p, &s, &e);
+			CHECK(e.type == GS_EV_PHONE && !strcmp(e.asset, "mail") && e.seconds > 0.0f);
+			CHECK(gs_variable_number(&s, "_ph1r") == 1);
+			gs_free(p);
+		}
+	}
+
 	/* usage errors are caught when compiling */
 	static const char *bad[] = {
 		"phonemail ren \"s\"\n", "phonecall ren\n", "phonecall ren 1x\n", "dmail v\n",

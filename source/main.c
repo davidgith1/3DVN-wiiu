@@ -3505,9 +3505,10 @@ static void phone_close(void)
 static int phone_event(const GsEvent *e)
 {
 	if (!strcmp(e->asset, "mail")) {
-		snprintf(phone_toast, sizeof(phone_toast), "New mail: %s", e->name);
+		snprintf(phone_toast, sizeof(phone_toast), e->seconds > 0.0f ? "Mail sent: %s" : "New mail: %s",
+			e->seconds > 0.0f && !strncmp(e->name, "To: ", 4) ? e->name + 4 : e->name);
 		phone_toast_left = 3.0f;
-		phone_sound("phone_mail", 0);
+		phone_sound(e->seconds > 0.0f ? "phone_send" : "phone_mail", 0);
 		return 0;
 	}
 	if (!strcmp(e->asset, "call")) {
@@ -5368,6 +5369,7 @@ static void draw_phone_at(int blank)
 		if (index == phone_cursor) {
 			rect(sx + 2, row_y - 1, sw - 4, 31, bg_img != NULL ? C2D_Color32(70, 110, 190, 200)
 				: C2D_Color32(36, 62, 80, 255), tz - 0.005f);
+			rect(sx + 2, row_y - 1, 2, 31, C2D_Color32(235, 245, 255, 255), tz);   /* the cursor's edge */
 		} else if (bg_img != NULL) {
 			rect(sx + 2, row_y - 1, sw - 4, 31, C2D_Color32(10, 20, 50, 140), tz - 0.006f);
 		}
@@ -5397,7 +5399,8 @@ static void draw_phone_status(void)
 			Z_HEADER_TEXT, width);
 	}
 	int unread = phone_unread();
-	if (unread > 0 && (waiting == PLAY_TEXT || waiting == PLAY_MENU)) {
+	/* a game with its own phone (phone_img) says so with the "New mail" notice only */
+	if (unread > 0 && (waiting == PLAY_TEXT || waiting == PLAY_MENU) && !config.images[IMG_PHONE][0]) {
 		char badge[32];
 		snprintf(badge, sizeof(badge), HINT("Mail %d (Right)"), unread);   /* D-pad right opens the phone */
 		rect(4, 4, phone_text_width(badge, 0.4f) + 10, 16, C2D_Color32(20, 80, 140, 220), Z_HEADER);

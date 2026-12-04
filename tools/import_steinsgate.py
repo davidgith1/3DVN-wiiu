@@ -238,6 +238,7 @@ class Converter:
         self.done = set()
         self.speakers = {}
         self.done_mails = set()
+        self.phone_shown = False
         self.prelude = []   # script lines that go before the story (thread variables)
 
     def media(self, kind, eid, write):
@@ -350,8 +351,11 @@ class Converter:
             y = 240 - max(1, round((1080 - top) / SD_SCALE))   # its bottom on the screen's
             if self.shown.get(slot) == (name, x, y):
                 continue
+            # fading in when the character comes; a new face or place on screen swaps at once,
+            # as in the game (a cross-fade showed both pictures over each other)
+            fade = "" if slot in self.shown else " fade 0.3"
             self.shown[slot] = (name, x, y)
-            out.append(f"show ch{slot} {name} at {x} {y} fade 0.3")
+            out.append(f"show ch{slot} {name} at {x} {y}{fade}")
         self.cha_dirty = set()
         return out
 
@@ -450,10 +454,11 @@ class Converter:
             contact = "To: " + contact if contact else "Sent"
         def q(text):
             return quote(text.replace("\n", "\x00")).replace("\x00", "\\n")
+        sent = " sent" if record[0] in (1, 3) else ""
         if has_words:   # the player may answer with one of the highlighted words
             return [f"set mr{mid} = \"\"",
-                    f"phonemail {q(contact or '?')} {q(subject)} {q(body)} reply mr{mid}"]
-        return [f"phonemail {q(contact or '?')} {q(subject)} {q(body)}"]
+                    f"phonemail {q(contact or '?')} {q(subject)} {q(body)} reply mr{mid}{sent}"]
+        return [f"phonemail {q(contact or '?')} {q(subject)} {q(body)}{sent}"]
 
     def date_plate(self, value):
         """the phone's status plate for a date (728: 7/28 (WED)), from the game's own pieces"""
@@ -548,7 +553,15 @@ class Converter:
                     if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
                         self.date = t[3]
                     continue
-                out += self.op(d, offs, name, args)
+                for line in self.op(d, offs, name, args):
+                    # a phone the story showed goes away when the scene changes (the game's own
+                    # macros put it away in ways not followed here)
+                    if line.startswith("bg ") and self.phone_shown:
+                        out.append("phone down")
+                        self.phone_shown = False
+                    if line.startswith("phone up") or line.startswith("phone down"):
+                        self.phone_shown = line.startswith("phone up")
+                    out.append(line)
         return out
 
     def op(self, d, offs, name, args):

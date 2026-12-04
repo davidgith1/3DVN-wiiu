@@ -1061,9 +1061,12 @@ static int compile_line(Compiler *compiler, const char *line)
 
 	/* the phone (Steins;Gate-style): mails with reply words, calls, D-mails */
 	if (is_word(&tokens[0], "phonemail")) {
-		/* phonemail FROM "Subject" "Body" [reply VAR]: [[word]] in the body is a reply word */
+		/* phonemail FROM "Subject" "Body" [reply VAR] [sent]: [[word]] in the body is a reply
+		   word; "sent" files it as the player's own mail (read, no "New mail" notice) */
+		int sent = count >= 5 && !tokens[count - 1].is_string && is_word(&tokens[count - 1], "sent");
+		if (sent) --count;
 		if (!(count == 4 || (count == 6 && is_word(&tokens[4], "reply")))) {
-			return fail(compiler, "usage: phonemail FROM \"Subject\" \"Body\" [reply VAR]%s", "");
+			return fail(compiler, "usage: phonemail FROM \"Subject\" \"Body\" [reply VAR] [sent]%s", "");
 		}
 		if (count == 6 && (tokens[5].is_string || !valid_name(tokens[5].text))) {
 			return fail(compiler, "phonemail: bad variable name '%s'", tokens[5].text);
@@ -1079,6 +1082,7 @@ static int compile_line(Compiler *compiler, const char *line)
 		instr->b = dup_string(tokens[2].text);
 		instr->c = dup_string(tokens[3].text);
 		instr->d = dup_string(count == 6 ? tokens[5].text : "");
+		instr->seconds = sent ? 1.0f : 0.0f;
 		return 0;
 	}
 	if (is_word(&tokens[0], "phonecall")) {
@@ -1771,7 +1775,7 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 			snprintf(name, sizeof(name), "_ph%ldv", k);
 			ok = ok && gs_variable_set_text(state, name, instr->d);
 			snprintf(name, sizeof(name), "_ph%ldr", k);
-			ok = ok && gs_variable_set_number(state, name, 0);
+			ok = ok && gs_variable_set_number(state, name, instr->seconds > 0.0f);   /* sent: read */
 			snprintf(name, sizeof(name), "_ph%lda", k);
 			ok = ok && gs_variable_set_text(state, name, "");
 			if (!ok) {
@@ -1780,6 +1784,7 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 			}
 			event->type = GS_EV_PHONE;
 			copy_text(event->asset, sizeof(event->asset), "mail");
+			event->seconds = instr->seconds;   /* 1: the player's own (sent) mail */
 			return;
 		}
 		case OP_PHONECALL:

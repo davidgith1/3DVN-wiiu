@@ -445,7 +445,7 @@ blocks. Words are separated by spaces; text containing spaces goes in
                                    thumbnail folder is reported as an error.
 
 6.10d The phone (mails, calls, messages to the past)
-    phonemail FROM "Subject" "Body" [reply VAR]
+    phonemail FROM "Subject" "Body" [reply VAR] [sent]
   A mail arrives: a notice shows for a few seconds and the story goes on at once.
   FROM is a character ID (its display name is used) or a quoted name. Mark reply
   words in the body as [[word]]; with "reply VAR" the player may answer with one
@@ -454,6 +454,9 @@ blocks. Words are separated by spaces; text containing spaces goes in
   body may hold up to 255 characters and {variables}; "\n" breaks a line. A
   longer mail goes in a text file in the game folder, named as "file:PATH"
   (e.g. "file:mail/17.txt", up to 4 KB); up / down scroll a long mail.
+  "sent" files the mail as the player's own (FROM e.g. "To: Daru"): already read,
+  with a "Mail sent" notice instead of "New mail". A game with its own phone
+  (phone_img) shows no "Mail N" badge; the notice tells of new mail.
     phonecall FROM VAR [ring SECONDS]
   The phone rings and the story waits: A answers (VAR = 1), B ignores (VAR = 0).
   With ring, the call ends unanswered after SECONDS.

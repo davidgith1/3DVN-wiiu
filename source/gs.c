@@ -1125,7 +1125,14 @@ static int compile_line(Compiler *compiler, const char *line)
 		return 0;
 	}
 	if (is_word(&tokens[0], "phone")) {
-		if (count != 1) return fail(compiler, "usage: phone%s", "");
+		/* phone: the player looks at it; phone up / phone down: shown (no input) or put away */
+		if (count == 2 && (is_word(&tokens[1], "up") || is_word(&tokens[1], "down"))) {
+			int index = emit(compiler, OP_PHONE);
+			if (index < 0) return -1;
+			program->code[index].a = dup_string(tokens[1].text);
+			return 0;
+		}
+		if (count != 1) return fail(compiler, "usage: phone [up|down]%s", "");
 		return emit(compiler, OP_PHONE) < 0 ? -1 : 0;
 	}
 
@@ -1796,6 +1803,15 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 			return;
 		}
 		case OP_PHONE:
+			if (instr->a != NULL) {   /* up / down: kept in _phup, so a save shows it again */
+				if (!gs_variable_set_number(state, "_phup", instr->a[0] == 'u')) {
+					runtime_error(event, instr->line, "too many variables");
+					return;
+				}
+				event->type = GS_EV_PHONE;
+				copy_text(event->asset, sizeof(event->asset), instr->a);
+				return;
+			}
 			event->type = GS_EV_PHONE;
 			copy_text(event->asset, sizeof(event->asset), "open");
 			return;

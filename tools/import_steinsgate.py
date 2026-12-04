@@ -30,6 +30,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STOP = {(0, 0x00), (0, 0x06), (0, 0x07), (0, 0x0C), (0, 0x0E)}   # End, Halt, Jump, JumpFar, Return
 SD_BG = (427, 240)     # 1920x1080 / 4.5: fills the 427x240 wide screen (the 3DS crops the sides)
 SD_SCALE = 1080 / 240
+# the phone on screen: flag 2600 (Impacto's SF_Phone_Open) set / cleared by the scene itself or
+# by a MACROSYS2 macro (buffer 7) the scene calls
+PHONE_FLAG = 2600
+PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 110: "phone down", 220: "phone down",
+                367: "phone down", 413: "phone down", 415: "phone down", 440: "phone down"}
 
 
 # ---------------------------------------------------------------------------- archives
@@ -207,26 +212,37 @@ class Converter:
             states[sid & 0xFFFFFFFF] = (start, n)
         faces = sorted(s for s in states if s >> 28 == 2)
         face = faces[0] & 0xFFFF if faces else 0
-        want = [1, 0x20000000 | face, 0x40000000 | (face << 8)]
-        canvas = Image.new("RGBA", (1920, 1080), (0, 0, 0, 0))
         table = 8 + 12 * count
-        for sid in want:
-            if sid not in states:
-                continue
-            start, n = states[sid]
-            for j in range(n):
-                x, y, u, v = struct.unpack_from("<ffff", d, table + 16 * (start + j))
-                tile = sheet.crop((int(u), int(v), int(u) + 30, int(v) + 30))
-                canvas.alpha_composite(tile, (int(960 + x), int(540 + y)))
-        box = canvas.getbbox()
+
+        def compose(mouth):
+            canvas = Image.new("RGBA", (1920, 1080), (0, 0, 0, 0))
+            for sid in (1, 0x20000000 | face, 0x40000000 | (face << 8) | mouth):
+                if sid not in states:
+                    continue
+                start, n = states[sid]
+                for j in range(n):
+                    x, y, u, v = struct.unpack_from("<ffff", d, table + 16 * (start + j))
+                    tile = sheet.crop((int(u), int(v), int(u) + 30, int(v) + 30))
+                    canvas.alpha_composite(tile, (int(960 + x), int(540 + y)))
+            return canvas
+        closed = compose(0)
+        box = closed.getbbox()
         if box is None:
             return None
-        canvas = canvas.crop((box[0], box[1], box[2], 1080))   # stands on the screen's bottom edge
-        for folder, scale in (("hd/sprites", 1), ("sprites", SD_SCALE)):
-            os.makedirs(os.path.join(self.out, folder), exist_ok=True)
-            image = canvas if scale == 1 else canvas.resize(
-                (max(1, round(canvas.width / scale)), max(1, round(canvas.height / scale))), Image.LANCZOS)
-            image.save(os.path.join(self.out, folder, base + ".png"))
+        crop = (box[0], box[1], box[2], 1080)     # stands on the screen's bottom edge
+        # the mouth's other two frames (_m1, _m2): 3DVN moves the mouth while this character's
+        # voice plays (voice files and sprites share their prefix: may_0001, may_ama)
+        frames = [("", closed)]
+        for mouth in (1, 2):
+            if 0x40000000 | (face << 8) | mouth in states:
+                frames.append((f"_m{mouth}", compose(mouth)))
+        for suffix, canvas in frames:
+            canvas = canvas.crop(crop)
+            for folder, scale in (("hd/sprites", 1), ("sprites", SD_SCALE)):
+                os.makedirs(os.path.join(self.out, folder), exist_ok=True)
+                image = canvas if scale == 1 else canvas.resize(
+                    (max(1, round(canvas.width / scale)), max(1, round(canvas.height / scale))), Image.LANCZOS)
+                image.save(os.path.join(self.out, folder, base + suffix + ".png"))
         return base
 
     def stop_channel(self, channel):
@@ -333,6 +349,10 @@ class Converter:
             # per channel in the game; 3DVN's "sfx stop" stops all: only a loop's own channel
             # stopping stops it (and the other channels' loops start again)
             return self.stop_channel(args[0])
+        if name in ("InstSetFlag", "InstResetFlag") and args and args[0] == PHONE_FLAG:
+            return ["phone up" if name == "InstSetFlag" else "phone down"]
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in PHONE_MACROS:
+            return [PHONE_MACROS[args[1]]]
         if name in ("InstWait", "InstMwait") and isinstance(args[0], int) and args[0] >= 30:
             return [f"wait {args[0] / 60:.2f}"]
         return []
@@ -441,6 +461,9 @@ phone_screen_x 24
 phone_screen_y 61
 phone_screen_w 219
 phone_screen_h 272
+phone_x 336
+phone_y 30
+phone_size 150
 """
 
 

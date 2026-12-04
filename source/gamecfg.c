@@ -45,6 +45,8 @@ static const NumberKey number_keys[NUM_COUNT] = {
 	{"phone_screen_x", 0, 0, 1024}, {"phone_screen_y", 0, 0, 1024},
 	{"phone_screen_w", 0, 0, 1024}, {"phone_screen_h", 0, 0, 1024},
 	{"name_center", 0, 0, 1},
+	/* where the phone is: its screen's centre x (0: the middle), its top and its height */
+	{"phone_x", 0, 0, 400}, {"phone_y", 22, 0, 200}, {"phone_size", 200, 80, 220},
 };
 
 void config_defaults(GameConfig *config)

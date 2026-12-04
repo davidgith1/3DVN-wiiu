@@ -275,6 +275,7 @@ static WrapLayout log_layout[BACKLOG_MAX];
    earlier lines have none). */
 static char log_voice[BACKLOG_MAX][GS_STR_LEN];
 static char pending_voice[GS_STR_LEN];   /* last voice started since the previous line */
+static char talking[16];                 /* whose voice plays: its file's prefix ("may") */
 static SlotInfo slots[SAVE_SLOTS];
 static C2D_TextBuf measure_buf;
 static GameConfig config;
@@ -1572,6 +1573,10 @@ static void play_audio_event(const GsEvent *e, int is_music)
 	}
 	if (!is_music && !strncmp(e->asset, "v/", 2)) {
 		snprintf(pending_voice, sizeof(pending_voice), "%s", e->asset);   /* for the backlog */
+		/* whose voice: the file name up to its first '_' (may_0001: "may"), for the mouths */
+		const char *base = strrchr(e->asset, '/') + 1;
+		size_t length = strcspn(base, "_");
+		snprintf(talking, sizeof(talking), "%.*s", (int)(length < sizeof(talking) ? length : sizeof(talking) - 1), base);
 	}
 	if (!is_music && fast_forward && !strncmp(e->asset, "v/", 2)) {
 		/* Voices are cut by the next line anyway while fast-forwarding; loading each
@@ -3374,6 +3379,7 @@ static char phone_dmail[GS_MAX_CHOICES][GS_STR_LEN];
 static char phone_toast[96];
 static float phone_toast_left, phone_note_left;
 static char phone_note[64];
+static float phone_anim;             /* 0 = put away, 1 = up: the phone slides between them */
 
 static int phone_mail_count(void) { return (int)gs_variable_number(&state, "_phn"); }
 
@@ -3486,6 +3492,9 @@ static int phone_event(const GsEvent *e)
 		}
 		phone_open(PHONE_DMAIL, 1);
 		return 1;
+	}
+	if (!strcmp(e->asset, "up") || !strcmp(e->asset, "down")) {
+		return 0;   /* the picture follows _phup (it slides in drawing) */
 	}
 	phone_open(PHONE_LIST, 1);   /* "phone" */
 	return 1;
@@ -4105,6 +4114,40 @@ static u32 speaker_color(unsigned rgb)
 	return rgb != 0 ? C2D_Color32((u8)(rgb >> 16), (u8)(rgb >> 8), (u8)rgb, 255) : theme_accent();
 }
 
+
+/* Mouths: a sprite IMG with frames sprites/IMG_m1 and IMG_m2 moves its mouth (IMG, _m1, _m2,
+   _m1 ...) while a voice of the same name plays (voice may_0001 and sprite may_ama: "may"). */
+static const char *talking_frame(const char *asset)
+{
+	static char cache_asset[8][GS_STR_LEN];
+	static signed char cache_has[8];
+	static int cache_next;
+	static char frame[GS_STR_LEN + 4];
+	size_t prefix = strcspn(asset, "_");
+	if (talking[0] == '\0' || prefix != strlen(talking) || strncasecmp(asset, talking, prefix) != 0
+		|| !audio_sfx_playing()) {
+		return asset;
+	}
+	int has = -1;
+	for (int i = 0; i < 8; ++i) {
+		if (!strcmp(cache_asset[i], asset)) has = cache_has[i];
+	}
+	if (has < 0) {
+		char path[600];
+		snprintf(path, sizeof(path), "%s/sprites/%s_m1.png", game_dir, asset);
+		has = vn_exists(path) ? 1 : 0;
+		snprintf(cache_asset[cache_next], sizeof(cache_asset[0]), "%s", asset);
+		cache_has[cache_next] = (signed char)has;
+		cache_next = (cache_next + 1) % 8;
+	}
+	if (!has) return asset;
+	static const int order[4] = {0, 1, 2, 1};
+	int step = order[(now_ms() / 90u) % 4u];
+	if (step == 0) return asset;
+	snprintf(frame, sizeof(frame), "%s_m%d", asset, step);
+	return frame;
+}
+
 static void draw_scene(void)
 {
 	if (scene.bg_prev[0] != '\0') {
@@ -4161,7 +4204,7 @@ static void draw_scene(void)
 		size_t asset_len = strlen(sprite->asset);
 		int close_up = asset_len > 2 && !strcmp(sprite->asset + asset_len - 2, "_b");
 		if (close_up != pass) continue;
-		Picture *picture = sprite->active ? get_picture("sprites", sprite->asset) : NULL;
+		Picture *picture = sprite->active ? get_picture("sprites", talking_frame(sprite->asset)) : NULL;
 		if (picture != NULL && !strcmp(sprite->pos, "face")) {
 			/* Speaker portrait: fixed above the text box's left corner, unaffected by camera effects. */
 			/* face_box puts portraits inside the text box, the default box included */
@@ -4981,7 +5024,19 @@ static float phone_text_width(const char *text, float scale)
 	return width;
 }
 
+static void draw_phone_at(int blank);
 static void draw_phone(void)
+{
+	draw_phone_at(0);
+}
+
+/* The phone shown without input ("phone up"), or sliding away: the game's phone, blank screen. */
+static void draw_phone_shown(void)
+{
+	if (phone_anim > 0.001f) draw_phone_at(1);
+}
+
+static void draw_phone_at(int blank)
 {
 	const u32 frame = C2D_Color32(34, 36, 42, 255), edge = C2D_Color32(70, 74, 84, 255);
 	const u32 screen = C2D_Color32(14, 20, 26, 255), bar = C2D_Color32(28, 44, 56, 255);
@@ -4991,23 +5046,32 @@ static void draw_phone(void)
 	if (phone_mode == PHONE_CALL && fmodf(phone_clock, 1.2f) < 0.6f) {
 		shake = sinf(phone_clock * 60.0f) * 2.0f;   /* ringing: the phone buzzes */
 	}
-	rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 120), Z_OVERLAY - 0.02f);
-	float sx, sy, sw, sh;
 	const int *n = config.num;
+	float slide = 1.0f - phone_anim;
+	slide = slide * slide * 260.0f;   /* slides up from below the screen */
+	if (!blank) rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, (u8)(120 * phone_anim)), Z_OVERLAY - 0.02f);
+	float sx, sy, sw, sh;
 	Picture *skin = config.images[IMG_PHONE][0] != '\0' && n[NUM_PHONE_SCREEN_W] > 0 && n[NUM_PHONE_SCREEN_H] > 0
 		? get_picture("ui", config.images[IMG_PHONE]) : NULL;
 	if (skin != NULL) {
 		/* the game's own phone: scaled so its screen is 200 high, the screen near the top (the
 		   rest of the phone, a keypad, may go off the bottom) */
-		float k = 200.0f / (float)n[NUM_PHONE_SCREEN_H];
-		float px = (TOP_W - (float)skin->width * k) / 2.0f + shake, py = 22.0f - (float)n[NUM_PHONE_SCREEN_Y] * k;
+		float size = (float)n[NUM_PHONE_SIZE], top = (float)n[NUM_PHONE_Y] + slide;
+		float k = size / (float)n[NUM_PHONE_SCREEN_H];
+		float centre = n[NUM_PHONE_X] > 0 ? (float)SCENE_X + (float)n[NUM_PHONE_X] : TOP_W / 2.0f;
+		float px = centre - ((float)n[NUM_PHONE_SCREEN_X] + (float)n[NUM_PHONE_SCREEN_W] / 2.0f) * k + shake;
+		float py = top - (float)n[NUM_PHONE_SCREEN_Y] * k;
 		C2D_DrawImageAt(skin->image, px, py, Z_OVERLAY, NULL, k, k);
 		sx = px + (float)n[NUM_PHONE_SCREEN_X] * k + 1.0f;   /* inside the screen's own edge */
-		sy = 23.0f;
+		sy = top + 1.0f;
 		sw = (float)n[NUM_PHONE_SCREEN_W] * k - 2.0f;
-		sh = 198.0f;
+		sh = size - 2.0f;
+		if (blank) {   /* shown, not in use: the screen dark, as the game's */
+			rect(sx, sy, sw, sh, C2D_Color32(6, 8, 10, 255), Z_OVERLAY + 0.01f);
+			return;
+		}
 	} else {
-		const float w = 172.0f, h = 234.0f, x = (TOP_W - w) / 2.0f + shake, y = 3.0f;
+		const float w = 172.0f, h = 234.0f, x = (TOP_W - w) / 2.0f + shake, y = 3.0f + slide;
 		rect(x - 1, y - 1, w + 2, h + 2, edge, Z_OVERLAY - 0.01f);
 		rect(x, y, w, h, frame, Z_OVERLAY);
 		rect(x + w / 2 - 16, y + 7, 32, 3, edge, Z_OVERLAY + 0.01f);   /* the speaker */
@@ -5016,6 +5080,10 @@ static void draw_phone(void)
 		sy = y + 18;
 		sw = w - 14;
 		sh = h - 34;
+		if (blank) {
+			rect(sx, sy, sw, sh, C2D_Color32(6, 8, 10, 255), Z_OVERLAY + 0.01f);
+			return;
+		}
 	}
 	/* the game's own screen graphics, when it has them: a status bar, a wallpaper, the inbox's
 	   title strip and a sheet for reading mail (phone_bar_img, _bg_img, _title_img, _paper_img) */
@@ -5448,6 +5516,7 @@ static void draw_top(C3D_RenderTarget *target)
 		draw_line("THE END", 150, 100, 0.8f, C2D_Color32(255, 255, 255, 255), Z_TEXT, 0.0f);
 	}
 	if (panel == PANEL_NONE) {
+		draw_phone_shown();
 		draw_phone_status();
 	}
 	if (ff_blocked && panel == PANEL_NONE && waiting == PLAY_TEXT) {
@@ -10048,6 +10117,12 @@ static void phone_input(u32 down, float dt)
 static void handle_play_input(u32 down, u32 held, float dt)
 {
 	phone_clock += dt;
+	{   /* the phone slides up (in use, or "phone up") and away again over a quarter second */
+		float target = waiting == PLAY_PHONE || gs_variable_number(&state, "_phup") ? 1.0f : 0.0f;
+		float step = dt * 4.0f;
+		if (phone_anim < target) phone_anim = phone_anim + step > target ? target : phone_anim + step;
+		else if (phone_anim > target) phone_anim = phone_anim - step < target ? target : phone_anim - step;
+	}
 	if (phone_toast_left > 0.0f) phone_toast_left -= dt;
 	if (phone_note_left > 0.0f) phone_note_left -= dt;
 	if (waiting == PLAY_PHONE) {

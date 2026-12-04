@@ -38,7 +38,8 @@ typedef enum {
 	               text = subject; does not wait), "call" (an incoming call: name = caller, text =
 	               the variable to set, seconds = ring time, 0 = until answered), "dmail" (send a
 	               D-mail: text = the variable to set, choices = the messages), "open" (the
-	               player looks at the phone until they close it) */
+	               player looks at the phone until they close it), "up" / "down" (shown
+	               without input / put away; does not wait) */
 } GsEventType;
 
 typedef struct {

@@ -290,6 +290,10 @@ blocks. Words are separated by spaces; text containing spaces goes in
     show mira at 120 20
     show mira mira_smile at right
     hide mira fade 0.5
+  Talking mouths: when sprites/IMG_m1 and IMG_m2 exist next to sprites/IMG,
+  the sprite's mouth moves (IMG, _m1, _m2, _m1 ...) while a voice plays whose
+  file name starts the same way up to the first "_" (voice v/may_0001 and
+  sprite may_ama: "may").
   Special position "face" (show face portrait at face) draws the sprite as a
   speaker portrait just above the top-left corner of the ADV text box, fixed
   on screen (not moved by camera or shake) and hidden in NVL mode.
@@ -456,6 +460,10 @@ blocks. Words are separated by spaces; text containing spaces goes in
   screen white.
     phone
   Opens the phone and waits until the player closes it (B).
+    phone up / phone down
+  Shows the phone without input (its screen dark, e.g. during a call in the
+  story) or puts it away; the story goes on at once. The phone slides up and
+  down; a save remembers whether it is up.
   The player can open the phone any time a line or a choice is shown: D-pad
   right (P or the right arrow on a PC keyboard). A badge in the top-left corner
   counts unread mails. In the inbox: up/down choose, A reads, B closes; reading
@@ -472,7 +480,9 @@ blocks. Words are separated by spaces; text containing spaces goes in
   top), phone_bg_img (the wallpaper), phone_title_img (the inbox's title strip)
   and phone_paper_img (a light sheet a mail is read on, in dark ink).
   Without phone_img a plain phone is drawn. Right (P) again, B, Start or Esc puts
-  the phone away.
+  the phone away. Where it is: phone_x (its screen's centre on the 400-wide
+  scene; 0 = the middle), phone_y (the screen's top) and phone_size (the
+  screen's height, 80-220; default 200).
 
 6.11 Complete example
     character mira "Mira" #e87890

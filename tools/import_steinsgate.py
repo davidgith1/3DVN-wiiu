@@ -36,6 +36,14 @@ SD_SCALE = 1080 / 240
 PHONE_FLAG = 2600
 PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 110: "phone down", 220: "phone down",
                 367: "phone down", 413: "phone down", 415: "phone down", 440: "phone down"}
+# characters: CHAload (buffer, 1 << k, sheet) loads character buffer k; its ScrWork block is
+# CHA_WORK + CHA_STRIDE * k with x (on a 1280-wide screen, 640 the centre) at CHA_X and the
+# face (the .lay's 0x2000000N) at CHA_FACE, set by the scene after the load. MACROSYS macros
+# (buffer 6) 63 + k reset buffer k (x 640, face 1); 163 and the like then show it (3DVN: at
+# the next line); 29 and 336 take them all away
+CHA_WORK, CHA_STRIDE, CHA_X, CHA_FACE = 5100, 40, 0, 12
+CHA_RESET = {63 + k: k for k in range(8)}
+CHA_CLEAR = {29, 336}
 
 
 # ---------------------------------------------------------------------------- archives
@@ -75,7 +83,7 @@ def string_table(d):
     return [struct.unpack_from("<I", d, o)[0] for o in range(st, rt, 4)]
 
 
-def decode_string(d, o):
+def decode_string(d, o, breaks=False):
     """an SC3 string -> (speaker, text). Control codes: 00 line break, 01 name start, 02 dialogue
     start, 04 colour (expression), 09/0A/0B ruby base / ruby / end (the ruby is dropped),
     0C, 11, 12, 13 with two bytes, 15 an expression; FF the end. 0x80 | glyph id otherwise."""
@@ -92,7 +100,7 @@ def decode_string(d, o):
             continue
         i += 1
         if b == 0x00:
-            cur.append(" ")
+            cur.append("\n" if breaks else " ")
         elif b == 0x01:
             cur = name
         elif b == 0x02:
@@ -107,7 +115,11 @@ def decode_string(d, o):
             ruby = False
         elif b in (0x0C, 0x11, 0x12, 0x13):
             i += 2
-    clean = lambda s: re.sub(r"\s+", " ", unicodedata.normalize("NFKC", "".join(s))).strip()
+    if breaks:   # keep the line breaks (mails)
+        clean = lambda s: re.sub(r"[ \t]*\n[ \t]*", "\n", re.sub(r"[ \t]+", " ",
+                                 unicodedata.normalize("NFKC", "".join(s)))).strip()
+    else:
+        clean = lambda s: re.sub(r"\s+", " ", unicodedata.normalize("NFKC", "".join(s))).strip()
     return clean(name), clean(text)
 
 
@@ -164,6 +176,10 @@ def expr_tokens(d, i):
 # the story's date (ScrWork[1430] = month * 100 + day, as 728), shown on the phone's status
 # plate; the story is set in 2010
 DATE_WORK = 1430
+# the mail the phone macros (MACROSYS2) work on: ScrWork[1422] = id, then 55 / 56 / 75 / 87 (a
+# mail comes in or is read) or 110 (Okabe sends one)
+MAIL_WORK = 1422
+MAIL_MACROS = (55, 56, 75, 87, 110)
 DATE_YEAR = 2010
 # the plate's pieces on Steam's PHONE.DDS: the plate, its large glyphs (0-9 # * X / :, 36 apart),
 # the weekdays (SUN MON TUE on one row, WED THU FRI SAT below) and the brackets, battery, signal
@@ -205,10 +221,14 @@ class Converter:
         self.scripts = script_mpk
         self.official = Mpk(os.path.join(steam, "script.mpk"))
         self.arc = {n: Mpk(os.path.join(steam, n + ".mpk")) for n in ("bg", "bgm", "se", "voice", "chara")}
-        self.shown = {}      # character slot -> sprite name
+        self.shown = {}      # character slot -> (sprite name, x, y) shown
+        self.cha = {}        # character slot -> {"eid", "x", "face"} as the script set them
+        self.cha_dirty = set()
+        self.sprites = {}    # (sheet eid, face) -> (sprite name, left, top) or None
         self.loops = {}      # sound channel -> a looping sound playing on it
         self.done = set()
         self.speakers = {}
+        self.done_mails = set()
 
     def media(self, kind, eid, write):
         """copies / converts an archive entry once; returns its name (no extension) or None"""
@@ -229,19 +249,22 @@ class Converter:
         image.save(os.path.join(self.out, "hd", "bg", base + ".jpg"), quality=92)
         image.resize(SD_BG, Image.LANCZOS).save(os.path.join(self.out, "bg", base + ".jpg"), quality=90)
 
-    def sprite(self, eid):
-        """character eid (its sheet; eid + 1 is its .lay) -> a sprite name, composed once:
-        the body (state 1), the first face (0x2000000N) and its closed mouth (0x40000N00),
-        30x30 tiles placed around the centre of a 1920x1080 screen, cut at its bottom edge"""
+    def sprite(self, eid, face=1):
+        """character eid (its sheet; eid + 1 is its .lay) and face -> (sprite name, left, top) or
+        None, composed once: the body (state 1), the face (0x2000000N; the first one if the
+        sheet has no face N) and its closed mouth (0x40000N00), 30x30 tiles placed around the
+        centre of a 1920x1080 screen as the game does at x 640 (of 1280), cut at its bottom
+        edge; left / top: where the cut picture's corner was on that screen. The sizes are the
+        sheets' own: NAME_AL* close-ups, _AM* standing, _AS* further away"""
+        key = (eid, face)
+        if key in self.sprites:
+            return self.sprites[key]
+        self.sprites[key] = None
         from PIL import Image
         sheet_name = self.arc["chara"].name(eid)
         lay = self.arc["chara"].by_id.get(eid + 1)
         if sheet_name is None or lay is None:
             return None
-        base = os.path.splitext(sheet_name)[0].lower()
-        if ("chara", base) in self.done:
-            return base
-        self.done.add(("chara", base))
         sheet = Image.open(io.BytesIO(self.arc["chara"].read(self.arc["chara"].by_id[eid]))).convert("RGBA")
         d = self.arc["chara"].read(lay)
         count = struct.unpack_from("<i", d, 0)[0]
@@ -250,7 +273,9 @@ class Converter:
             sid, start, n = struct.unpack_from("<iii", d, 8 + 12 * k)
             states[sid & 0xFFFFFFFF] = (start, n)
         faces = sorted(s for s in states if s >> 28 == 2)
-        face = faces[0] & 0xFFFF if faces else 0
+        if 0x20000000 | face not in states:
+            face = faces[0] & 0xFFFF if faces else 0
+        base = os.path.splitext(sheet_name)[0].lower() + f"_f{face}"
         table = 8 + 12 * count
 
         def compose(mouth):
@@ -270,7 +295,7 @@ class Converter:
             return None
         crop = (box[0], box[1], box[2], 1080)     # stands on the screen's bottom edge
         # the mouth's other two frames (_m1, _m2): 3DVN moves the mouth while this character's
-        # voice plays (voice files and sprites share their prefix: may_0001, may_ama)
+        # voice plays (voice files and sprites share their prefix: may_0001, may_ama_f3)
         frames = [("", closed)]
         for mouth in (1, 2):
             if 0x40000000 | (face << 8) | mouth in states:
@@ -282,7 +307,75 @@ class Converter:
                 image = canvas if scale == 1 else canvas.resize(
                     (max(1, round(canvas.width / scale)), max(1, round(canvas.height / scale))), Image.LANCZOS)
                 image.save(os.path.join(self.out, folder, base + suffix + ".png"))
-        return base
+        self.done.add(("chara", base))
+        self.sprites[key] = (base, box[0], box[1])
+        return self.sprites[key]
+
+    def cha_work(self, t):
+        """a script's ScrWork[N] = V (tokens t) on a character buffer's x or face: noted; True
+        if it was one"""
+        if not (len(t) == 4 and t[0] == "op28" and t[2] == "op14" and isinstance(t[1], int)
+                and isinstance(t[3], int) and CHA_WORK <= t[1] < CHA_WORK + 8 * CHA_STRIDE):
+            return False
+        slot, field = divmod(t[1] - CHA_WORK, CHA_STRIDE)
+        if field not in (CHA_X, CHA_FACE):
+            return False
+        cha = self.cha.setdefault(slot, {"eid": None, "x": 640, "face": 1})
+        cha["x" if field == CHA_X else "face"] = t[3]
+        self.cha_dirty.add(slot)
+        return True
+
+    def cha_show(self):
+        """the characters loaded or changed since the last line: shown where the script put
+        them (their x on its 1280-wide screen; 640 the centre), before that line"""
+        out = []
+        for slot in sorted(self.cha_dirty):
+            cha = self.cha.get(slot)
+            made = self.sprite(cha["eid"], cha["face"]) if cha and cha["eid"] is not None else None
+            if made is None:
+                continue
+            name, left, top = made
+            # 1920x1080 -> the 400-wide scene area of the 427x240 screen (its centre at 200)
+            x = round((left + (cha["x"] - 640) * 1.5 - 960) / SD_SCALE + 200)
+            y = 240 - max(1, round((1080 - top) / SD_SCALE))   # its bottom on the screen's
+            if self.shown.get(slot) == (name, x, y):
+                continue
+            self.shown[slot] = (name, x, y)
+            out.append(f"show ch{slot} {name} at {x} {y} fade 0.3")
+        self.cha_dirty = set()
+        return out
+
+    def cha_clear(self):
+        """a macro that takes every character away (and resets their buffers)"""
+        out = ["hide * fade 0.3"] if self.shown else []
+        self.shown, self.cha, self.cha_dirty = {}, {}, set()
+        return out
+
+    def mail(self, mid):
+        """a mail from _MAIL.SCX: after its last label a table of 30-byte records (box: 0 received,
+        1 sent; date; time; 9 links, 999 = none; subject, contact, body string numbers)"""
+        if not hasattr(self, "_mails"):
+            d = self.scripts.read(self.scripts.by_name["_MAIL.SCX"])
+            start, end = max(labels_of(d)), struct.unpack_from("<I", d, 4)[0]
+            self._mails = (d, string_table(d), [struct.unpack_from("<15H", d, start + 30 * i)
+                                                for i in range((end - start) // 30)])
+        d, offs, records = self._mails
+        if mid >= len(records) or mid in self.done_mails:
+            return []
+        self.done_mails.add(mid)
+        record = records[mid]
+        subject, contact, body = (decode_string(d, offs[s], breaks=True)[1].strip()
+                                  if s < len(offs) else "" for s in record[12:15])
+        if len(body.encode()) > 240:   # a long mail: in the game folder (3DVN reads "file:")
+            os.makedirs(os.path.join(self.out, "mail"), exist_ok=True)
+            with open(os.path.join(self.out, "mail", f"{mid}.txt"), "w", encoding="utf-8") as f:
+                f.write(body)
+            body = f"file:mail/{mid}.txt"
+        if record[0] == 1:
+            contact = "To: " + contact if contact else "Sent"
+        def q(text):
+            return quote(text.replace("\n", "\x00")).replace("\x00", "\\n")
+        return [f"phonemail {q(contact or '?')} {q(subject)} {q(body)}"]
 
     def date_plate(self, value):
         """the phone's status plate for a date (728: 7/28 (WED)), from the game's own pieces"""
@@ -364,10 +457,14 @@ class Converter:
             for at, key, name, args in ops:
                 if name == "expr":
                     t = expr_tokens(d, at + 1)
+                    if self.cha_work(t):
+                        continue
                     if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
                         plate = self.date_plate(t[3])
                         if plate:
                             out.append(f"phone date {plate}")
+                    if len(t) == 4 and t[:3] == ["op28", MAIL_WORK, "op14"] and isinstance(t[3], int):
+                        self.mail_work = t[3]
                     continue
                 out += self.op(d, offs, name, args)
         return out
@@ -381,7 +478,7 @@ class Converter:
             speaker, text = decode_string(d, offs[line])
             if not text:
                 return []
-            lines = []
+            lines = self.cha_show()
             if t & 1 and isinstance(args[1], int):
                 voice = self.media("voice", args[1], self.write_audio("v"))
                 if voice:
@@ -406,15 +503,17 @@ class Converter:
             bg = self.media("bg", picture, self.write_bg)
             return out + ([f"bg {bg} fade 0.4"] if bg else [])
         if name == "InstCHAload" and len(args) >= 3 and isinstance(args[2], int):
-            sprite = self.sprite(args[2])
-            if sprite is None:
-                return []
-            slot = args[0] if isinstance(args[0], int) else 0
-            if self.shown.get(slot) == sprite:
-                return []
-            self.shown[slot] = sprite
-            spots = ["center", "left", "right", "farleft", "farright"]
-            return [f"show ch{slot} {sprite} at {spots[slot % len(spots)]} fade 0.3"]
+            # (buffer, 1 << k, sheet): character k gets this sheet; its face and x follow
+            mask = args[1] if isinstance(args[1], int) and args[1] > 0 else 1
+            slot = mask.bit_length() - 1
+            self.cha.setdefault(slot, {"eid": None, "x": 640, "face": 1})["eid"] = args[2]
+            self.cha_dirty.add(slot)
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in CHA_RESET:
+            self.cha[CHA_RESET[args[1]]] = {"eid": None, "x": 640, "face": 1}
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in CHA_CLEAR:
+            return self.cha_clear()
         if name == "InstBGMplay" and isinstance(args[-1], int):
             music = self.media("bgm", args[-1], self.write_audio("bgm"))
             return [f"music bgm/{music} fade 1"] if music else []
@@ -435,8 +534,15 @@ class Converter:
             return self.stop_channel(args[0])
         if name in ("InstSetFlag", "InstResetFlag") and args and args[0] == PHONE_FLAG:
             return ["phone up" if name == "InstSetFlag" else "phone down"]
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in MAIL_MACROS \
+                and getattr(self, "mail_work", None) is not None:
+            out = self.mail(self.mail_work) + ([PHONE_MACROS[args[1]]] if args[1] in PHONE_MACROS else [])
+            self.mail_work = None
+            return out
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in PHONE_MACROS:
             return [PHONE_MACROS[args[1]]]
+        if name == "InstPhoneSG" and len(args) == 3 and args[0] == 0 and args[1] == 0 and isinstance(args[2], int):
+            return self.mail(args[2])   # mail flag 0 set: the mail is in the phone now
         if name in ("InstWait", "InstMwait") and isinstance(args[0], int) and args[0] >= 30:
             return [f"wait {args[0] / 60:.2f}"]
         return []
@@ -503,14 +609,14 @@ def write_theme(out, steam, patch, font=None):
     # the name plate: two halves, drawn either side of the speaker's name (name_center)
     save(sheet.crop((1152, 1180, 1152 + 293, 1180 + 17)), "namebox.png")
     save(sheet.crop((1446, 1180, 1446 + 300, 1180 + 17)), "namebox_right.png")
-    # the wait icon: the silver gear, turning (12 frames side by side), and the AUTO / SKIP
+    # the wait icon: the silver gear, a whole turn (24 frames side by side), and the AUTO / SKIP
     # badges (off above, on below)
     gear = sheet.crop((1, 144, 51, 194))
-    strip = Image.new("RGBA", (50 * 12, 50), (0, 0, 0, 0))
-    for f in range(12):
-        strip.alpha_composite(gear.rotate(-f * 30 / 4, resample=Image.BICUBIC), (50 * f, 0))
-    strip.save(os.path.join(hd_ui, "wait.png"))   # its small copy: whole frames (12 x 11)
-    strip.resize((12 * 11, 11), Image.LANCZOS).save(os.path.join(ui, "wait.png"))
+    strip = Image.new("RGBA", (50 * 24, 50), (0, 0, 0, 0))
+    for f in range(24):   # 15 degrees apart: the last frame leads smoothly back to the first
+        strip.alpha_composite(gear.rotate(-f * 15, resample=Image.BICUBIC), (50 * f, 0))
+    strip.save(os.path.join(hd_ui, "wait.png"))   # its small copy: whole frames (24 x 11)
+    strip.resize((24 * 11, 11), Image.LANCZOS).save(os.path.join(ui, "wait.png"))
     for name, x in (("auto_badge", 2), ("skip_badge", 112)):
         badge = Image.new("RGBA", (106, 84), (0, 0, 0, 0))
         badge.alpha_composite(sheet.crop((x, 722, x + 106, 762)), (0, 0))
@@ -562,8 +668,9 @@ phone_x 335
 phone_y 34
 phone_size 121
 advance_img wait
-advance_frames 12
-advance_frame_ms 60
+advance_frames 24
+advance_frame_ms 50
+advance_y 3
 auto_badge_img auto_badge
 skip_badge_img skip_badge
 badges_x -13

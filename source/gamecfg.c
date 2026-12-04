@@ -47,11 +47,12 @@ static const NumberKey number_keys[NUM_COUNT] = {
 	{"name_center", 0, 0, 1},
 	/* where the phone is: its screen's centre x (0: the middle), its top and its height */
 	{"phone_x", 0, 0, 400}, {"phone_y", 22, 0, 200}, {"phone_size", 200, 80, 220},
-	{"keyboard_mages", 0, 0, 1},
+	{"keyboard_mages", 0, 0, 1},   /* PC: STEINS;GATE's own keys (Tab menu, Shift hide, Z/C phone) */
 	/* the phone's status plate ("phone date IMG"): its top-left corner on the 400-wide scene */
 	{"phone_date_x", 8, -20, 400}, {"phone_date_y", 8, 0, 240},
 	/* auto_badge_img / skip_badge_img (two rows: off, on): side by side from here, while reading */
-	{"badges_x", 2, -40, 400}, {"badges_y", 228, 0, 240},   /* PC: STEINS;GATE's own keys (Tab menu, Shift hide, Z/C phone) */
+	{"badges_x", 2, -40, 400}, {"badges_y", 228, 0, 240},
+	{"advance_y", 0, -20, 20},   /* the wait icon this much lower than its line's top */
 };
 
 void config_defaults(GameConfig *config)

@@ -451,7 +451,9 @@ blocks. Words are separated by spaces; text containing spaces goes in
   words in the body as [[word]]; with "reply VAR" the player may answer with one
   of them, which sets VAR to that word (text). VAR stays as it was until the
   player replies, so set it first ("set food = \"\"") and test it later. The
-  body may hold up to 255 characters and {variables}.
+  body may hold up to 255 characters and {variables}; "\n" breaks a line. A
+  longer mail goes in a text file in the game folder, named as "file:PATH"
+  (e.g. "file:mail/17.txt", up to 4 KB); up / down scroll a long mail.
     phonecall FROM VAR [ring SECONDS]
   The phone rings and the story waits: A answers (VAR = 1), B ignores (VAR = 0).
   With ring, the call ends unanswered after SECONDS.

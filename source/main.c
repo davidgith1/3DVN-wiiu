@@ -3401,6 +3401,30 @@ static const char *phone_field(int k, char field)
 	return text != NULL ? text : "";
 }
 
+/* A mail's body: the text itself, or "file:PATH" for a long one kept in the game folder. */
+#define PHONE_BODY_MAX 4096
+static void phone_body(int k, char *out, size_t size)
+{
+	const char *body = phone_field(k, 'b');
+	out[0] = '\0';
+	if (strncmp(body, "file:", 5) != 0) {
+		snprintf(out, size, "%s", body);
+		return;
+	}
+	char path[600];
+	size_t length = 0;
+	snprintf(path, sizeof(path), "%s/%s", game_dir, body + 5);
+	unsigned char *text = strstr(body, "..") == NULL ? read_file(path, &length) : NULL;
+	if (text == NULL) return;
+	if (length >= size) length = size - 1;
+	memcpy(out, text, length);
+	out[length] = '\0';
+	free(text);
+}
+
+static int phone_scroll;   /* the first line shown of the mail being read */
+static int phone_body_lines, phone_body_shown;   /* its lines, and how many fit (last drawn) */
+
 static int phone_unread(void)
 {
 	int unread = 0;
@@ -3919,7 +3943,7 @@ static void draw_dialogue_with_advance(const char *text, float x, float y, float
 		wrap_indicator_position(text, width, icon_width, 2.0f, measure_text, NULL,
 			starts, ends, count, &icon_x, &icon_line);
 		float px = x + icon_x;
-		float py = y + icon_line * line_height;
+		float py = y + icon_line * line_height + (float)config.num[NUM_ADVANCE_Y];   /* advance_y: down */
 		if (!advance_visible) {
 			advance_visible = 1;
 			advance_started = now_ms();
@@ -5224,11 +5248,15 @@ static void draw_phone_at(int blank)
 
 	if (phone_mode == PHONE_READ && phone_reading >= 1 && phone_reading <= count) {
 		int k = phone_reading;
-		char plain[GS_STR_LEN], words[PHONE_MAX_WORDS][GS_NAME_LEN];
-		int word_count = phone_parse_body(phone_field(k, 'b'), plain, sizeof(plain), words);
+		static char body[PHONE_BODY_MAX], plain[PHONE_BODY_MAX];
+		char words[PHONE_MAX_WORDS][GS_NAME_LEN];
+		phone_body(k, body, sizeof(body));
+		int word_count = phone_parse_body(body, plain, sizeof(plain), words);
 		const char *reply_var = phone_field(k, 'v'), *sent = phone_field(k, 'a');
 		draw_line("Mail", sx + 4, sy + 1, 0.36f, dim, tz, sw - 8);
-		float base = sy + sh - 58;
+		/* the sheet reaches the hint line, or the reply words when there are some */
+		int replying = reply_var[0] != '\0' && word_count > 0 && sent[0] == '\0';
+		float base = sy + sh - (replying || sent[0] != '\0' ? 58.0f : 16.0f);
 		u32 ink = text, ink_head = accent;
 		if (paper_img != NULL) {   /* the mail on the game's white sheet, in dark ink */
 			C2D_DrawImageAt(paper_img->image, sx + 2, sy + 15, Z_OVERLAY + 0.02f, NULL,
@@ -5241,7 +5269,41 @@ static void draw_phone_at(int blank)
 		draw_line(header, sx + 7, sy + 18, 0.37f, ink_head, tz, sw - 14);
 		draw_line(phone_field(k, 's'), sx + 7, sy + 31, 0.37f, ink, tz, sw - 14);
 		rect(sx + 6, sy + 45, sw - 12, 1, paper_img ? C2D_Color32(170, 170, 180, 255) : C2D_Color32(60, 80, 92, 255), tz);
-		draw_wrapped(plain, sx + 7, sy + 49, sw - 14, 0.34f, ink, tz);
+		{   /* the body, wrapped, from phone_scroll on, as many lines as the sheet holds */
+			const float scale = 0.34f, line_h = 11.0f, width = sw - 14;
+			int shown_lines = (int)((base - 4 - (sy + 49)) / line_h);
+			if (shown_lines < 1) shown_lines = 1;
+			int line = 0;
+			const char *p = plain;
+			while (*p) {
+				/* one line: as many words as fit (a word too long for a line is cut) */
+				char row[512];
+				size_t len = 0, good = 0;
+				const char *q = p, *good_end = p;
+				while (*q && *q != '\n' && len + 1 < sizeof(row)) {
+					row[len++] = *q++;
+					row[len] = '\0';
+					if (phone_text_width(row, scale) > width) { --q; --len; break; }
+					if (*q == ' ' || *q == '\0' || *q == '\n') { good = len; good_end = q; }
+				}
+				if (*q && *q != '\n' && good > 0) { len = good; q = good_end; }
+				if (len == 0 && *q && *q != '\n') { row[0] = *q++; len = 1; }   /* never stuck */
+				row[len] = '\0';
+				if (line >= phone_scroll && line < phone_scroll + shown_lines) {
+					draw_line(row, sx + 7, sy + 49 + (line - phone_scroll) * line_h, scale, ink, tz, width);
+				}
+				++line;
+				while (*q == ' ') ++q;
+				if (*q == '\n') ++q;
+				p = q;
+			}
+			phone_body_lines = line;
+			phone_body_shown = shown_lines;
+			if (line > shown_lines) {   /* more above / below: a small bar at the right */
+				float track = base - 4 - (sy + 49), bar = track * shown_lines / line;
+				rect(sx + sw - 4, sy + 49 + track * phone_scroll / line, 2, bar, C2D_Color32(120, 130, 150, 255), tz);
+			}
+		}
 		if (reply_var[0] != '\0' && word_count > 0 && sent[0] == '\0') {
 			draw_line("Reply with:", sx + 5, base, 0.33f, dim, tz, sw - 10);
 			float cx = sx + 5, cy = base + 13;
@@ -5589,8 +5651,8 @@ static void draw_top(C3D_RenderTarget *target)
 		draw_phone_shown();
 		draw_phone_status();
 	}
-	if (panel == PANEL_NONE && !ui_hidden && (waiting == PLAY_TEXT)) {
-		draw_mode_badges();
+	if (panel == PANEL_NONE && !ui_hidden && shown_box_frame == frame_counter && shown_box_w > 0.0f) {
+		draw_mode_badges();   /* with the text box */
 	}
 	if (ff_blocked && panel == PANEL_NONE && waiting == PLAY_TEXT) {
 		draw_line(HINT("UNREAD - press A"), TOP_W - 128, 4, 0.45f, COLOR_ACCENT, Z_HEADER_TEXT, 0.0f);
@@ -10140,8 +10202,14 @@ static void phone_input(u32 down, float dt)
 		return;
 	}
 	if (phone_mode == PHONE_READ) {
-		char plain[GS_STR_LEN], words[PHONE_MAX_WORDS][GS_NAME_LEN];
-		int word_count = phone_parse_body(phone_field(phone_reading, 'b'), plain, sizeof(plain), words);
+		static char body[PHONE_BODY_MAX], plain[PHONE_BODY_MAX];
+		char words[PHONE_MAX_WORDS][GS_NAME_LEN];
+		phone_body(phone_reading, body, sizeof(body));
+		int word_count = phone_parse_body(body, plain, sizeof(plain), words);
+		/* up / down (or the wheel) scroll a long mail, two lines a press */
+		if (down & KEY_DDOWN) phone_scroll = phone_scroll + 2 + phone_body_shown <= phone_body_lines
+			? phone_scroll + 2 : (phone_body_lines > phone_body_shown ? phone_body_lines - phone_body_shown : 0);
+		if (down & KEY_DUP) phone_scroll = phone_scroll > 2 ? phone_scroll - 2 : 0;
 		const char *reply_var = phone_field(phone_reading, 'v');
 		int can_reply = reply_var[0] != '\0' && word_count > 0 && phone_field(phone_reading, 'a')[0] == '\0';
 		if (down & (KEY_B | KEY_START | KEY_SELECT)) {
@@ -10179,6 +10247,7 @@ static void phone_input(u32 down, float dt)
 		phone_close();
 	} else if ((down & KEY_A) && count > 0) {
 		phone_reading = phone_cursor + 1;
+		phone_scroll = 0;
 		char name[GS_NAME_LEN];
 		snprintf(name, sizeof(name), "_ph%dr", phone_reading);
 		gs_variable_set_number(&state, name, 1);

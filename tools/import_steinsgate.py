@@ -28,7 +28,8 @@ import sg_sc3 as SC3   # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STOP = {(0, 0x00), (0, 0x06), (0, 0x07), (0, 0x0C), (0, 0x0E)}   # End, Halt, Jump, JumpFar, Return
-SD_BG = (384, 216)     # 1920x1080 / 5: the 3DS / PSP pictures; hd/ keeps 1920x1080
+SD_BG = (427, 240)     # 1920x1080 / 4.5: fills the 427x240 wide screen (the 3DS crops the sides)
+SD_SCALE = 1080 / 240
 
 
 # ---------------------------------------------------------------------------- archives
@@ -220,10 +221,10 @@ class Converter:
         if box is None:
             return None
         canvas = canvas.crop((box[0], box[1], box[2], 1080))   # stands on the screen's bottom edge
-        for folder, scale in (("hd/sprites", 1), ("sprites", 5)):
+        for folder, scale in (("hd/sprites", 1), ("sprites", SD_SCALE)):
             os.makedirs(os.path.join(self.out, folder), exist_ok=True)
             image = canvas if scale == 1 else canvas.resize(
-                (max(1, canvas.width // scale), max(1, canvas.height // scale)), Image.LANCZOS)
+                (max(1, round(canvas.width / scale)), max(1, round(canvas.height / scale))), Image.LANCZOS)
             image.save(os.path.join(self.out, folder, base + ".png"))
         return base
 
@@ -246,11 +247,18 @@ class Converter:
             raise SystemExit(f"no script {scene} in the archive")
         d = self.scripts.read(entry)
         offs = string_table(d)
-        parts = []
+        parts, pending = [], []
         for k, ops in blocks(d):
             lines = [o[3][-1] for o in ops if o[2] == "InstMes" and isinstance(o[3][-1], int)]
             if lines:
+                # blocks without lines (setup: the opening background, music) go with the next
+                # block that has lines, before it
+                for j, (pk, pops) in enumerate(pending):
+                    parts.append((min(lines), -len(pending) + j, pops))
+                pending = []
                 parts.append((min(lines), k, ops))
+            else:
+                pending.append((k, ops))
         out = [f"# {scene}"]
         for _, k, ops in sorted(parts):
             for _, key, name, args in ops:
@@ -387,13 +395,15 @@ textbox_x 0
 textbox_y 168
 textbox_w 400
 textbox_h 72
-text_x 44
+text_x 40
 text_y 22
-narration_y 12
-text_size 52
-name_x 58
+narration_y 22
+text_size 50
+name_x 40
 name_y 3
-name_size 50
+name_size 48
+namebox_x 34
+namebox_y 15
 text_shadow 1
 phone_img phone
 phone_screen_x 24

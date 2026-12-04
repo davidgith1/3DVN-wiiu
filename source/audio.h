@@ -27,6 +27,8 @@ void audio_stop_sfx(void);
 void audio_stop_sfx_oneshots(void);
 /* 1 while any sound effect (including voice clips) is still playing. */
 int audio_sfx_playing(void);
+/* A voice's loudness every step_ms (0-255), for moving mouths; Ogg only; returns the count. */
+int audio_envelope(const char *path, unsigned char *levels, int max, int step_ms);
 
 /* Volumes 0..1. Sounds under audio/v/ are voices and use voice; other sound effects
    follow master only. Applies to playing sounds at once. */

@@ -17,7 +17,7 @@ static const char *const image_keys[IMG_COUNT] = {
 	"menu_bg", "backlog_bg", "bottom_bg", "textbox_img", "namebox_img",
 	"choice_img", "choice_sel_img", "item_img", "item_sel_img", "nvl_textbox_img", "advance_img",
 	"phone_img", "phone_bar_img", "phone_bg_img", "phone_title_img", "phone_paper_img",
-	"namebox_right_img"
+	"namebox_right_img", "auto_badge_img", "skip_badge_img"
 };
 
 typedef struct {
@@ -49,7 +49,9 @@ static const NumberKey number_keys[NUM_COUNT] = {
 	{"phone_x", 0, 0, 400}, {"phone_y", 22, 0, 200}, {"phone_size", 200, 80, 220},
 	{"keyboard_mages", 0, 0, 1},
 	/* the phone's status plate ("phone date IMG"): its top-left corner on the 400-wide scene */
-	{"phone_date_x", 8, -20, 400}, {"phone_date_y", 8, 0, 240},   /* PC: STEINS;GATE's own keys (Tab menu, Shift hide, Z/C phone) */
+	{"phone_date_x", 8, -20, 400}, {"phone_date_y", 8, 0, 240},
+	/* auto_badge_img / skip_badge_img (two rows: off, on): side by side from here, while reading */
+	{"badges_x", 2, -40, 400}, {"badges_y", 228, 0, 240},   /* PC: STEINS;GATE's own keys (Tab menu, Shift hide, Z/C phone) */
 };
 
 void config_defaults(GameConfig *config)

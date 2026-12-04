@@ -503,6 +503,19 @@ def write_theme(out, steam, patch, font=None):
     # the name plate: two halves, drawn either side of the speaker's name (name_center)
     save(sheet.crop((1152, 1180, 1152 + 293, 1180 + 17)), "namebox.png")
     save(sheet.crop((1446, 1180, 1446 + 300, 1180 + 17)), "namebox_right.png")
+    # the wait icon: the silver gear, turning (12 frames side by side), and the AUTO / SKIP
+    # badges (off above, on below)
+    gear = sheet.crop((1, 144, 51, 194))
+    strip = Image.new("RGBA", (50 * 12, 50), (0, 0, 0, 0))
+    for f in range(12):
+        strip.alpha_composite(gear.rotate(-f * 30 / 4, resample=Image.BICUBIC), (50 * f, 0))
+    strip.save(os.path.join(hd_ui, "wait.png"))   # its small copy: whole frames (12 x 11)
+    strip.resize((12 * 11, 11), Image.LANCZOS).save(os.path.join(ui, "wait.png"))
+    for name, x in (("auto_badge", 2), ("skip_badge", 112)):
+        badge = Image.new("RGBA", (106, 84), (0, 0, 0, 0))
+        badge.alpha_composite(sheet.crop((x, 722, x + 106, 762)), (0, 0))
+        badge.alpha_composite(sheet.crop((x - 1, 765, x + 107, 807)).resize((106, 42)), (0, 42))
+        save(badge, name + ".png")
     # the phone: the open flip phone on Steam's PHONE.DDS (body x 7-557, y 26-1080; its screen
     # x 55-492, y 148-691), halved in ui/ (images there stay within 1024 pixels)
     sheet = Image.open(io.BytesIO(entry("PHONE.DDS"))).convert("RGBA")
@@ -546,8 +559,15 @@ phone_screen_y 61
 phone_screen_w 219
 phone_screen_h 272
 phone_x 335
-phone_y 38
-phone_size 118
+phone_y 34
+phone_size 121
+advance_img wait
+advance_frames 12
+advance_frame_ms 60
+auto_badge_img auto_badge
+skip_badge_img skip_badge
+badges_x -13
+badges_y 231
 phone_date_x 9
 phone_date_y 14
 keyboard_mages 1

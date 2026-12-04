@@ -314,6 +314,39 @@ static int sfx_playing(void)
 	return 0;
 }
 
+/* A voice's loudness every `step_ms` (0-255, the loudest step 255), for moving mouths.
+   Ogg Vorbis only; returns how many steps were measured (0: none). */
+int audio_envelope(const char *path, unsigned char *levels, int max, int step_ms)
+{
+	int error = 0;
+	stb_vorbis *vorbis = stb_vorbis_open_filename(path, &error, NULL);
+	if (vorbis == NULL) return 0;
+	stb_vorbis_info info = stb_vorbis_get_info(vorbis);
+	int step = (int)((long)info.sample_rate * step_ms / 1000);
+	if (step < 1) step = 1;
+	static short buffer[2 * 4096];
+	int count = 0, in_step = 0, peak = 0, loudest = 1;
+	int raw[1024];
+	if (max > 1024) max = 1024;
+	for (;;) {
+		int frames = stb_vorbis_get_samples_short_interleaved(vorbis, 2, buffer, 2 * 4096);
+		if (frames <= 0) break;
+		for (int i = 0; i < frames && count < max; ++i) {
+			int v = abs(buffer[2 * i]) + abs(buffer[2 * i + 1]);
+			if (v > peak) peak = v;
+			if (++in_step >= step) {
+				raw[count++] = peak;
+				if (peak > loudest) loudest = peak;
+				peak = in_step = 0;
+			}
+		}
+		if (count >= max) break;
+	}
+	stb_vorbis_close(vorbis);
+	for (int i = 0; i < count; ++i) levels[i] = (unsigned char)(raw[i] * 255 / loudest);
+	return count;
+}
+
 int audio_sfx_playing(void)
 {
 	if (!ready) {

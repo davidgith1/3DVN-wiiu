@@ -276,6 +276,9 @@ static WrapLayout log_layout[BACKLOG_MAX];
 static char log_voice[BACKLOG_MAX][GS_STR_LEN];
 static char pending_voice[GS_STR_LEN];   /* last voice started since the previous line */
 static char talking[16];                 /* whose voice plays: its file's prefix ("may") */
+static unsigned char talk_levels[1024];  /* its loudness every 50 ms (audio_envelope) */
+static int talk_level_count;
+static u32 talk_started;
 static SlotInfo slots[SAVE_SLOTS];
 static C2D_TextBuf measure_buf;
 static GameConfig config;
@@ -1616,6 +1619,10 @@ static void play_audio_event(const GsEvent *e, int is_music)
 			: audio_play_sfx_loop(path, 1, (float)loop_start, (float)loop_end, err, sizeof(err));
 	} else {
 		ok = audio_play_sfx(path, err, sizeof(err));
+		if (ok && !strncmp(e->asset, "v/", 2)) {   /* a voice: how loud, for the mouths */
+			talk_level_count = audio_envelope(path, talk_levels, (int)sizeof(talk_levels), 50);
+			talk_started = now_ms();
+		}
 	}
 #ifdef VN_SDL
 	u32 took = now_ms() - started;
@@ -4144,8 +4151,15 @@ static const char *talking_frame(const char *asset)
 		cache_next = (cache_next + 1) % 8;
 	}
 	if (!has) return asset;
-	static const int order[4] = {0, 1, 2, 1};
-	int step = order[(now_ms() / 90u) % 4u];
+	int step;
+	if (talk_level_count > 0) {   /* as open as the voice is loud (the game's way) */
+		u32 at = (now_ms() - talk_started) / 50u;
+		int level = at < (u32)talk_level_count ? talk_levels[at] : 0;
+		step = level < 70 ? 0 : level < 150 ? 1 : 2;
+	} else {
+		static const int order[6] = {0, 1, 2, 1, 0, 0};
+		step = order[(now_ms() / 120u) % 6u];
+	}
 	if (step == 0) return asset;
 	snprintf(frame, sizeof(frame), "%s_m%d", asset, step);
 	return frame;
@@ -4299,6 +4313,28 @@ static size_t paragraph_page_start(const char *before, size_t before_length, con
 	cached_scale = scale;
 	cached_result = page;
 	return page;
+}
+
+
+static int reader_skip;
+/* The game's AUTO / SKIP badges (auto_badge_img, skip_badge_img: off above, on below). */
+static void draw_mode_badges(void)
+{
+	float x = (float)SCENE_X + (float)config.num[NUM_BADGES_X], y = (float)config.num[NUM_BADGES_Y];
+	const int which[2] = {IMG_AUTO_BADGE, IMG_SKIP_BADGE};
+	const int on[2] = {auto_mode, fast_forward || reader_skip};
+	for (int i = 0; i < 2; ++i) {
+		Picture *badge = config.images[which[i]][0] ? ui_image(which[i]) : NULL;
+		if (badge == NULL) continue;
+		C2D_Image half = badge->image;
+		Tex3DS_SubTexture sub = *half.subtex;
+		float mid = (sub.top + sub.bottom) / 2.0f;   /* top > bottom, as on the 3DS */
+		if (on[i]) sub.top = mid; else sub.bottom = mid;
+		sub.height = (u16)(sub.height / 2);
+		half.subtex = &sub;
+		C2D_DrawImageAt(half, x, y, Z_HEADER, NULL, 1.0f, 1.0f);
+		x += (float)badge->width + 1.0f;
+	}
 }
 
 static void draw_auto_indicator(void)
@@ -5063,7 +5099,7 @@ static void draw_phone_at(int blank)
 {
 	{   /* the status plate ("phone date IMG"): top left while the phone is up, fading with it */
 		const char *date = gs_variable_text(&state, "_phdate");
-		Picture *plate = date != NULL && date[0] ? get_picture("ui", date) : NULL;
+		Picture *plate = !blank && date != NULL && date[0] ? get_picture("ui", date) : NULL;
 		if (plate != NULL) {
 			C2D_ImageTint tint;
 			C2D_AlphaImageTint(&tint, phone_anim);
@@ -5094,13 +5130,14 @@ static void draw_phone_at(int blank)
 		float centre = n[NUM_PHONE_X] > 0 ? (float)SCENE_X + (float)n[NUM_PHONE_X] : TOP_W / 2.0f;
 		float px = centre - ((float)n[NUM_PHONE_SCREEN_X] + (float)n[NUM_PHONE_SCREEN_W] / 2.0f) * k + shake;
 		float py = top - (float)n[NUM_PHONE_SCREEN_Y] * k;
-		C2D_DrawImageAt(skin->image, px, py, Z_OVERLAY, NULL, k, k);
+		/* shown by the story: behind the text box, over the characters; in use: on top */
+		C2D_DrawImageAt(skin->image, px, py, blank ? Z_BOX - 0.04f : Z_OVERLAY, NULL, k, k);
 		sx = px + (float)n[NUM_PHONE_SCREEN_X] * k + 1.0f;   /* inside the screen's own edge */
 		sy = top + 1.0f;
 		sw = (float)n[NUM_PHONE_SCREEN_W] * k - 2.0f;
 		sh = size - 2.0f;
 		if (blank) {   /* shown, not in use: the screen dark, as the game's */
-			rect(sx, sy, sw, sh, C2D_Color32(6, 8, 10, 255), Z_OVERLAY + 0.01f);
+			rect(sx, sy, sw, sh, C2D_Color32(6, 8, 10, 255), Z_BOX - 0.03f);
 			return;
 		}
 	} else {
@@ -5551,6 +5588,9 @@ static void draw_top(C3D_RenderTarget *target)
 	if (panel == PANEL_NONE) {
 		draw_phone_shown();
 		draw_phone_status();
+	}
+	if (panel == PANEL_NONE && !ui_hidden && (waiting == PLAY_TEXT)) {
+		draw_mode_badges();
 	}
 	if (ff_blocked && panel == PANEL_NONE && waiting == PLAY_TEXT) {
 		draw_line(HINT("UNREAD - press A"), TOP_W - 128, 4, 0.45f, COLOR_ACCENT, Z_HEADER_TEXT, 0.0f);

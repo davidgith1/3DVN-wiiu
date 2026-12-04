@@ -293,7 +293,8 @@ blocks. Words are separated by spaces; text containing spaces goes in
   Talking mouths: when sprites/IMG_m1 and IMG_m2 exist next to sprites/IMG,
   the sprite's mouth moves (IMG, _m1, _m2, _m1 ...) while a voice plays whose
   file name starts the same way up to the first "_" (voice v/may_0001 and
-  sprite may_ama: "may").
+  sprite may_ama: "may"). The mouth opens as far as the voice is loud (Ogg
+  voices; others move it on a timer).
   Special position "face" (show face portrait at face) draws the sprite as a
   speaker portrait just above the top-left corner of the ADV text box, fixed
   on screen (not moved by camera or shake) and hidden in NVL mode.
@@ -467,7 +468,8 @@ blocks. Words are separated by spaces; text containing spaces goes in
   lines wrap before it.
     phone date IMG
   The phone's status plate (e.g. the date): ui/IMG, shown in the top-left
-  corner while the phone is up (game.3vc phone_date_x / phone_date_y place it).
+  corner while the player has the phone open (game.3vc phone_date_x /
+  phone_date_y place it). A phone shown by "phone up" stands behind the text box.
   The player can open the phone any time a line or a choice is shown: D-pad
   right (P or the right arrow on a PC keyboard). A badge in the top-left corner
   counts unread mails. In the inbox: up/down choose, A reads, B closes; reading
@@ -487,6 +489,9 @@ blocks. Words are separated by spaces; text containing spaces goes in
   the phone away. Where it is: phone_x (its screen's centre on the 400-wide
   scene; 0 = the middle), phone_y (the screen's top) and phone_size (the
   screen's height, 80-220; default 200).
+
+  auto_badge_img / skip_badge_img: pictures of two rows (off above, on below)
+  shown side by side at badges_x / badges_y while reading.
 
   PC keys (every game): Ctrl held skips, Insert or F2 opens the backlog, Delete
   or F3 switches auto on and off, F1 the guide, F4 the glossary (TIPS), F5

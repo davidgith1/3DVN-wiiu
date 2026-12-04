@@ -15,7 +15,8 @@ static const char *const label_keys[LABEL_COUNT] = {
 
 static const char *const image_keys[IMG_COUNT] = {
 	"menu_bg", "backlog_bg", "bottom_bg", "textbox_img", "namebox_img",
-	"choice_img", "choice_sel_img", "item_img", "item_sel_img", "nvl_textbox_img", "advance_img"
+	"choice_img", "choice_sel_img", "item_img", "item_sel_img", "nvl_textbox_img", "advance_img",
+	"phone_img"
 };
 
 typedef struct {
@@ -39,6 +40,9 @@ static const NumberKey number_keys[NUM_COUNT] = {
 	{"face_box", 0, 0, 1},
 	{"nvl_names", 1, 0, 1},
 	{"text_shadow", 0, 0, 1},
+	/* the phone's picture (phone_img): where its screen is, in that picture's pixels */
+	{"phone_screen_x", 0, 0, 1024}, {"phone_screen_y", 0, 0, 1024},
+	{"phone_screen_w", 0, 0, 1024}, {"phone_screen_h", 0, 0, 1024},
 };
 
 void config_defaults(GameConfig *config)

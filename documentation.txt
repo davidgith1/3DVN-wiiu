@@ -463,6 +463,11 @@ blocks. Words are separated by spaces; text containing spaces goes in
   phone_ring (loops while a call rings), phone_send (a reply or message sent).
   The inbox is kept in variables (_phn, _ph<k>...), so it is saved with the game;
   up to 99 mails a game. A demo: python3 tools/make_phone_demo.py FOLDER.
+  A game's own phone picture (game.3vc): phone_img NAME (ui/NAME.png, with a
+  bigger hd/ui/NAME.png on PC and Wii U) and phone_screen_x / _y / _w / _h, where
+  its screen is in that picture (pixels of ui/NAME.png). The phone is scaled so
+  its screen is 200 high, near the top; the rest of it may go off the bottom.
+  Without phone_img a plain phone is drawn.
 
 6.11 Complete example
     character mira "Mira" #e87890

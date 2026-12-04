@@ -373,6 +373,11 @@ def write_theme(out, steam, patch, font=None):
     plate.paste(left, (0, 0))
     plate.paste(right, (left.width, 0))
     save(plate, "namebox.png")
+    # the phone: the open flip phone on Steam's PHONE.DDS (body x 7-557, y 26-1080; its screen
+    # x 55-492, y 148-691), halved in ui/ (images there stay within 1024 pixels)
+    phone = Image.open(io.BytesIO(entry("PHONE.DDS"))).convert("RGBA").crop((7, 26, 558, 1081))
+    phone.save(os.path.join(hd_ui, "phone.png"))
+    phone.resize((phone.width // 2, phone.height // 2), Image.LANCZOS).save(os.path.join(ui, "phone.png"))
     return copy_font(out, font)
 
 
@@ -390,6 +395,11 @@ name_x 58
 name_y 3
 name_size 50
 text_shadow 1
+phone_img phone
+phone_screen_x 24
+phone_screen_y 61
+phone_screen_w 219
+phone_screen_h 272
 """
 
 

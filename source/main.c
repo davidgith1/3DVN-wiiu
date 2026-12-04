@@ -4977,13 +4977,32 @@ static void draw_phone(void)
 		shake = sinf(phone_clock * 60.0f) * 2.0f;   /* ringing: the phone buzzes */
 	}
 	rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 120), Z_OVERLAY - 0.02f);
-	const float w = 172.0f, h = 234.0f, x = (TOP_W - w) / 2.0f + shake, y = 3.0f;
-	rect(x - 1, y - 1, w + 2, h + 2, edge, Z_OVERLAY - 0.01f);
-	rect(x, y, w, h, frame, Z_OVERLAY);
-	rect(x + w / 2 - 16, y + 7, 32, 3, edge, Z_OVERLAY + 0.01f);   /* the speaker */
-	const float sx = x + 7, sy = y + 18, sw = w - 14, sh = h - 34;
+	float sx, sy, sw, sh;
+	const int *n = config.num;
+	Picture *skin = config.images[IMG_PHONE][0] != '\0' && n[NUM_PHONE_SCREEN_W] > 0 && n[NUM_PHONE_SCREEN_H] > 0
+		? get_picture("ui", config.images[IMG_PHONE]) : NULL;
+	if (skin != NULL) {
+		/* the game's own phone: scaled so its screen is 200 high, the screen near the top (the
+		   rest of the phone, a keypad, may go off the bottom) */
+		float k = 200.0f / (float)n[NUM_PHONE_SCREEN_H];
+		float px = (TOP_W - (float)skin->width * k) / 2.0f + shake, py = 22.0f - (float)n[NUM_PHONE_SCREEN_Y] * k;
+		C2D_DrawImageAt(skin->image, px, py, Z_OVERLAY, NULL, k, k);
+		sx = px + (float)n[NUM_PHONE_SCREEN_X] * k;
+		sy = 22.0f;
+		sw = (float)n[NUM_PHONE_SCREEN_W] * k;
+		sh = 200.0f;
+	} else {
+		const float w = 172.0f, h = 234.0f, x = (TOP_W - w) / 2.0f + shake, y = 3.0f;
+		rect(x - 1, y - 1, w + 2, h + 2, edge, Z_OVERLAY - 0.01f);
+		rect(x, y, w, h, frame, Z_OVERLAY);
+		rect(x + w / 2 - 16, y + 7, 32, 3, edge, Z_OVERLAY + 0.01f);   /* the speaker */
+		rect(x + w / 2 - 12, y + h - 13, 24, 9, edge, Z_OVERLAY + 0.01f);   /* the button */
+		sx = x + 7;
+		sy = y + 18;
+		sw = w - 14;
+		sh = h - 34;
+	}
 	rect(sx, sy, sw, sh, screen, Z_OVERLAY + 0.01f);
-	rect(x + w / 2 - 12, y + h - 13, 24, 9, edge, Z_OVERLAY + 0.01f);   /* the button */
 	rect(sx, sy, sw, 14, bar, Z_OVERLAY + 0.02f);
 	const float tz = Z_OVERLAY_TEXT;
 	int count = phone_mail_count();

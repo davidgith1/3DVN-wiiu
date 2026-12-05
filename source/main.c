@@ -3377,7 +3377,25 @@ static void start_effect(const GsEvent *e)
    reply with one of a mail's [[reply words]] (sets the mail's reply variable). Calls ring
    until answered or ignored; a D-mail picks one of a few messages to send. The inbox is
    kept in script variables (_phn, _ph<k>f/s/b/v/r/a), so saves carry it. */
-enum { PHONE_LIST, PHONE_READ, PHONE_CALL, PHONE_DMAIL };
+enum { PHONE_LIST, PHONE_READ, PHONE_CALL, PHONE_DMAIL, PHONE_MENU };
+static int phone_menu_cursor;   /* the menu's icon (0 mail, 1 contacts, 2 web, 3 settings) */
+static int phone_via_menu;      /* the player came to the inbox from the menu (B goes back) */
+
+/* One cell of a picture laid out as a grid (cols x rows), drawn w wide and h high. */
+static void draw_grid_cell(Picture *picture, int cols, int rows, int col, int row, float x, float y,
+	float w, float h, float z)
+{
+	Tex3DS_SubTexture sub = *picture->image.subtex;
+	float u0 = sub.left, u1 = sub.right, v0 = sub.top, v1 = sub.bottom;   /* top > bottom */
+	sub.left = u0 + (u1 - u0) * col / cols;
+	sub.right = u0 + (u1 - u0) * (col + 1) / cols;
+	sub.top = v0 + (v1 - v0) * row / rows;
+	sub.bottom = v0 + (v1 - v0) * (row + 1) / rows;
+	sub.width = (u16)(picture->width / cols);
+	sub.height = (u16)(picture->height / rows);
+	C2D_Image image = { picture->image.tex, &sub };
+	C2D_DrawImageAt(image, x, y, z, NULL, w / (float)sub.width, h / (float)sub.height);
+}
 #define PHONE_MAX_WORDS 8
 static int phone_mode, phone_cursor, phone_reading, phone_word, phone_choice;
 static Wait phone_prev_wait;
@@ -4510,7 +4528,7 @@ static void draw_textbox_contents(void)
 	float text_y = display_options.nvl ? (float)n[NUM_NVL_MARGIN_Y] + (named ? 22.0f : 0.0f)
 		: (float)(named ? n[NUM_TEXT_Y] : n[NUM_NARRATION_Y]);
 	float width = bw - text_x - right_margin;
-	if (!display_options.nvl && gs_variable_number(&state, "_phup")) {
+	if (!display_options.nvl && (gs_variable_number(&state, "_phup") || waiting == PLAY_PHONE)) {
 		/* the phone is up at the side ("phone up"): the lines wrap before it */
 		float phone_left = phone_left_edge();
 		if (phone_left > bx + text_x + 60.0f && bx + text_x + width > phone_left - 4.0f) {
@@ -5124,7 +5142,13 @@ static void draw_phone_at(int blank)
 {
 	{   /* the status plate ("phone date IMG"): top left while the phone is up, fading with it */
 		const char *date = gs_variable_text(&state, "_phdate");
-		Picture *plate = !blank && date != NULL && date[0] ? get_picture("ui", date) : NULL;
+		Picture *plate = NULL;
+		if (!blank && date != NULL && date[0] && phone_unread() > 0) {   /* DATEm: with an envelope */
+			char with_mail[GS_STR_LEN + 2];
+			snprintf(with_mail, sizeof(with_mail), "%sm", date);
+			plate = get_picture("ui", with_mail);
+		}
+		if (plate == NULL && !blank && date != NULL && date[0]) plate = get_picture("ui", date);
 		if (plate != NULL) {
 			C2D_ImageTint tint;
 			C2D_AlphaImageTint(&tint, phone_anim);
@@ -5143,7 +5167,9 @@ static void draw_phone_at(int blank)
 	const int *n = config.num;
 	float slide = 1.0f - phone_anim;
 	slide = slide * slide * 260.0f;   /* slides up from below the screen */
-	if (!blank) rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, (u8)(120 * phone_anim)), Z_OVERLAY - 0.02f);
+	/* in use: the scene dimmed behind it (not with the game's own phone: it keeps the scene) */
+	if (!blank && !(config.images[IMG_PHONE][0] && n[NUM_PHONE_SCREEN_W] > 0))
+		rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, (u8)(120 * phone_anim)), Z_OVERLAY - 0.02f);
 	float sx, sy, sw, sh;
 	Picture *skin = config.images[IMG_PHONE][0] != '\0' && n[NUM_PHONE_SCREEN_W] > 0 && n[NUM_PHONE_SCREEN_H] > 0
 		? get_picture("ui", config.images[IMG_PHONE]) : NULL;
@@ -5155,8 +5181,9 @@ static void draw_phone_at(int blank)
 		float centre = n[NUM_PHONE_X] > 0 ? (float)SCENE_X + (float)n[NUM_PHONE_X] : TOP_W / 2.0f;
 		float px = centre - ((float)n[NUM_PHONE_SCREEN_X] + (float)n[NUM_PHONE_SCREEN_W] / 2.0f) * k + shake;
 		float py = top - (float)n[NUM_PHONE_SCREEN_Y] * k;
-		/* shown by the story: behind the text box, over the characters; in use: on top */
-		C2D_DrawImageAt(skin->image, px, py, blank ? Z_BOX - 0.04f : Z_OVERLAY, NULL, k, k);
+		/* behind the text box, over the characters, as in the game (its screen stays above the
+		   box; the keypad goes under it) */
+		C2D_DrawImageAt(skin->image, px, py, Z_BOX - 0.04f, NULL, k, k);
 		sx = px + (float)n[NUM_PHONE_SCREEN_X] * k + 1.0f;   /* inside the screen's own edge */
 		sy = top + 1.0f;
 		sw = (float)n[NUM_PHONE_SCREEN_W] * k - 2.0f;
@@ -5190,6 +5217,12 @@ static void draw_phone_at(int blank)
 		float hb = sw * (float)bar_img->height / (float)bar_img->width;
 		C2D_DrawImageAt(bar_img->image, sx, sy, Z_OVERLAY + 0.02f, NULL, sw / (float)bar_img->width,
 			hb / (float)bar_img->height);
+		Picture *icon = config.images[IMG_PHONE_MAIL_ICON][0] ? ui_image(IMG_PHONE_MAIL_ICON) : NULL;
+		if (icon != NULL && phone_unread() > 0) {   /* unread mail: an envelope left of the battery */
+			float ih = hb * 0.62f, iw = ih * (float)icon->width / (float)icon->height;
+			C2D_DrawImageAt(icon->image, sx + sw * 0.74f - iw, sy + (hb - ih) / 2, Z_OVERLAY + 0.03f, NULL,
+				iw / (float)icon->width, ih / (float)icon->height);
+		}
 		sy += hb;
 		sh -= hb;
 	}
@@ -5204,11 +5237,26 @@ static void draw_phone_at(int blank)
 		head = sw * (float)title_img->height / (float)title_img->width;
 		C2D_DrawImageAt(title_img->image, sx, sy, Z_OVERLAY + 0.02f, NULL, sw / (float)title_img->width,
 			head / (float)title_img->height);
-	} else if (bg_img == NULL || phone_mode != PHONE_LIST) {
+	} else if ((bg_img == NULL || phone_mode != PHONE_LIST) && phone_mode != PHONE_MENU) {
 		rect(sx, sy, sw, 14, bar, Z_OVERLAY + 0.02f);
 	}
 	const float tz = Z_OVERLAY_TEXT;
 	int count = phone_mail_count();
+
+	if (phone_mode == PHONE_MENU) {   /* the game's menu icons, 2 x 2; the cursor's one lit */
+		Picture *icons = ui_image(IMG_PHONE_MENU);
+		if (icons != NULL) {
+			float size = fminf(sw * 0.3f, sh * 0.28f);
+			for (int i = 0; i < 4; ++i) {
+				float cx = sx + sw * (i % 2 ? 0.7f : 0.3f), cy = sy + sh * (i / 2 ? 0.66f : 0.36f);
+				draw_grid_cell(icons, 4, 2, i, i == phone_menu_cursor, cx - size / 2, cy - size / 2,
+					size, size, tz);
+				hot_add(cx - size / 2, cy - size / 2, size, size, &phone_menu_cursor, i);
+			}
+		}
+		draw_line(HINT("A open   B close"), sx + 6, sy + sh - 13, 0.33f, dim, tz, sw - 12);
+		return;
+	}
 
 	if (phone_mode == PHONE_CALL) {
 		draw_line("Incoming call", sx + 4, sy + 1, 0.36f, dim, tz, sw - 8);
@@ -5652,6 +5700,11 @@ static void draw_top(C3D_RenderTarget *target)
 	}
 	if (waiting == PLAY_PHONE) {
 		draw_scene();
+		/* the game's own phone leaves the line on screen under it (as the game does) */
+		if (phone_prev_wait == PLAY_TEXT && config.images[IMG_PHONE][0] && !phone_by_script
+			&& !ui_hidden && !bottom_text_active()) {
+			draw_textbox();
+		}
 		draw_phone();
 		return;
 	}
@@ -10324,7 +10377,25 @@ static void phone_input(u32 down, float dt)
 		if (down & KEY_DDOWN) phone_cursor = phone_cursor > 0 ? phone_cursor - 1 : 0;
 		if (phone_cursor >= count) phone_cursor = count - 1;
 	}
-	if (down & (KEY_B | KEY_START | KEY_SELECT | KEY_DLEFT | KEY_DRIGHT)) {   /* right / P again: put it away */
+	if (phone_mode == PHONE_MENU) {   /* the menu: a 2 x 2 grid of icons */
+		if (down & (KEY_DLEFT | KEY_DRIGHT)) phone_menu_cursor ^= 1;
+		if (down & (KEY_DUP | KEY_DDOWN)) phone_menu_cursor ^= 2;
+		if (down & (KEY_B | KEY_START | KEY_SELECT)) {
+			phone_close();
+		} else if (down & KEY_A) {
+			if (phone_menu_cursor == 0) {
+				phone_mode = PHONE_LIST;
+				phone_cursor = count > 0 ? count - 1 : 0;
+			} else {
+				snprintf(phone_note, sizeof(phone_note), "Not available");
+				phone_note_left = 1.5f;
+			}
+		}
+		return;
+	}
+	if (phone_via_menu && (down & (KEY_B | KEY_DLEFT))) {   /* back to the menu */
+		phone_mode = PHONE_MENU;
+	} else if (down & (KEY_B | KEY_START | KEY_SELECT | KEY_DLEFT | KEY_DRIGHT)) {   /* right / P again: put it away */
 		phone_close();
 	} else if ((down & KEY_A) && count > 0) {
 		phone_reading = phone_cursor + 1;
@@ -10375,7 +10446,9 @@ static void handle_play_input(u32 down, u32 held, float dt)
 	/* the phone opens once a mail came, or any time in a game with its own phone (phone_img) */
 	if ((down & KEY_DRIGHT) && panel == PANEL_NONE && (phone_mail_count() > 0 || config.images[IMG_PHONE][0])
 		&& (waiting == PLAY_TEXT || waiting == PLAY_MENU)) {
-		phone_open(PHONE_LIST, 0);   /* the player looks at the phone */
+		/* the player looks at the phone: its menu first when the game has one */
+		phone_via_menu = config.images[IMG_PHONE_MENU][0] && ui_image(IMG_PHONE_MENU) != NULL;
+		phone_open(phone_via_menu ? PHONE_MENU : PHONE_LIST, 0);
 		return;
 	}
 	if (waiting == PLAY_GALLERY) {

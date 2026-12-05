@@ -17,7 +17,7 @@ static const char *const image_keys[IMG_COUNT] = {
 	"menu_bg", "backlog_bg", "bottom_bg", "textbox_img", "namebox_img",
 	"choice_img", "choice_sel_img", "item_img", "item_sel_img", "nvl_textbox_img", "advance_img",
 	"phone_img", "phone_bar_img", "phone_bg_img", "phone_title_img", "phone_paper_img",
-	"namebox_right_img", "auto_badge_img", "skip_badge_img"
+	"namebox_right_img", "auto_badge_img", "skip_badge_img", "phone_menu_img", "phone_mail_icon_img"
 };
 
 typedef struct {

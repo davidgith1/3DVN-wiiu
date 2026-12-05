@@ -199,6 +199,7 @@ DAYS = {"SUN": (506, 1237), "MON": (582, 1237), "TUE": (659, 1237), "WED": (429,
 DAY_W, DAY_H = 52, 26
 OPEN_BRACKET, CLOSE_BRACKET = (418, 1237, 427, 1263), (483, 1237, 492, 1263)
 BATTERY, SIGNAL = (456, 1213, 493, 1235), (498, 1213, 530, 1235)
+MAIL_ICON = (419, 1213, 451, 1235)
 
 
 def blocks(d):
@@ -506,9 +507,13 @@ class Converter:
         hd, sd = os.path.join(self.out, "hd", "ui"), os.path.join(self.out, "ui")
         os.makedirs(hd, exist_ok=True)
         os.makedirs(sd, exist_ok=True)
-        plate.save(os.path.join(hd, base + ".png"))
-        plate.resize((plate.width * 400 // 1920, plate.height * 400 // 1920), Image.LANCZOS).save(
-            os.path.join(sd, base + ".png"))
+        for suffix, image in (("", plate), ("m", None)):
+            if suffix == "m":   # the same with an envelope: unread mail (as in the game)
+                image = plate.copy()
+                image.alpha_composite(sheet.crop(MAIL_ICON), (225, 13))
+            image.save(os.path.join(hd, base + suffix + ".png"))
+            image.resize((image.width * 400 // 1920, image.height * 400 // 1920), Image.LANCZOS).save(
+                os.path.join(sd, base + suffix + ".png"))
         return base
 
     def stop_channel(self, channel):
@@ -744,11 +749,20 @@ def write_theme(out, steam, patch, font=None):
               "phone_bg": (2656, 280, 3072, 760),    # the screen's wallpaper
               "phone_title": (2656, 760, 3072, 830), # the mail screen's title strip
               "phone_paper": (2656, 830, 3072, 1056)}  # the white sheet a mail is read on
+    pieces["phone_mail_icon"] = (419, 1213, 451, 1235)   # the envelope: unread mail
     for name, box in pieces.items():
         piece = sheet.crop(box)
         piece.save(os.path.join(hd_ui, name + ".png"))
         piece.resize((max(1, piece.width // 2), max(1, piece.height // 2)), Image.LANCZOS).save(
             os.path.join(ui, name + ".png"))
+    # the menu's icons (mail, contacts, web, settings), each 84 x 80, 102 apart: as they are,
+    # and lit (the row below) for the cursor; 4 x 2 cells
+    menu = Image.new("RGBA", (4 * 84, 2 * 80), (0, 0, 0, 0))
+    for row, top in enumerate((1324, 1426)):
+        for col in range(4):
+            menu.alpha_composite(sheet.crop((2672 + 102 * col, top, 2756 + 102 * col, top + 80)), (84 * col, 80 * row))
+    menu.save(os.path.join(hd_ui, "phone_menu.png"))
+    menu.resize((4 * 42, 2 * 40), Image.LANCZOS).save(os.path.join(ui, "phone_menu.png"))
     return copy_font(out, font)
 
 
@@ -774,6 +788,8 @@ phone_bar_img phone_bar
 phone_bg_img phone_bg
 phone_title_img phone_title
 phone_paper_img phone_paper
+phone_menu_img phone_menu
+phone_mail_icon_img phone_mail_icon
 phone_screen_x 34
 phone_screen_y 70
 phone_screen_w 210

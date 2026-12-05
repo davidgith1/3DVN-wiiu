@@ -488,6 +488,9 @@ blocks. Words are separated by spaces; text containing spaces goes in
   The phone's status plate (e.g. the date): ui/IMG, shown in the top-left
   corner while the player has the phone open (game.3vc phone_date_x /
   phone_date_y place it). A phone shown by "phone up" stands behind the text box.
+    phone plate on|off
+  Shows the status plate on every screen (on), not only with the phone (off,
+  the default), as STEINS;GATE shows its date. Saved with the game.
   The player can open the phone any time a line or a choice is shown: D-pad
   right (P or the right arrow on a PC keyboard). A badge in the top-left corner
   counts unread mails. In the inbox: up/down choose, A reads, B closes; reading

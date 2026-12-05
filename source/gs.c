@@ -1155,6 +1155,14 @@ static int compile_line(Compiler *compiler, const char *line)
 			program->code[index].b = dup_string(joined);
 			return 0;
 		}
+		if (count == 3 && is_word(&tokens[1], "plate")
+			&& (is_word(&tokens[2], "on") || is_word(&tokens[2], "off"))) {   /* the plate on every screen */
+			int index = emit(compiler, OP_PHONE);
+			if (index < 0) return -1;
+			program->code[index].a = dup_string("plate");
+			program->code[index].b = dup_string(tokens[2].text);
+			return 0;
+		}
 		if (count == 3 && is_word(&tokens[1], "date")) {   /* phone date IMG: its status plate */
 			int index = emit(compiler, OP_PHONE);
 			if (index < 0) return -1;
@@ -1162,7 +1170,7 @@ static int compile_line(Compiler *compiler, const char *line)
 			program->code[index].b = dup_string(tokens[2].text);
 			return 0;
 		}
-		if (count != 1) return fail(compiler, "usage: phone [up|down|date IMG|screen KIND ...]%s", "");
+		if (count != 1) return fail(compiler, "usage: phone [up|down|date IMG|plate on|off|screen KIND ...]%s", "");
 		return emit(compiler, OP_PHONE) < 0 ? -1 : 0;
 	}
 
@@ -1834,6 +1842,13 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 			return;
 		}
 		case OP_PHONE:
+			if (instr->a != NULL && instr->b != NULL && instr->a[0] == 'p') {   /* plate on / off: _phplate */
+				if (!gs_variable_set_number(state, "_phplate", instr->b[1] == 'n')) {
+					runtime_error(event, instr->line, "too many variables");
+					return;
+				}
+				break;
+			}
 			if (instr->a != NULL && instr->b != NULL) {   /* date / screen: kept in _phdate / _phscr */
 				if (!gs_variable_set_text(state, instr->a[0] == 's' ? "_phscr" : "_phdate", instr->b)) {
 					runtime_error(event, instr->line, "too many variables");

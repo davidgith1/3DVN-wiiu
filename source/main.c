@@ -4208,6 +4208,20 @@ static const char *talking_frame(const char *asset)
 	return frame;
 }
 
+/* The status plate ("phone date IMG"; IMGm when mail is unread), or NULL. */
+static Picture *date_plate_picture(void)
+{
+	const char *date = gs_variable_text(&state, "_phdate");
+	if (date == NULL || !date[0]) return NULL;
+	Picture *plate = NULL;
+	if (phone_unread() > 0) {
+		char with_mail[GS_STR_LEN + 2];
+		snprintf(with_mail, sizeof(with_mail), "%sm", date);
+		plate = get_picture("ui", with_mail);
+	}
+	return plate != NULL ? plate : get_picture("ui", date);
+}
+
 static void draw_scene(void)
 {
 	if (scene.bg_prev[0] != '\0') {
@@ -4289,6 +4303,13 @@ static void draw_scene(void)
 		u8 shade = (u8)flash_shade;
 		rect(0, 0, TOP_W, TOP_H, C2D_Color32(shade, shade, shade, (u8)(255.0f * flash_left / flash_total)),
 			Z_SPRITE + 0.05f);
+	}
+	if (gs_variable_number(&state, "_phplate")) {   /* "phone plate on": the date on every screen */
+		Picture *plate = date_plate_picture();
+		if (plate != NULL) {
+			C2D_DrawImageAt(plate->image, (float)SCENE_X + (float)config.num[NUM_PHONE_DATE_X],
+				(float)config.num[NUM_PHONE_DATE_Y], Z_OVERLAY, NULL, 1.0f, 1.0f);
+		}
 	}
 }
 
@@ -5297,13 +5318,9 @@ static void draw_phone_at(int blank)
 		   (not on a dark one, as during the opening call) */
 		const char *scr = gs_variable_text(&state, "_phscr");
 		int on_screen = !blank || (scr != NULL && scr[0] && strncmp(scr, "dark", 4) != 0);
-		Picture *plate = NULL;
-		if (on_screen && date != NULL && date[0] && phone_unread() > 0) {   /* DATEm: with an envelope */
-			char with_mail[GS_STR_LEN + 2];
-			snprintf(with_mail, sizeof(with_mail), "%sm", date);
-			plate = get_picture("ui", with_mail);
-		}
-		if (plate == NULL && on_screen && date != NULL && date[0]) plate = get_picture("ui", date);
+		(void)date;
+		/* with "phone plate on" the scene draws it already */
+		Picture *plate = on_screen && !gs_variable_number(&state, "_phplate") ? date_plate_picture() : NULL;
 		if (plate != NULL) {
 			C2D_ImageTint tint;
 			C2D_AlphaImageTint(&tint, phone_anim);

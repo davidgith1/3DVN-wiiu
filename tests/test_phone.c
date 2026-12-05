@@ -92,6 +92,21 @@ int main(void)
 		CHECK(p == NULL);
 		gs_free(p);
 	}
+
+	/* "phone plate on|off": the status plate on every screen, kept in _phplate (saved) */
+	GsProgram *plate = gs_compile("phone plate on\n\"a\"\nphone plate off\n\"b\"\n", err, sizeof(err));
+	CHECK(plate != NULL);
+	if (plate != NULL) {
+		gs_state_init(plate, &state);
+		gs_next(plate, &state, &event);
+		CHECK(event.type == GS_EV_SAY && gs_variable_number(&state, "_phplate") == 1);
+		gs_next(plate, &state, &event);
+		CHECK(event.type == GS_EV_SAY && gs_variable_number(&state, "_phplate") == 0);
+		gs_free(plate);
+	}
+	GsProgram *bad_plate = gs_compile("phone plate maybe\n", err, sizeof(err));
+	CHECK(bad_plate == NULL);
+	gs_free(bad_plate);
 	if (failures == 0) printf("phone: all tests passed\n");
 	return failures != 0;
 }

@@ -79,6 +79,9 @@ CHA_ASIDE_FLAG = 2410
 # the names on the name plate: off-white as in the game (3DVN tints them with its accent colour,
 # orange, otherwise); measured from the playthrough
 NAME_COLOR = "#e4e1dd"
+# flag 2616: the date plate on every screen (the prologue: from Okabe's first mail; off for
+# Kurisu's death until the hall; each chapter turns it on)
+PLATE_FLAG = 2616
 CHA_CUT.add(CHA_FLASH)
 
 
@@ -924,6 +927,12 @@ class Converter:
                 if isinstance(pic, int):
                     self.scene_bg = self.media("bg", pic, self.write_bg)
             return []
+        if name in ("InstSetFlag", "InstResetFlag") and args and args[0] == PLATE_FLAG:
+            on = name == "InstSetFlag"
+            if on == getattr(self, "plate_on", False):
+                return []
+            self.plate_on = on
+            return ["phone plate on" if on else "phone plate off"]
         if name in ("InstSetFlag", "InstResetFlag") and args and args[0] == CHA_ASIDE_FLAG:
             out = ["hide * fade 0.3"] if self.shown else []
             if name == "InstResetFlag":

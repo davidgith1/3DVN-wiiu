@@ -43,7 +43,10 @@ PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 110: "phone d
 # the next line); 29 and 336 take them all away
 CHA_WORK, CHA_STRIDE, CHA_X, CHA_FACE = 5100, 40, 0, 12
 CHA_RESET = {63 + k: k for k in range(8)}
-CHA_CLEAR = {29, 336}
+# characters leave: 29 releases them all; 1142-1145 start the game's cut transition (label
+# 1301) to another shot, as does BGswap (not 336: that one only returns)
+CHA_CLEAR = {29}
+CHA_CUT = {1142, 1143, 1144, 1145}
 
 
 # ---------------------------------------------------------------------------- archives
@@ -682,6 +685,14 @@ class Converter:
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in CHA_CLEAR:
             return self.cha_clear()
+        if (name == "InstBGswap" or (name == "InstCallFar" and len(args) >= 2 and args[0] == 6
+                                     and args[1] in CHA_CUT)):
+            # a new shot (the layer-2 picture swapped in, or the game's cut): who was on screen
+            # leaves; characters loaded for the new shot still come with the next line
+            out = ["hide * fade 0.3"] if self.shown else []
+            self.shown = {}
+            self.cha = {k: v for k, v in self.cha.items() if k in self.cha_dirty}
+            return out
         if name == "InstBGMplay" and isinstance(args[-1], int):
             music = self.media("bgm", args[-1], self.write_audio("bgm"))
             return [f"music bgm/{music} fade 1"] if music else []

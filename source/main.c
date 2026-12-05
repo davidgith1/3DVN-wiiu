@@ -5195,13 +5195,13 @@ static void draw_phone_screen(float sx, float sy, float sw, float sh)
 	}
 	if (!strcmp(kind, "video")) {   /* a video playing: static */
 		unsigned seed = now_ms() / 50u;
-		for (int i = 0; i < 260; ++i) {
+		for (int i = 0; i < 2600; ++i) {   /* fine grain, as the game's */
 			seed = seed * 1103515245u + 12345u;
 			float x = sx + (float)((seed >> 8) % 1000u) / 1000.0f * sw;
 			seed = seed * 1103515245u + 12345u;
 			float y = top + (float)((seed >> 8) % 1000u) / 1000.0f * h;
 			u8 v = (u8)(60 + (seed >> 20) % 140u);
-			rect(x, y, 1.2f, 1.2f, C2D_Color32(v, v, v, 255), tz);
+			rect(x, y, 0.7f, 0.7f, C2D_Color32(v, v, v, 200), tz);
 		}
 		return;
 	}
@@ -5280,13 +5280,17 @@ static void draw_phone_at(int blank)
 {
 	{   /* the status plate ("phone date IMG"): top left while the phone is up, fading with it */
 		const char *date = gs_variable_text(&state, "_phdate");
+		/* shown while the player uses the phone, or while the story has something on its screen
+		   (not on a dark one, as during the opening call) */
+		const char *scr = gs_variable_text(&state, "_phscr");
+		int on_screen = !blank || (scr != NULL && scr[0] && strncmp(scr, "dark", 4) != 0);
 		Picture *plate = NULL;
-		if (!blank && date != NULL && date[0] && phone_unread() > 0) {   /* DATEm: with an envelope */
+		if (on_screen && date != NULL && date[0] && phone_unread() > 0) {   /* DATEm: with an envelope */
 			char with_mail[GS_STR_LEN + 2];
 			snprintf(with_mail, sizeof(with_mail), "%sm", date);
 			plate = get_picture("ui", with_mail);
 		}
-		if (plate == NULL && !blank && date != NULL && date[0]) plate = get_picture("ui", date);
+		if (plate == NULL && on_screen && date != NULL && date[0]) plate = get_picture("ui", date);
 		if (plate != NULL) {
 			C2D_ImageTint tint;
 			C2D_AlphaImageTint(&tint, phone_anim);
@@ -5315,8 +5319,16 @@ static void draw_phone_at(int blank)
 		/* the game's own phone: scaled so its screen is 200 high, the screen near the top (the
 		   rest of the phone, a keypad, may go off the bottom) */
 		float size = (float)n[NUM_PHONE_SIZE], top = (float)n[NUM_PHONE_Y] + slide;
-		float k = size / (float)n[NUM_PHONE_SCREEN_H];
 		float centre = n[NUM_PHONE_X] > 0 ? (float)SCENE_X + (float)n[NUM_PHONE_X] : TOP_W / 2.0f;
+		const char *screen_kind = gs_variable_text(&state, "_phscr");
+		if (blank && screen_kind != NULL && !strncmp(screen_kind, "video", 5)) {
+			/* a video on it: held up close, the screen filling the view, the scene in a white haze */
+			rect(0, 0, TOP_W, TOP_H, C2D_Color32(235, 235, 235, (u8)(210 * phone_anim)), Z_BOX - 0.05f);
+			size = TOP_H * 1.12f;
+			top = -TOP_H * 0.04f + slide;
+			centre = TOP_W * 0.43f;
+		}
+		float k = size / (float)n[NUM_PHONE_SCREEN_H];
 		float px = centre - ((float)n[NUM_PHONE_SCREEN_X] + (float)n[NUM_PHONE_SCREEN_W] / 2.0f) * k + shake;
 		float py = top - (float)n[NUM_PHONE_SCREEN_Y] * k;
 		/* behind the text box, over the characters, as in the game (its screen stays above the

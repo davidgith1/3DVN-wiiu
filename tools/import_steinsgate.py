@@ -43,9 +43,10 @@ PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 220: "phone d
 # the next line); 29 and 336 take them all away
 CHA_WORK, CHA_STRIDE, CHA_X, CHA_FACE = 5100, 40, 0, 12
 CHA_RESET = {63 + k: k for k in range(8)}
-# characters leave: 29 releases them all; 1142-1145 start the game's cut transition (label
-# 1301) to another shot, as does BGswap (not 336: that one only returns)
-CHA_CLEAR = {29}
+# characters leave: 29 releases them all, 336 takes them away (as the playthrough shows: e.g.
+# before the explosion); 1142-1145 start the game's cut transition (label 1301) to another
+# shot, as does BGswap
+CHA_CLEAR = {29, 336}
 CHA_CUT = {1142, 1143, 1144, 1145}
 
 
@@ -251,6 +252,9 @@ class Converter:
         self.done_mails = set()
         self.phone_shown = self.phone_flag = False
         self.last_when, self.popup = "", ""
+        self.current_bg = self.scene_bg = ""
+        self.screen_next = []    # phone screens waiting for the next line
+        self.cha_reset = set()   # character slots reset by a macro since the last line   # the picture shown; the scene's own (layer 1)
         self.cg_up, self.cg_waiting = False, {}   # an event picture up; shows held back meanwhile
         self.prelude = []   # script lines that go before the story (thread variables)
 
@@ -353,6 +357,11 @@ class Converter:
         """the characters loaded or changed since the last line: shown where the script put
         them (their x on its 1280-wide screen; 640 the centre), before that line"""
         out = []
+        for slot in sorted(self.cha_reset - self.cha_dirty):   # reset and not loaded again: gone
+            if slot in self.shown:
+                del self.shown[slot]
+                out.append(f"hide ch{slot} fade 0.3")
+        self.cha_reset = set()
         for slot in sorted(self.cha_dirty):
             cha = self.cha.get(slot)
             made = self.sprite(cha["eid"], cha["face"]) if cha and cha["eid"] is not None else None
@@ -657,7 +666,7 @@ class Converter:
                     if len(t) == 4 and t[:3] == ["op28", CONTACT_WORK, "op14"] and isinstance(t[3], int):
                         self.contact = t[3]
                     if len(t) == 4 and t[:3] == ["op28", SCREEN_WORK, "op14"] and isinstance(t[3], int):
-                        out.append(self.screen(SCREENS.get(t[3], "dark")))
+                        self.screen_next.append([self.screen(SCREENS.get(t[3], "dark")), 1])
                     if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
                         self.date = t[3]
                     continue
@@ -669,7 +678,22 @@ class Converter:
                         self.phone_shown = False
                     if line.startswith("phone up") or line.startswith("phone down"):
                         self.phone_shown = self.phone_flag = line.startswith("phone up")
+                    if line.startswith("phone screen"):
+                        # the phone takes a new screen during the next line (as the game shows;
+                        # opening an attachment a line later still)
+                        self.screen_next.append([line, 2 if line.startswith("phone screen attach") else 1])
+                        continue
                     out.append(line)
+                    if re.match(r'^(c\d+: )?"', line) and self.screen_next:
+                        for entry in self.screen_next:
+                            entry[1] -= 1
+                        late = [e[0] for e in self.screen_next if e[1] <= 0]
+                        self.screen_next = [e for e in self.screen_next if e[1] > 0]
+                        for screen in late:
+                            out.append(screen)
+                            if self.phone_flag and not self.phone_shown:
+                                out.append("phone up")
+                                self.phone_shown = True
                     if line.startswith("phone screen") and self.phone_flag and not self.phone_shown:
                         # the game still has it up (put away here at a scene change): back
                         out.append("phone up")
@@ -699,6 +723,13 @@ class Converter:
             else:
                 lines.append(quote(text))
             return lines
+        if name == "InstBGload" and len(args) >= 2 and args[1] == "x" and args[0] != 1:
+            # BGload [n, ScrWork[4507]]: the scene's own picture (layer 1's) loaded again to come
+            # back to it, e.g. after an event picture
+            if self.current_bg.lower().startswith("ev_") and self.scene_bg:
+                self.current_bg = self.scene_bg
+                return [f"bg {self.scene_bg} fade 0.4"]
+            return []
         if name == "InstBGload" and len(args) >= 2 and isinstance(args[1], int):
             # the game loads pictures into several buffers (1, 2, 4, 8 ...) and shows one: buffer 1
             # is the scene; on the others only event pictures (EV_...) are shown here, not the
@@ -710,8 +741,13 @@ class Converter:
             out = ["hide * fade 0.3"] if self.shown else []    # a new scene: the figures go
             self.shown = {}
             if picture < 0:
+                self.current_bg = "black"
                 return out + ["bg black fade 0.4"]
             bg = self.media("bg", picture, self.write_bg)
+            if bg:
+                self.current_bg = bg
+                if layer == 1:
+                    self.scene_bg = bg
             return out + ([f"bg {bg} fade 0.4"] if bg else [])
         if name == "InstCHAload" and len(args) >= 3 and isinstance(args[2], int):
             # (buffer, 1 << k, sheet): character k gets this sheet; its face and x follow
@@ -721,7 +757,9 @@ class Converter:
             self.cha_dirty.add(slot)
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in CHA_RESET:
-            self.cha[CHA_RESET[args[1]]] = {"eid": None, "x": 640, "face": 1}
+            slot = CHA_RESET[args[1]]
+            self.cha[slot] = {"eid": None, "x": 640, "face": 1}
+            self.cha_reset.add(slot)   # it leaves, unless loaded again before the next line
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in CHA_CLEAR:
             return self.cha_clear()

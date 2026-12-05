@@ -51,6 +51,10 @@ CHA_MOVE, CHA_MOVE_X = 395, 5100
 LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LAYER_X: "x"}
 LAYER_RESET = {6 + k: k for k in range(8)}
 LAYER_IN = 425
+# macro 760 (MACROSYS 889, which clears flags 2400 + k) takes the pictures off: chapter 1's
+# title before its opening picture. Its relatives 763 / 774 keep buffer 1 (SG01_08: bg22a back
+# after a black overlay), and a new scene picture clears the other buffers anyway
+LAYERS_OUT = {760}
 PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 220: "phone down",
                 367: "phone down", 413: "phone down", 415: "phone down", 440: "phone down"}
 # characters: CHAload (buffer, 1 << k, sheet) loads character buffer k; its ScrWork block is
@@ -913,6 +917,10 @@ class Converter:
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_SHOW:
             self.layers[self.last_loaded]["shown"] = True
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYERS_OUT:
+            for layer in self.layers:
+                layer["shown"] = False
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] == LAYER_IN:
             # buffer 2's picture comes in (a transition) and is the scene's from then on

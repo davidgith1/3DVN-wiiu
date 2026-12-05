@@ -48,7 +48,12 @@ LAYER_SHOW = {504, 510}
 INSET_SLOT, LAYER_X = 7, 0
 # macro 395 moves the character loaded last to ScrWork[5100] (Mayuri beside the capsule toys)
 CHA_MOVE, CHA_MOVE_X = 395, 5100
-LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LAYER_X: "x"}
+LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LAYER_X: "x", 1: "y",
+                2: "rx", 3: "ry", 4: "zoom", 5: "rw", 6: "rh", 9: "view"}
+# a buffer's view of its picture (1280x720 screen units): field 9 = 2: centred on (x, y) at
+# zoom / 1000; field 9 = 1: the rectangle rx, ry, rw, rh. The cafe in chapter 1, the lab's
+# close-ups: as in the playthrough
+VIEW_FIELDS = ("x", "y", "rx", "ry", "zoom", "rw", "rh", "view")
 LAYER_RESET = {6 + k: k for k in range(8)}
 LAYER_IN = 425
 # macro 760 (MACROSYS 889, which clears flags 2400 + k) takes the pictures off: chapter 1's
@@ -72,6 +77,8 @@ CHA_CUT = {1142, 1143, 1144, 1145, 252}   # 252: the playthrough (Mayuri gone at
 # capsule-toy inset; her first pose gone before the second as Okabe returns to the hall);
 # 334 flashes the screen (a fade on buffer 2) and the characters go: the scream in the hall
 CHA_FLASH = 334
+# the game's cuts are 1142, buffer 2 loaded, 1144: 1144 brings that picture in (all 8 in chapter 1)
+CUT_IN = 1144
 # flag 2410 off: the characters on screen step aside (kept); on again: whoever came meanwhile
 # goes and they are back (chapter 1: the intro's Mayuri gives way to the memory of her first
 # day at the lab, then returns, as in the playthrough)
@@ -291,7 +298,8 @@ class Converter:
         # the game's picture buffers 1, 2, 4 ... 128 (k = 0 ... 7): what each holds (an archive
         # entry, a colour "#rrggbb" or None), whether it is shown (flag 2400 + k) and its place in
         # the drawing order (ScrWork[4500 + 40k + 8]; on a tie the lower buffer is in front)
-        self.layers = [{"pic": None, "shown": False, "prio": 0, "level": 0, "mode": 0, "x": 0} for _ in range(LAYERS)]
+        self.layers = [dict({"pic": None, "shown": False, "prio": 0, "level": 0, "mode": 0},
+                            **{f: 0 for f in VIEW_FIELDS}) for _ in range(LAYERS)]
         self.inset_shown = None   # (sprite, x, y) of the inset in front, or None
         self.last_cha = None
         self.last_loaded = 0
@@ -348,7 +356,7 @@ class Converter:
                 and self.bg_has_alpha(self.layers[order[-1]]["pic"]) and len(order) > 1:
             k = order.pop()
             if self.inset_want is None:   # the front one (insets over insets: rare, the front kept)
-                self.inset_want = self.inset(self.layers[k]["pic"], self.layers[k]["x"])
+                self.inset_want = self.inset(self.layers[k]["pic"], self.layers[k]["x"] if self.layers[k]["view"] != 2 else 0)
         for k in reversed(order):
             pic = self.layers[k]["pic"]
             if isinstance(pic, str) and self.layers[k]["mode"] == TINT_MODE:
@@ -357,30 +365,63 @@ class Converter:
                     continue
                 if level < 256:
                     pic = "%s%02x" % (pic, level * 255 // 256)   # "#rrggbbaa": see-through
+            if isinstance(pic, int):
+                box = self.view_box(self.layers[k])
+                if box is not None:
+                    pic = ("z", pic, box)
             stack.append(pic)
-            if (isinstance(pic, str) and len(pic) == 7) or (isinstance(pic, int) and not self.bg_has_alpha(pic)):
+            if (isinstance(pic, str) and len(pic) == 7) or (isinstance(pic, int) and not self.bg_has_alpha(pic)) \
+                    or (isinstance(pic, tuple) and not self.bg_has_alpha(pic[1])):
                 break
         if not stack:
             return None
         stack.reverse()
-        self.base_now = stack[0]
+        self.base_now = stack[0][1] if isinstance(stack[0], tuple) else stack[0]
         if len(stack) == 1 and isinstance(stack[0], str) and len(stack[0]) == 7:
             return self.colour(stack[0])
-        if len(stack) == 1 and not self.bg_has_alpha(stack[0]):
+        if len(stack) == 1 and isinstance(stack[0], int) and not self.bg_has_alpha(stack[0]):
             return self.media("bg", stack[0], self.write_bg)
-        names = [p[1:] if isinstance(p, str) else os.path.splitext(self.arc["bg"].name(p))[0].lower() for p in stack]
+
+        def label(p):
+            if isinstance(p, str):
+                return p[1:]
+            if isinstance(p, tuple):
+                return os.path.splitext(self.arc["bg"].name(p[1]))[0].lower() + "_v%d_%d_%d_%d" % p[2]
+            return os.path.splitext(self.arc["bg"].name(p))[0].lower()
+        names = [label(p) for p in stack]
         base = "__".join(reversed(names))   # named after the front picture (ev_... stays ev_...)
         if ("bg", base) not in self.done:
             from PIL import Image
             self.done.add(("bg", base))
             image = Image.new("RGBA", (1920, 1080), (0, 0, 0, 255))
             for p in stack:
-                part = Image.new("RGBA", image.size, p) if isinstance(p, str) else self.bg_rgba(p)
+                if isinstance(p, str):
+                    part = Image.new("RGBA", image.size, p)
+                elif isinstance(p, tuple):   # the buffer's view: that part, filling the screen
+                    x0, y0, x1, y1 = p[2]
+                    part = self.bg_rgba(p[1]).crop((round(x0 * 1.5), round(y0 * 1.5), round(x1 * 1.5),
+                                                    round(y1 * 1.5))).resize(image.size, Image.LANCZOS)
+                else:
+                    part = self.bg_rgba(p)
                 image.alpha_composite(part.resize(image.size) if part.size != image.size else part)
             buf = io.BytesIO()
             image.convert("RGB").save(buf, "PNG")
             self.write_bg(base, buf.getvalue())
         return base
+
+    def view_box(self, layer):
+        """the part of its picture a buffer shows (1280x720 units), or None for all of it"""
+        if layer["view"] == 2 and layer["zoom"] > 1000:
+            w, h = 1280 * 1000 / layer["zoom"], 720 * 1000 / layer["zoom"]
+            x0 = min(max(layer["x"] - w / 2, 0), 1280 - w)
+            y0 = min(max(layer["y"] - h / 2, 0), 720 - h)
+            box = (x0, y0, x0 + w, y0 + h)
+        elif layer["view"] == 1 and layer["rw"] > 0 and layer["rh"] > 0 \
+                and (layer["rx"], layer["ry"], layer["rw"], layer["rh"]) != (0, 0, 1280, 720):
+            box = (layer["rx"], layer["ry"], min(layer["rx"] + layer["rw"], 1280), min(layer["ry"] + layer["rh"], 720))
+        else:
+            return None
+        return tuple(round(v) for v in box)
 
     def inset(self, eid, shift):
         """an inset picture as a sprite: (name, x, y) in the 400-wide scene area"""
@@ -832,6 +873,15 @@ class Converter:
                         field = LAYER_FIELDS[(t[1] - LAYER_WORK) % LAYER_STRIDE]
                         self.layers[(t[1] - LAYER_WORK) // LAYER_STRIDE][field] = t[3]
                         continue
+                    if len(t) == 5 and t[0] == "op28" and t[2] == "op14" and t[3] == "op28" \
+                            and all(isinstance(v, int) and LAYER_WORK <= v < LAYER_WORK + LAYERS * LAYER_STRIDE
+                                    for v in (t[1], t[4])) \
+                            and (t[1] - LAYER_WORK) % LAYER_STRIDE in LAYER_FIELDS \
+                            and (t[1] - LAYER_WORK) % LAYER_STRIDE == (t[4] - LAYER_WORK) % LAYER_STRIDE:
+                        field = LAYER_FIELDS[(t[1] - LAYER_WORK) % LAYER_STRIDE]   # one buffer's to another
+                        self.layers[(t[1] - LAYER_WORK) // LAYER_STRIDE][field] = \
+                            self.layers[(t[4] - LAYER_WORK) // LAYER_STRIDE][field]
+                        continue
                     if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
                         plate = self.date_plate(t[3])
                         if plate:
@@ -951,7 +1001,7 @@ class Converter:
             self.layers[args[0] - LAYER_FLAG]["shown"] = name == "InstSetFlag"
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_RESET:
-            self.layers[LAYER_RESET[args[1]]].update(prio=0, level=0, mode=0, x=0)
+            self.layers[LAYER_RESET[args[1]]].update(prio=0, level=0, mode=0, **{f: 0 for f in VIEW_FIELDS})
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_SHOW:
             self.layers[self.last_loaded]["shown"] = True
@@ -1000,6 +1050,11 @@ class Converter:
             self.cha = {k: v for k, v in self.cha.items() if k in self.cha_dirty}
             if name == "InstCallFar" and args[1] == CHA_FLASH:
                 out.append("flash 0.6")
+            if name == "InstCallFar" and args[1] == CUT_IN and self.layers[1]["pic"] is not None:
+                # the cut's new shot: buffer 2, loaded between 1142 and 1144, is the scene now
+                # (the workshop when Kurisu visits the lab, as in the playthrough)
+                self.layers[0].update(pic=self.layers[1]["pic"], shown=True)
+                self.layers[1]["shown"] = False
             return out
         if name == "InstBGMplay" and isinstance(args[-1], int):
             music = self.media("bgm", args[-1], self.write_audio("bgm"))

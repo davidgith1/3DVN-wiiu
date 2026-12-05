@@ -5270,7 +5270,10 @@ static void draw_phone_at(int blank)
 		   the room (the small phones of the games' own skins) */
 		int word_chip = word_rows > 1;
 		if (word_chip) word_rows = 1;
-		float base = sy + sh - (replying ? 16.0f + 15.0f * word_rows : sent[0] != '\0' ? 30.0f : 16.0f);
+		/* the chip stands where the hint was (its arrows say Left/Right) */
+		float base = sy + sh - (replying ? (word_chip ? 16.0f : 16.0f + 15.0f * word_rows)
+			: sent[0] != '\0' ? 30.0f : 16.0f);
+		const float body_top = 44.0f;   /* below From, the subject and the rule */
 		u32 ink = text, ink_head = accent;
 		if (paper_img != NULL) {   /* the mail on the game's white sheet, in dark ink */
 			C2D_DrawImageAt(paper_img->image, sx + 2, sy + 15, Z_OVERLAY + 0.02f, NULL,
@@ -5279,15 +5282,16 @@ static void draw_phone_at(int blank)
 			ink_head = C2D_Color32(30, 70, 150, 255);
 		}
 		char header[GS_STR_LEN + 8];
-		snprintf(header, sizeof(header), "From: %s", phone_field(k, 'f'));
-		draw_line(header, sx + 7, sy + 18, 0.37f, ink_head, tz, sw - 14);
-		draw_line(phone_field(k, 's'), sx + 7, sy + 31, 0.37f, ink, tz, sw - 14);
-		rect(sx + 6, sy + 45, sw - 12, 1, paper_img ? C2D_Color32(170, 170, 180, 255) : C2D_Color32(60, 80, 92, 255), tz);
+		/* a sent mail's sender field already says "To: ..." */
+		snprintf(header, sizeof(header), strncmp(phone_field(k, 'f'), "To: ", 4) ? "From: %s" : "%s", phone_field(k, 'f'));
+		draw_line(header, sx + 7, sy + 17, 0.35f, ink_head, tz, sw - 14);
+		draw_line(phone_field(k, 's'), sx + 7, sy + 28, 0.35f, ink, tz, sw - 14);
+		rect(sx + 6, sy + 41, sw - 12, 1, paper_img ? C2D_Color32(170, 170, 180, 255) : C2D_Color32(60, 80, 92, 255), tz);
 		{   /* the body, wrapped, from phone_scroll on, as many lines as the sheet holds; the
 			   reply words ([[word]]) in blue as in the game */
 			const float scale = 0.34f, line_h = 11.0f, width = sw - 14;
 			const u32 word_ink = C2D_Color32(40, 90, 200, 255);
-			int shown_lines = (int)((base - 4 - (sy + 49)) / line_h);
+			int shown_lines = (int)((base - 4 - (sy + body_top)) / line_h);
 			if (shown_lines < 1) shown_lines = 1;
 			static char marked[PHONE_BODY_MAX];
 			size_t mlen = 0;   /* the body with [[ and ]] as single bytes 1 and 2 */
@@ -5316,7 +5320,7 @@ static void draw_phone_at(int blank)
 				if (len == 0 && *q && *q != '\n') { row[0] = *q++; len = 1; }   /* never stuck */
 				row[len] = '\0';
 				int visible_row = line >= phone_scroll && line < phone_scroll + shown_lines;
-				float x = sx + 7, y = sy + 49 + (line - phone_scroll) * line_h;
+				float x = sx + 7, y = sy + body_top + (line - phone_scroll) * line_h;
 				char piece[512];
 				size_t plen = 0;
 				for (size_t c = 0; c <= len; ++c) {   /* pieces between the word marks */
@@ -5343,13 +5347,14 @@ static void draw_phone_at(int blank)
 			phone_body_lines = line;
 			phone_body_shown = shown_lines;
 			if (line > shown_lines) {   /* more above / below: a small bar at the right */
-				float track = base - 4 - (sy + 49), bar = track * shown_lines / line;
-				rect(sx + sw - 4, sy + 49 + track * phone_scroll / line, 2, bar, C2D_Color32(120, 130, 150, 255), tz);
+				float track = base - 4 - (sy + body_top), bar = track * shown_lines / line;
+				rect(sx + sw - 4, sy + body_top + track * phone_scroll / line, 2, bar, C2D_Color32(120, 130, 150, 255), tz);
 			}
 		}
 		if (reply_var[0] != '\0' && word_count > 0 && sent[0] == '\0') {
 			float cx = sx + 5, cy = base + 1;   /* one row of words above the hint */
 			if (word_chip) {
+				cy = sy + sh - 15;
 				char chip[GS_NAME_LEN + 16];
 				snprintf(chip, sizeof(chip), "< %s >", words[phone_word]);
 				float cw = fminf(phone_text_width(chip, 0.34f) + 8, sw - 10);
@@ -5366,7 +5371,7 @@ static void draw_phone_at(int blank)
 				hot_add(cx, cy, cw, 13, &phone_word, i);
 				cx += cw + 4;
 			}
-			draw_line(HINT("Left/Right word  A reply"), sx + 5, sy + sh - 13, 0.31f, dim, tz,
+			if (!word_chip) draw_line(HINT("Left/Right word  A reply"), sx + 5, sy + sh - 13, 0.31f, dim, tz,
 				sw - 10);
 		} else {
 			if (sent[0] != '\0') {
@@ -10279,6 +10284,30 @@ static void phone_input(u32 down, float dt)
 			snprintf(name, sizeof(name), "_ph%da", phone_reading);
 			gs_variable_set_text(&state, name, words[phone_word]);
 			gs_variable_set_text(&state, reply_var_copy, words[phone_word]);
+			{   /* the reply's own mail, when the script gave one (VAR_Nf / _Ns / _Nb for word N):
+				   filed at once as the player's sent mail */
+				char key[GS_NAME_LEN + 8], from[GS_STR_LEN], subject[GS_STR_LEN], text[GS_STR_LEN];
+				snprintf(key, sizeof(key), "%s_%df", reply_var_copy, phone_word + 1);
+				const char *f = gs_variable_text(&state, key);
+				if (f != NULL) {
+					snprintf(from, sizeof(from), "%s", f);
+					snprintf(key, sizeof(key), "%s_%ds", reply_var_copy, phone_word + 1);
+					snprintf(subject, sizeof(subject), "%s", gs_variable_text(&state, key) ? gs_variable_text(&state, key) : "");
+					snprintf(key, sizeof(key), "%s_%db", reply_var_copy, phone_word + 1);
+					snprintf(text, sizeof(text), "%s", gs_variable_text(&state, key) ? gs_variable_text(&state, key) : "");
+					long k = gs_variable_number(&state, "_phn") + 1;
+					if (k <= GS_PHONE_MAX_MAILS) {
+						char field[GS_NAME_LEN];
+						gs_variable_set_number(&state, "_phn", k);
+						snprintf(field, sizeof(field), "_ph%ldf", k); gs_variable_set_text(&state, field, from);
+						snprintf(field, sizeof(field), "_ph%lds", k); gs_variable_set_text(&state, field, subject);
+						snprintf(field, sizeof(field), "_ph%ldb", k); gs_variable_set_text(&state, field, text);
+						snprintf(field, sizeof(field), "_ph%ldv", k); gs_variable_set_text(&state, field, "");
+						snprintf(field, sizeof(field), "_ph%ldr", k); gs_variable_set_number(&state, field, 1);
+						snprintf(field, sizeof(field), "_ph%lda", k); gs_variable_set_text(&state, field, "");
+					}
+				}
+			}
 			char entry[GS_STR_LEN];
 			snprintf(entry, sizeof(entry), "(Replied to %s: %s)", phone_field(phone_reading, 'f'), words[phone_word]);
 			backlog_push("", 0, entry);

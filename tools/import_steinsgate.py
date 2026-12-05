@@ -414,7 +414,6 @@ class Converter:
             for j, (word, reply, follow) in enumerate(branches):
                 word = word.encode()[:31].decode(errors="ignore")   # as the phone keeps it
                 out.append(("if" if j == 0 else "elif") + f" mr{m} == {quote(word)}")
-                out += self.mail(reply, again=True)
                 if follow is not None:
                     out += self.mail(follow, again=True)
                 out.append(f"set {var} = {follow if follow is not None else 1}")
@@ -456,9 +455,22 @@ class Converter:
         def q(text):
             return quote(text.replace("\n", "\x00")).replace("\x00", "\\n")
         sent = " sent" if record[0] in (1, 3) else ""
-        if has_words:   # the player may answer with one of the highlighted words
-            return [f"set mr{mid} = \"\"",
-                    f"phonemail {q(contact or '?')} {q(subject)} {q(body)} reply mr{mid}{sent}"]
+        if has_words:   # the player may answer with one of the highlighted words; each word's
+            # reply (Okabe's mail, links 1..) is filed by the phone the moment he replies
+            out = [f"set mr{mid} = \"\"",
+                   f"phonemail {q(contact or '?')} {q(subject)} {q(body)} reply mr{mid}{sent}"]
+            replies = [x for x in record[4:12] if x != 999 and x < len(records)]
+            for n, reply in enumerate(replies, 1):
+                r_subject, r_contact, r_body = self.mail_text(reply)
+                r_body = r_body.replace("[[", "").replace("]]", "")
+                if len(r_body.encode()) > 240:
+                    os.makedirs(os.path.join(self.out, "mail"), exist_ok=True)
+                    with open(os.path.join(self.out, "mail", f"{reply}.txt"), "w", encoding="utf-8") as f:
+                        f.write(r_body)
+                    r_body = f"file:mail/{reply}.txt"
+                out += [f"set mr{mid}_{n}f = {q('To: ' + r_contact if r_contact else 'Sent')}",
+                        f"set mr{mid}_{n}s = {q(r_subject)}", f"set mr{mid}_{n}b = {q(r_body)}"]
+            return out
         return [f"phonemail {q(contact or '?')} {q(subject)} {q(body)}{sent}"]
 
     def date_plate(self, value):
@@ -725,7 +737,7 @@ def write_theme(out, steam, patch, font=None):
         badge.alpha_composite(sheet.crop((x - 1, 765, x + 107, 807)).resize((106, 42)), (0, 42))
         save(badge, name + ".png")
     # the phone: the open flip phone on Steam's PHONE.DDS (body x 7-557, y 26-1080; its screen
-    # x 55-492, y 148-691), halved in ui/ (images there stay within 1024 pixels)
+    # glass x 67-486, y 140-666 in the crop), halved in ui/ (images there stay within 1024 pixels)
     sheet = Image.open(io.BytesIO(entry("PHONE.DDS"))).convert("RGBA")
     pieces = {"phone": (7, 26, 558, 1081),           # the open flip phone
               "phone_bar": (2656, 0, 3072, 44),      # the screen's status bar (signal, battery)
@@ -762,13 +774,13 @@ phone_bar_img phone_bar
 phone_bg_img phone_bg
 phone_title_img phone_title
 phone_paper_img phone_paper
-phone_screen_x 24
-phone_screen_y 61
-phone_screen_w 219
-phone_screen_h 272
-phone_x 335
-phone_y 34
-phone_size 121
+phone_screen_x 34
+phone_screen_y 70
+phone_screen_w 210
+phone_screen_h 263
+phone_x 337
+phone_y 38
+phone_size 117
 advance_img wait
 advance_frames 24
 advance_frame_ms 50

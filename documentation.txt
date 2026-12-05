@@ -455,7 +455,9 @@ blocks. Words are separated by spaces; text containing spaces goes in
   longer mail goes in a text file in the game folder, named as "file:PATH"
   (e.g. "file:mail/17.txt", up to 4 KB); up / down scroll a long mail.
   "sent" files the mail as the player's own (FROM e.g. "To: Daru"): already read,
-  with a "Mail sent" notice instead of "New mail". A game with its own phone
+  with a "Mail sent" notice instead of "New mail". For a reply, the script may
+  set VAR_Nf / VAR_Ns / VAR_Nb (to, subject, body) for reply word N: the phone
+  files that mail as sent the moment the player replies with word N. A game with its own phone
   (phone_img) shows no "Mail N" badge; the notice tells of new mail.
     phonecall FROM VAR [ring SECONDS]
   The phone rings and the story waits: A answers (VAR = 1), B ignores (VAR = 0).

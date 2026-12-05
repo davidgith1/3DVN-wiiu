@@ -1136,6 +1136,25 @@ static int compile_line(Compiler *compiler, const char *line)
 			program->code[index].a = dup_string(tokens[1].text);
 			return 0;
 		}
+		if (count >= 3 && count <= 6 && is_word(&tokens[1], "screen")) {
+			/* phone screen KIND ["A" ["B" ["C"]]]: what the shown phone's screen has (kept in
+			   _phscr as KIND, A, B, C separated by byte 31) */
+			char joined[GS_STR_LEN];
+			size_t length = 0;
+			for (int t = 2; t < count; ++t) {
+				size_t piece = strlen(tokens[t].text);
+				if (length + piece + 2 >= sizeof(joined)) return fail(compiler, "phone screen: too long%s", "");
+				if (t > 2) joined[length++] = 31;
+				memcpy(joined + length, tokens[t].text, piece);
+				length += piece;
+			}
+			joined[length] = '\0';
+			int index = emit(compiler, OP_PHONE);
+			if (index < 0) return -1;
+			program->code[index].a = dup_string("screen");
+			program->code[index].b = dup_string(joined);
+			return 0;
+		}
 		if (count == 3 && is_word(&tokens[1], "date")) {   /* phone date IMG: its status plate */
 			int index = emit(compiler, OP_PHONE);
 			if (index < 0) return -1;
@@ -1143,7 +1162,7 @@ static int compile_line(Compiler *compiler, const char *line)
 			program->code[index].b = dup_string(tokens[2].text);
 			return 0;
 		}
-		if (count != 1) return fail(compiler, "usage: phone [up|down|date IMG]%s", "");
+		if (count != 1) return fail(compiler, "usage: phone [up|down|date IMG|screen KIND ...]%s", "");
 		return emit(compiler, OP_PHONE) < 0 ? -1 : 0;
 	}
 
@@ -1815,8 +1834,8 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 			return;
 		}
 		case OP_PHONE:
-			if (instr->a != NULL && instr->b != NULL) {   /* date: the plate's picture, in _phdate */
-				if (!gs_variable_set_text(state, "_phdate", instr->b)) {
+			if (instr->a != NULL && instr->b != NULL) {   /* date / screen: kept in _phdate / _phscr */
+				if (!gs_variable_set_text(state, instr->a[0] == 's' ? "_phscr" : "_phdate", instr->b)) {
 					runtime_error(event, instr->line, "too many variables");
 					return;
 				}

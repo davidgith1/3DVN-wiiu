@@ -478,6 +478,12 @@ blocks. Words are separated by spaces; text containing spaces goes in
   story) or puts it away; the story goes on at once. The phone slides up and
   down; a save remembers whether it is up. While it is up at the side, the
   lines wrap before it.
+    phone screen KIND ["A" ["B" ["C"]]]
+  What the shown phone's screen has (with "phone up"; the player's own use of
+  the phone is not changed): dark (the default), receiving, calling "NAME"
+  "NUMBER", gotmail, mail "WHEN" (the newest mail), attach "WHEN" (its
+  attachment), video (static), address "NAME|NAME|..." "SELECTED" "POPUP"
+  (Call / Mail), outgoing (the newest mail, as written), sent.
     phone date IMG
   The phone's status plate (e.g. the date): ui/IMG, shown in the top-left
   corner while the player has the phone open (game.3vc phone_date_x /

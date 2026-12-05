@@ -5138,6 +5138,144 @@ static void draw_phone_shown(void)
 	if (phone_anim > 0.001f) draw_phone_at(1);
 }
 
+/* The shown phone's screen ("phone screen KIND A B C"): dark, receiving, calling NAME NUMBER,
+   gotmail, mail WHEN, attach WHEN, video, address NAMES SELECTED POPUP, outgoing, sent. */
+static void draw_phone_screen(float sx, float sy, float sw, float sh)
+{
+	const float z = Z_BOX - 0.03f, tz = Z_BOX - 0.02f;
+	const u32 black = C2D_Color32(6, 8, 10, 255), white = C2D_Color32(250, 250, 250, 255);
+	const u32 ink = C2D_Color32(20, 20, 30, 255), head = C2D_Color32(30, 80, 200, 255);
+	const u32 red = C2D_Color32(220, 30, 30, 255), dim = C2D_Color32(120, 120, 130, 255);
+	const char *spec = gs_variable_text(&state, "_phscr");
+	char kind[24] = "dark", arg[3][GS_STR_LEN] = {"", "", ""};
+	if (spec != NULL && spec[0]) {   /* KIND, then up to three arguments, byte 31 between */
+		const char *p = spec;
+		for (int part = 0; part < 4; ++part) {
+			const char *end = strchr(p, 31);
+			size_t length = end ? (size_t)(end - p) : strlen(p);
+			char *out = part == 0 ? kind : arg[part - 1];
+			size_t size = part == 0 ? sizeof(kind) : sizeof(arg[0]);
+			snprintf(out, size, "%.*s", (int)(length < size ? length : size - 1), p);
+			if (!end) break;
+			p = end + 1;
+		}
+	}
+	rect(sx, sy, sw, sh, black, z);
+	if (!strcmp(kind, "dark")) return;
+	Picture *bar = config.images[IMG_PHONE_BAR][0] ? ui_image(IMG_PHONE_BAR) : NULL;
+	float top = sy;
+	if (bar != NULL) {   /* the status bar, as on every screen of the game's phone */
+		float hb = sw * (float)bar->height / (float)bar->width;
+		C2D_DrawImageAt(bar->image, sx, sy, z + 0.002f, NULL, sw / (float)bar->width, hb / (float)bar->height);
+		top += hb;
+	}
+	float h = sy + sh - top, cx = sx + sw / 2;
+	float clock = (float)(now_ms() % 100000u) / 1000.0f;
+	if (!strcmp(kind, "receiving") || !strcmp(kind, "calling") || !strcmp(kind, "sent")) {
+		const char *title = kind[0] == 'r' ? "Receiving" : kind[0] == 'c' ? "Calling" : "Mail sent";
+		float w = phone_text_width(title, 0.36f);
+		float by = top + (kind[0] == 'c' ? h * 0.18f : h * 0.38f);
+		draw_line(title, cx - w / 2, by, 0.36f, white, tz, sw);
+		if (kind[0] != 's') {   /* a ring of dots going round */
+			int lit = (int)(clock * 12.0f) % 16;
+			for (int i = 0; i < 16; ++i) {
+				int side = i / 4, step = i % 4;
+				float bx = side == 0 ? cx - w / 2 - 4 + step * (w + 8) / 4 : side == 1 ? cx + w / 2 + 4
+					: side == 2 ? cx + w / 2 + 4 - step * (w + 8) / 4 : cx - w / 2 - 4;
+				float dy = side == 1 ? -3 + step * 4.5f : side == 3 ? 15 - step * 4.5f : side == 0 ? -3 : 15;
+				u32 col = ((i - lit + 16) % 16) < 4 ? white : C2D_Color32(90, 90, 100, 255);
+				rect(bx, by + dy, 1.6f, 1.6f, col, tz);
+			}
+		}
+		if (kind[0] == 'c') {
+			draw_line(arg[0], sx + 8, top + h * 0.56f, 0.33f, white, tz, sw - 12);
+			draw_line(arg[1], sx + 8, top + h * 0.56f + 11, 0.45f, white, tz, sw - 12);
+		}
+		return;
+	}
+	if (!strcmp(kind, "video")) {   /* a video playing: static */
+		unsigned seed = now_ms() / 50u;
+		for (int i = 0; i < 260; ++i) {
+			seed = seed * 1103515245u + 12345u;
+			float x = sx + (float)((seed >> 8) % 1000u) / 1000.0f * sw;
+			seed = seed * 1103515245u + 12345u;
+			float y = top + (float)((seed >> 8) % 1000u) / 1000.0f * h;
+			u8 v = (u8)(60 + (seed >> 20) % 140u);
+			rect(x, y, 1.2f, 1.2f, C2D_Color32(v, v, v, 255), tz);
+		}
+		return;
+	}
+	Picture *wall = config.images[IMG_PHONE_BG][0] ? ui_image(IMG_PHONE_BG) : NULL;
+	if (!strcmp(kind, "gotmail")) {
+		if (wall != NULL) C2D_DrawImageAt(wall->image, sx, top, z + 0.001f, NULL, sw / (float)wall->width, h / (float)wall->height);
+		rect(sx + 3, top + h * 0.3f, sw - 6, h * 0.36f, white, tz - 0.001f);
+		const char *got = "You've got mail.";
+		float w = phone_text_width(got, 0.36f);
+		Picture *icon = config.images[IMG_PHONE_MAIL_ICON][0] ? ui_image(IMG_PHONE_MAIL_ICON) : NULL;
+		if (icon != NULL) C2D_DrawImageAt(icon->image, cx - 6, top + h * 0.34f, tz, NULL, 12.0f / icon->width, 8.0f / icon->height);
+		draw_line(got, cx - w / 2, top + h * 0.47f, 0.36f, red, tz, sw);
+		return;
+	}
+	/* the rest: a blue title strip and a white sheet, as the game's mail screens */
+	const char *title = !strcmp(kind, "address") ? "Address book" : !strcmp(kind, "outgoing") ? "Outgoing" : "Receive mail";
+	rect(sx, top, sw, 11, head, tz - 0.001f);
+	draw_line(title, sx + 4, top, 0.32f, white, tz, sw - 6);
+	rect(sx, top + 11, sw, h - 11, white, z + 0.001f);
+	float y = top + 13;
+	if (!strcmp(kind, "address")) {   /* NAMES (| between), SELECTED, POPUP (Call / Mail) */
+		int selected = atoi(arg[1]), row = 0;
+		const char *p = arg[0];
+		while (*p && y < top + h - 9) {
+			const char *end = strchr(p, '|');
+			char name[64];
+			size_t length = end ? (size_t)(end - p) : strlen(p);
+			snprintf(name, sizeof(name), "%.*s", (int)(length < sizeof(name) ? length : sizeof(name) - 1), p);
+			if (row == selected) rect(sx + 1, y, sw - 2, 10, C2D_Color32(250, 160, 120, 255), tz - 0.0005f);
+			draw_line(name, sx + 4, y, 0.32f, ink, tz, sw - 8);
+			y += 10;
+			++row;
+			if (!end) break;
+			p = end + 1;
+		}
+		if (arg[2][0]) {   /* the small menu over the list */
+			float py = top + h * 0.45f;
+			rect(sx + 6, py, sw - 12, h * 0.4f, C2D_Color32(230, 90, 60, 255), tz + 0.001f);
+			rect(sx + 7, py + 1, sw - 14, h * 0.4f - 2, white, tz + 0.002f);
+			char line[48];
+			snprintf(line, sizeof(line), "> %s", arg[2]);
+			draw_line(line, sx + 10, py + 2, 0.32f, red, tz + 0.003f, sw - 16);
+		}
+		return;
+	}
+	int k = phone_mail_count();   /* mail / attach / outgoing: the newest mail */
+	if (k < 1) return;
+	if (!strcmp(kind, "outgoing")) {
+		char line[GS_STR_LEN + 8];
+		draw_line(phone_field(k, 'f'), sx + 4, y, 0.32f, ink, tz, sw - 8);
+		snprintf(line, sizeof(line), "%s", phone_field(k, 's'));
+		draw_line(line, sx + 4, y + 10, 0.32f, ink, tz, sw - 8);
+		static char body[PHONE_BODY_MAX];
+		phone_body(k, body, sizeof(body));
+		draw_wrapped(body, sx + 4, y + 21, sw - 8, 0.3f, ink, tz);
+		return;
+	}
+	if (arg[0][0]) draw_line(arg[0], sx + 4, y, 0.32f, ink, tz, sw - 8);   /* when it came */
+	draw_line(phone_field(k, 'f'), sx + 4, y + 10, 0.32f, ink, tz, sw - 8);
+	if (!strcmp(kind, "attach")) {
+		float by = y + 24;
+		rect(sx + 5, by, sw - 10, h * 0.4f, C2D_Color32(230, 90, 60, 255), tz - 0.0005f);
+		rect(sx + 6, by + 1, sw - 12, h * 0.4f - 2, white, tz - 0.0004f);
+		draw_line("> Attachments", sx + 9, by + 2, 0.3f, red, tz, sw - 16);
+	} else {
+		rect(sx + 3, y + 21, sw - 6, 0.6f, dim, tz);
+		static char body[PHONE_BODY_MAX];
+		phone_body(k, body, sizeof(body));
+		char *mark = strstr(body, "[Attachment]");   /* the attachment is a separate screen */
+		if (mark) *mark = '\0';
+		draw_wrapped(body, sx + 4, y + 23, sw - 8, 0.3f, ink, tz);
+	}
+}
+
 static void draw_phone_at(int blank)
 {
 	{   /* the status plate ("phone date IMG"): top left while the phone is up, fading with it */
@@ -5188,8 +5326,8 @@ static void draw_phone_at(int blank)
 		sy = top + 1.0f;
 		sw = (float)n[NUM_PHONE_SCREEN_W] * k - 2.0f;
 		sh = size - 2.0f;
-		if (blank) {   /* shown, not in use: the screen dark, as the game's */
-			rect(sx, sy, sw, sh, C2D_Color32(6, 8, 10, 255), Z_BOX - 0.03f);
+		if (blank) {   /* shown, not in use: what the story puts on its screen ("phone screen") */
+			draw_phone_screen(sx, sy, sw, sh);
 			return;
 		}
 	} else {

@@ -34,7 +34,7 @@ SD_SCALE = 1080 / 240
 # the phone on screen: flag 2600 (Impacto's SF_Phone_Open) set / cleared by the scene itself or
 # by a MACROSYS2 macro (buffer 7) the scene calls
 PHONE_FLAG = 2600
-PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 110: "phone down", 220: "phone down",
+PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 220: "phone down",
                 367: "phone down", 413: "phone down", 415: "phone down", 440: "phone down"}
 # characters: CHAload (buffer, 1 << k, sheet) loads character buffer k; its ScrWork block is
 # CHA_WORK + CHA_STRIDE * k with x (on a 1280-wide screen, 640 the centre) at CHA_X and the
@@ -192,6 +192,13 @@ MAIL_MACROS = (55, 56, 75, 87, 110)
 # checkpoint (PhoneSG 19) moves on the threads in the bit mask ScrWork[1421]; bit k is the
 # k-th thread to start (by date and time), a thread taking one step per checkpoint.
 THREAD_WORK = 1421
+# the shown phone's screen: ScrWork[6802] picks it (0 receiving, 25 "you've got mail", 19 a
+# video, 20 the address book, 9 sent, 99 and others dark); MACROSYS2 macros show a mail (55),
+# its attachment (61), the address book's menu (65 + 16 call / 15 mail, the contact in
+# ScrWork[1423]), a call going out (210), a mail Okabe sends (110: shown as written)
+SCREEN_WORK, CONTACT_WORK = 6802, 1423
+SCREENS = {0: "receiving", 25: "gotmail", 19: "video", 20: "address", 9: "sent"}
+CONTACTS_FIRST = 83   # _MAIL.SCX strings: name, number, name, number ... (13 contacts)
 DATE_YEAR = 2010
 # the plate's pieces on Steam's PHONE.DDS: the plate, its large glyphs (0-9 # * X / :, 36 apart),
 # the weekdays (SUN MON TUE on one row, WED THU FRI SAT below) and the brackets, battery, signal
@@ -242,7 +249,8 @@ class Converter:
         self.done = set()
         self.speakers = {}
         self.done_mails = set()
-        self.phone_shown = False
+        self.phone_shown = self.phone_flag = False
+        self.last_when, self.popup = "", ""
         self.cg_up, self.cg_waiting = False, {}   # an event picture up; shows held back meanwhile
         self.prelude = []   # script lines that go before the story (thread variables)
 
@@ -394,6 +402,28 @@ class Converter:
             out.append(line)
         return out
 
+    def contact_entry(self, index):
+        """the address book's contact `index`: (name, number)"""
+        self.mail(-1)
+        d, offs, _ = self._mails
+        at = CONTACTS_FIRST + 2 * index
+        if at + 1 >= len(offs):
+            return "", ""
+        return decode_string(d, offs[at])[1], decode_string(d, offs[at + 1])[1]
+
+    def screen(self, kind, *args):
+        """a phone screen line; the address book lists the contacts with names"""
+        if kind == "address":
+            names, selected = [], 0
+            for i in range(13):
+                name = self.contact_entry(i)[0]
+                if name:
+                    if i == getattr(self, "contact", 0):
+                        selected = len(names)
+                    names.append(name)
+            args = ("|".join(names), str(selected), getattr(self, "popup", ""))
+        return " ".join(["phone screen", kind] + [quote(a) for a in args])
+
     def mail_records(self):
         self.mail(-1)
         return self._mails[2]
@@ -492,6 +522,8 @@ class Converter:
         self.done_mails.add(mid)
         record = records[mid]
         subject, contact, body = self.mail_text(mid)
+        month, day = divmod(record[1], 100)
+        self.last_when = f"{month}/{day} {record[2] // 100}:{record[2] % 100:02d}"
         if record[3] != 999:   # its attachment (a text), below the mail
             text = self.attachment(record[3])
             if text:
@@ -622,6 +654,10 @@ class Converter:
                         self.mail_work = t[3]
                     if len(t) == 4 and t[:3] == ["op28", THREAD_WORK, "op14"] and isinstance(t[3], int):
                         self.thread_mask = t[3]
+                    if len(t) == 4 and t[:3] == ["op28", CONTACT_WORK, "op14"] and isinstance(t[3], int):
+                        self.contact = t[3]
+                    if len(t) == 4 and t[:3] == ["op28", SCREEN_WORK, "op14"] and isinstance(t[3], int):
+                        out.append(self.screen(SCREENS.get(t[3], "dark")))
                     if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
                         self.date = t[3]
                     continue
@@ -632,8 +668,12 @@ class Converter:
                         out.append("phone down")
                         self.phone_shown = False
                     if line.startswith("phone up") or line.startswith("phone down"):
-                        self.phone_shown = line.startswith("phone up")
+                        self.phone_shown = self.phone_flag = line.startswith("phone up")
                     out.append(line)
+                    if line.startswith("phone screen") and self.phone_flag and not self.phone_shown:
+                        # the game still has it up (put away here at a scene change): back
+                        out.append("phone up")
+                        self.phone_shown = True
                     if line.startswith("bg ") and " fade " in line:
                         # the game closes its text window for a scene change and goes on when
                         # the new picture is in (A skips the fade)
@@ -713,9 +753,27 @@ class Converter:
             return self.stop_channel(args[0])
         if name in ("InstSetFlag", "InstResetFlag") and args and args[0] == PHONE_FLAG:
             return ["phone up" if name == "InstSetFlag" else "phone down"]
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in (61, 65, 66, 15, 16, 210):
+            lab = args[1]
+            if lab == 61:
+                return [self.screen("attach", self.last_when)]
+            if lab == 65:
+                self.popup = ""
+            if lab in (15, 16):
+                self.popup = "Mail" if lab == 15 else "Call"
+            if lab in (65, 66, 15, 16):
+                return [self.screen("address")]
+            if lab == 210:
+                name, number = self.contact_entry(getattr(self, "contact", 0))
+                return [self.screen("calling", name, number)]
+            return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in MAIL_MACROS \
                 and getattr(self, "mail_work", None) is not None:
             out = self.mail(self.mail_work) + ([PHONE_MACROS[args[1]]] if args[1] in PHONE_MACROS else [])
+            if args[1] in (55, 56, 75, 87):   # the phone shows it
+                out.append(self.screen("mail", self.last_when))
+            if args[1] == 110:   # Okabe's mail, as he wrote it
+                out.append(self.screen("outgoing"))
             self.mail_work = None
             return out
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in PHONE_MACROS:

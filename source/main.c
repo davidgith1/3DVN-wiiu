@@ -5266,6 +5266,10 @@ static void draw_phone_at(int blank)
 				cx += cw + 4;
 			}
 		}
+		/* words that would take more than one row: one at a time, < word >, so the body keeps
+		   the room (the small phones of the games' own skins) */
+		int word_chip = word_rows > 1;
+		if (word_chip) word_rows = 1;
 		float base = sy + sh - (replying ? 16.0f + 15.0f * word_rows : sent[0] != '\0' ? 30.0f : 16.0f);
 		u32 ink = text, ink_head = accent;
 		if (paper_img != NULL) {   /* the mail on the game's white sheet, in dark ink */
@@ -5279,28 +5283,57 @@ static void draw_phone_at(int blank)
 		draw_line(header, sx + 7, sy + 18, 0.37f, ink_head, tz, sw - 14);
 		draw_line(phone_field(k, 's'), sx + 7, sy + 31, 0.37f, ink, tz, sw - 14);
 		rect(sx + 6, sy + 45, sw - 12, 1, paper_img ? C2D_Color32(170, 170, 180, 255) : C2D_Color32(60, 80, 92, 255), tz);
-		{   /* the body, wrapped, from phone_scroll on, as many lines as the sheet holds */
+		{   /* the body, wrapped, from phone_scroll on, as many lines as the sheet holds; the
+			   reply words ([[word]]) in blue as in the game */
 			const float scale = 0.34f, line_h = 11.0f, width = sw - 14;
+			const u32 word_ink = C2D_Color32(40, 90, 200, 255);
 			int shown_lines = (int)((base - 4 - (sy + 49)) / line_h);
 			if (shown_lines < 1) shown_lines = 1;
-			int line = 0;
-			const char *p = plain;
+			static char marked[PHONE_BODY_MAX];
+			size_t mlen = 0;   /* the body with [[ and ]] as single bytes 1 and 2 */
+			for (const char *b = body; *b && mlen + 1 < sizeof(marked); ++b) {
+				if (b[0] == '[' && b[1] == '[') { marked[mlen++] = 1; ++b; }
+				else if (b[0] == ']' && b[1] == ']') { marked[mlen++] = 2; ++b; }
+				else marked[mlen++] = *b;
+			}
+			marked[mlen] = '\0';
+			int line = 0, in_word = 0;
+			const char *p = marked;
 			while (*p) {
 				/* one line: as many words as fit (a word too long for a line is cut) */
-				char row[512];
-				size_t len = 0, good = 0;
+				char row[512], bare[512];
+				size_t len = 0, blen = 0, good = 0;
 				const char *q = p, *good_end = p;
 				while (*q && *q != '\n' && len + 1 < sizeof(row)) {
-					row[len++] = *q++;
-					row[len] = '\0';
-					if (phone_text_width(row, scale) > width) { --q; --len; break; }
+					char ch = *q++;
+					row[len++] = ch;
+					if (ch != 1 && ch != 2) bare[blen++] = ch;
+					bare[blen] = '\0';
+					if (blen > 0 && phone_text_width(bare, scale) > width) { --q; --len; break; }
 					if (*q == ' ' || *q == '\0' || *q == '\n') { good = len; good_end = q; }
 				}
 				if (*q && *q != '\n' && good > 0) { len = good; q = good_end; }
 				if (len == 0 && *q && *q != '\n') { row[0] = *q++; len = 1; }   /* never stuck */
 				row[len] = '\0';
-				if (line >= phone_scroll && line < phone_scroll + shown_lines) {
-					draw_line(row, sx + 7, sy + 49 + (line - phone_scroll) * line_h, scale, ink, tz, width);
+				int visible_row = line >= phone_scroll && line < phone_scroll + shown_lines;
+				float x = sx + 7, y = sy + 49 + (line - phone_scroll) * line_h;
+				char piece[512];
+				size_t plen = 0;
+				for (size_t c = 0; c <= len; ++c) {   /* pieces between the word marks */
+					char ch = row[c];
+					if (ch == 1 || ch == 2 || ch == '\0') {
+						piece[plen] = '\0';
+						if (plen > 0 && visible_row) {
+							draw_line(piece, x, y, scale, in_word ? word_ink : ink, tz, width);
+							if (in_word) rect(x, y + 9.5f, phone_text_width(piece, scale), 0.6f, word_ink, tz);
+						}
+						if (plen > 0) x += phone_text_width(piece, scale);
+						plen = 0;
+						if (ch == 1) in_word = 1;
+						if (ch == 2) in_word = 0;
+					} else if (plen + 1 < sizeof(piece)) {
+						piece[plen++] = ch;
+					}
 				}
 				++line;
 				while (*q == ' ') ++q;
@@ -5316,7 +5349,15 @@ static void draw_phone_at(int blank)
 		}
 		if (reply_var[0] != '\0' && word_count > 0 && sent[0] == '\0') {
 			float cx = sx + 5, cy = base + 1;   /* one row of words above the hint */
-			for (int i = 0; i < word_count; ++i) {
+			if (word_chip) {
+				char chip[GS_NAME_LEN + 16];
+				snprintf(chip, sizeof(chip), "< %s >", words[phone_word]);
+				float cw = fminf(phone_text_width(chip, 0.34f) + 8, sw - 10);
+				rect(sx + (sw - cw) / 2, cy, cw, 13, C2D_Color32(40, 120, 200, 255), tz - 0.005f);
+				draw_line(chip, sx + (sw - cw) / 2 + 4, cy + 1, 0.34f, text, tz, cw - 4);
+				hot_add(sx + (sw - cw) / 2, cy, cw, 13, &phone_word, phone_word);
+			}
+			for (int i = 0; i < word_count && !word_chip; ++i) {
 				float cw = phone_text_width(words[i], 0.34f) + 8;
 				if (cx + cw > sx + sw - 4) { cx = sx + 5; cy += 15; }
 				rect(cx, cy, cw, 13, i == phone_word ? C2D_Color32(40, 120, 200, 255)

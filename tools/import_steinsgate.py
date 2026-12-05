@@ -401,7 +401,7 @@ class Converter:
                 continue
             seen.add(m)
             replies = [x for x in records[m][4:12] if x != 999 and x < len(records)]
-            words = re.findall(r"\[\[(.+?)\]\]", self.mail_text(m)[2])
+            words = [w.strip() for w in re.findall(r"\[\[(.+?)\]\]", self.mail_text(m)[2])]
             branches = []
             for word, reply in zip(words, replies):
                 follow = [x for x in records[reply][4:12] if x != 999]
@@ -442,6 +442,7 @@ class Converter:
         self.done_mails.add(mid)
         record = records[mid]
         subject, contact, body = self.mail_text(mid)
+        body = re.sub(r"\[\[\s*(.*?)\s*\]\]", r"[[\1]]", body)   # no spaces inside the word marks
         has_words = record[0] == 2 and "[[" in body
         if not has_words:
             body = body.replace("[[", "").replace("]]", "")
@@ -562,6 +563,10 @@ class Converter:
                     if line.startswith("phone up") or line.startswith("phone down"):
                         self.phone_shown = line.startswith("phone up")
                     out.append(line)
+                    if line.startswith("bg ") and " fade " in line:
+                        # the game closes its text window for a scene change and goes on when
+                        # the new picture is in (A skips the fade)
+                        out.append("waitbg skippable")
         return out
 
     def op(self, d, offs, name, args):

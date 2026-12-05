@@ -56,6 +56,7 @@ LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LA
 VIEW_FIELDS = ("x", "y", "rx", "ry", "zoom", "rw", "rh", "view")
 LAYER_RESET = {6 + k: k for k in range(8)}
 LAYER_IN = 425
+SCREEN_ZOOM_LAYER = 7
 # macro 760 (MACROSYS 889, which clears flags 2400 + k) takes the pictures off: chapter 1's
 # title before its opening picture. Its relatives 763 / 774 keep buffer 1 (SG01_08: bg22a back
 # after a black overlay), and a new scene picture clears the other buffers anyway
@@ -344,7 +345,10 @@ class Converter:
         """what the buffers show now: a picture name for `bg` (the front one; a composite of
         the shown buffers when the front one has transparent parts, e.g. a figure cut out over
         a room), or None when nothing is shown"""
-        order = sorted((k for k, layer in enumerate(self.layers) if layer["shown"] and layer["pic"] is not None),
+        # buffer 128 shown after a reset without a picture loaded is the game's zoom of the whole
+        # screen (Mayuri close at the station in chapter 1), not its old picture: not followed here
+        order = sorted((k for k, layer in enumerate(self.layers) if layer["shown"] and layer["pic"] is not None
+                        and not (k == SCREEN_ZOOM_LAYER and not layer.get("loaded", True))),
                        key=lambda k: (self.layers[k]["prio"], -k))
         if not order:
             return None
@@ -968,6 +972,7 @@ class Converter:
             else:
                 return []
             self.layers[k]["pic"] = pic
+            self.layers[k]["loaded"] = True
             self.last_loaded = k
             if k == 0:
                 # a new scene picture: what the other buffers showed goes (the playthrough: the
@@ -1001,7 +1006,7 @@ class Converter:
             self.layers[args[0] - LAYER_FLAG]["shown"] = name == "InstSetFlag"
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_RESET:
-            self.layers[LAYER_RESET[args[1]]].update(prio=0, level=0, mode=0, **{f: 0 for f in VIEW_FIELDS})
+            self.layers[LAYER_RESET[args[1]]].update(prio=0, level=0, mode=0, loaded=False, **{f: 0 for f in VIEW_FIELDS})
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_SHOW:
             self.layers[self.last_loaded]["shown"] = True

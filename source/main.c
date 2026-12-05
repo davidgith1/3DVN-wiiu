@@ -4528,11 +4528,21 @@ static void draw_textbox_contents(void)
 	float text_y = display_options.nvl ? (float)n[NUM_NVL_MARGIN_Y] + (named ? 22.0f : 0.0f)
 		: (float)(named ? n[NUM_TEXT_Y] : n[NUM_NARRATION_Y]);
 	float width = bw - text_x - right_margin;
+	const float full_width = width;
+	/* the room for the lines: the box below them, or down to the name when a game puts its name
+	   plate under the text (STEINS;GATE), so a long line never runs into the name */
+	float text_room = bh - text_y - 4.0f;
+	if (!display_options.nvl && named && (float)n[NUM_NAME_Y] > text_y && (float)n[NUM_NAME_Y] - text_y < text_room) {
+		text_room = (float)n[NUM_NAME_Y] - text_y;
+	}
+	int phone_narrowed = 0;
 	if (!display_options.nvl && (gs_variable_number(&state, "_phup") || waiting == PLAY_PHONE)) {
-		/* the phone is up at the side ("phone up"): the lines wrap before it */
+		/* the phone is up at the side ("phone up"): the lines wrap before it (unless they would
+		   not fit then: see below) */
 		float phone_left = phone_left_edge();
 		if (phone_left > bx + text_x + 60.0f && bx + text_x + width > phone_left - 4.0f) {
 			width = phone_left - 4.0f - bx - text_x;
+			phone_narrowed = 1;
 		}
 	}
 	float scale = (float)n[NUM_TEXT_SIZE] / 100.0f;
@@ -4561,7 +4571,7 @@ static void draw_textbox_contents(void)
 	}
 	char whole[2 * GS_TEXT_LEN];
 	if (before_length > 0 && !display_options.nvl) {   /* a long paragraph: only this page's pieces */
-		size_t skip = paragraph_page_start(before, before_length, full, width, bh - text_y - 4.0f, scale);
+		size_t skip = paragraph_page_start(before, before_length, full, width, text_room, scale);
 		before += skip;
 		before_length -= skip;
 	}
@@ -4577,7 +4587,10 @@ static void draw_textbox_contents(void)
 		full = whole;
 	}
 	if (!display_options.nvl) {
-		scale = fit_text_scale(full, width, bh - text_y - 4.0f, scale);
+		/* a line too long to fit beside the phone runs on over its lower part, as in STEINS;GATE,
+		   rather than getting smaller */
+		if (phone_narrowed && fit_text_scale(full, width, text_room, scale) < scale) width = full_width;
+		scale = fit_text_scale(full, width, text_room, scale);
 	}
 #ifdef VN_SDL
 	/* lay out the whole line once; draw_text_reveal shows the typed part smoothly */

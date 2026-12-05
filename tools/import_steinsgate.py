@@ -72,6 +72,13 @@ CHA_CUT = {1142, 1143, 1144, 1145, 252}   # 252: the playthrough (Mayuri gone at
 # capsule-toy inset; her first pose gone before the second as Okabe returns to the hall);
 # 334 flashes the screen (a fade on buffer 2) and the characters go: the scream in the hall
 CHA_FLASH = 334
+# flag 2410 off: the characters on screen step aside (kept); on again: whoever came meanwhile
+# goes and they are back (chapter 1: the intro's Mayuri gives way to the memory of her first
+# day at the lab, then returns, as in the playthrough)
+CHA_ASIDE_FLAG = 2410
+# the names on the name plate: off-white as in the game (3DVN tints them with its accent colour,
+# orange, otherwise); measured from the playthrough
+NAME_COLOR = "#e4e1dd"
 CHA_CUT.add(CHA_FLASH)
 
 
@@ -353,6 +360,7 @@ class Converter:
         if not stack:
             return None
         stack.reverse()
+        self.base_now = stack[0]
         if len(stack) == 1 and isinstance(stack[0], str) and len(stack[0]) == 7:
             return self.colour(stack[0])
         if len(stack) == 1 and not self.bg_has_alpha(stack[0]):
@@ -413,7 +421,15 @@ class Converter:
             self.scene_seen = scene
             return out + self.inset_lines()
         covering = name.startswith(("ev_", "col_")) or name in ("black", "white")
-        if self.shown and (scene != getattr(self, "scene_seen", None) or covering):
+        # a new scene picture, in buffer 1 or another (chapter 1's introductions: Daru over
+        # one picture, then Mayuri alone over the lab)
+        base = getattr(self, "base_now", None)
+        def scene_bg(pic):   # a scene background (BG...), not an effect, event picture or colour
+            return isinstance(pic, int) and self.arc["bg"].name(pic).upper().startswith("BG")
+        old = getattr(self, "base_seen", None)
+        new_base = old != base and scene_bg(old) and scene_bg(base)
+        self.base_seen = base
+        if self.shown and (scene != getattr(self, "scene_seen", None) or covering or new_base):
             out.append("hide * fade 0.3")
             self.shown = {}
         self.scene_seen = scene
@@ -908,6 +924,19 @@ class Converter:
                 if isinstance(pic, int):
                     self.scene_bg = self.media("bg", pic, self.write_bg)
             return []
+        if name in ("InstSetFlag", "InstResetFlag") and args and args[0] == CHA_ASIDE_FLAG:
+            out = ["hide * fade 0.3"] if self.shown else []
+            if name == "InstResetFlag":
+                self.cha_aside = {slot: dict(self.cha[slot]) for slot in self.shown if slot in self.cha}
+                self.shown = {}
+                return out
+            aside, self.cha_aside = getattr(self, "cha_aside", {}), {}
+            self.shown = {}
+            for slot, cha in aside.items():   # back with the next line
+                self.cha[slot] = cha
+                self.cha_dirty.add(slot)
+            self.base_seen = "restored"      # (the picture they come back to is no new scene)
+            return out
         if name in ("InstSetFlag", "InstResetFlag") and args and isinstance(args[0], int) \
                 and LAYER_FLAG <= args[0] < LAYER_FLAG + LAYERS:
             self.layers[args[0] - LAYER_FLAG]["shown"] = name == "InstSetFlag"
@@ -1193,7 +1222,7 @@ def main():
         body += conv.scene(scene)
     head = ["# STEINS;GATE, converted by tools/import_steinsgate.py from your own copy"]
     for name, cid in conv.speakers.items():
-        head.append(f"character {cid} {quote(name)}")
+        head.append(f"character {cid} {quote(name)} {NAME_COLOR}")
     head += conv.prelude
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "main.3vs"), "w", encoding="utf-8") as f:

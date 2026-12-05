@@ -458,7 +458,12 @@ blocks. Words are separated by spaces; text containing spaces goes in
   with a "Mail sent" notice instead of "New mail". For a reply, the script may
   set VAR_Nf / VAR_Ns / VAR_Nb (to, subject, body) for reply word N: the phone
   files that mail as sent the moment the player replies with word N. A game with its own phone
-  (phone_img) shows no "Mail N" badge; the notice tells of new mail.
+  (phone_img) shows no "Mail N" badge; the notice tells of new mail. Such a phone
+  stands behind the text box, which stays on screen while it is open, and the
+  scene is not dimmed. phone_menu_img (4 x 2 icons: mail, contacts, web,
+  settings; the lower row lit for the cursor) gives it a menu the player sees
+  first (mail opens the inbox, B goes back); phone_mail_icon_img shows in its
+  status bar while mail is unread, and "phone date IMG" uses ui/IMGm then.
     phonecall FROM VAR [ring SECONDS]
   The phone rings and the story waits: A answers (VAR = 1), B ignores (VAR = 0).
   With ring, the call ends unanswered after SECONDS.

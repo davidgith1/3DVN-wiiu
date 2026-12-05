@@ -240,6 +240,7 @@ class Converter:
         self.speakers = {}
         self.done_mails = set()
         self.phone_shown = False
+        self.cg_up, self.cg_waiting = False, {}   # an event picture up; shows held back meanwhile
         self.prelude = []   # script lines that go before the story (thread variables)
 
     def media(self, kind, eid, write):
@@ -364,6 +365,30 @@ class Converter:
         """a macro that takes every character away (and resets their buffers)"""
         out = ["hide * fade 0.3"] if self.shown else []
         self.shown, self.cha, self.cha_dirty = {}, {}, set()
+        return out
+
+    def cg_cover(self, lines):
+        """an event picture (ev_...) covers the characters in the game: their shows wait until
+        a background of the scene comes back (and are dropped if they are hidden first)"""
+        out = []
+        for line in lines:
+            if line.startswith("bg "):
+                self.cg_up = line.split()[1].lower().startswith("ev_")
+                out.append(line)
+                if not self.cg_up and self.cg_waiting:
+                    out += [re.sub(r"( fade [0-9.]+)?$", " fade 0.3", l) for l in self.cg_waiting.values()]
+                    self.cg_waiting = {}
+                continue
+            if line.startswith("hide "):
+                target = line.split()[1]
+                if target == "*":
+                    self.cg_waiting = {}
+                else:
+                    self.cg_waiting.pop(target, None)
+            if line.startswith("show ") and self.cg_up:
+                self.cg_waiting[line.split()[1]] = line
+                continue
+            out.append(line)
         return out
 
     def mail_records(self):
@@ -597,7 +622,7 @@ class Converter:
                     if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
                         self.date = t[3]
                     continue
-                for line in self.op(d, offs, name, args):
+                for line in self.cg_cover(self.op(d, offs, name, args)):
                     # a phone the story showed goes away when the scene changes (the game's own
                     # macros put it away in ways not followed here)
                     if line.startswith("bg ") and self.phone_shown:

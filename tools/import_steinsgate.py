@@ -34,6 +34,17 @@ SD_SCALE = 1080 / 240
 # the phone on screen: flag 2600 (Impacto's SF_Phone_Open) set / cleared by the scene itself or
 # by a MACROSYS2 macro (buffer 7) the scene calls
 PHONE_FLAG = 2600
+# picture buffers (MACROSYS): buffer 1 << k is shown while flag 2400 + k is set; macro 6 + k
+# resets its settings (order 0); ScrWork[4500 + 40k + 8] is its place in the drawing order;
+# macro 425 brings buffer 2's picture in as the scene's (buffer 1's)
+LAYERS, LAYER_FLAG, LAYER_WORK, LAYER_STRIDE, LAYER_PRIO = 8, 2400, 4500, 40, 8
+# field 11 = 16 with a colour: a tint over what is behind, field 10 / 256 strong (the game's
+# darkened scenes: black at 128); macros 504 and 510 bring in the buffer just loaded
+LAYER_LEVEL, LAYER_MODE, TINT_MODE = 10, 11, 16
+LAYER_SHOW = {504, 510}
+LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode"}
+LAYER_RESET = {6 + k: k for k in range(8)}
+LAYER_IN = 425
 PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 220: "phone down",
                 367: "phone down", 413: "phone down", 415: "phone down", 440: "phone down"}
 # characters: CHAload (buffer, 1 << k, sheet) loads character buffer k; its ScrWork block is
@@ -253,6 +264,13 @@ class Converter:
         self.phone_shown = self.phone_flag = False
         self.last_when, self.popup = "", ""
         self.current_bg = self.scene_bg = ""
+        # the game's picture buffers 1, 2, 4 ... 128 (k = 0 ... 7): what each holds (an archive
+        # entry, a colour "#rrggbb" or None), whether it is shown (flag 2400 + k) and its place in
+        # the drawing order (ScrWork[4500 + 40k + 8]; on a tie the lower buffer is in front)
+        self.layers = [{"pic": None, "shown": False, "prio": 0, "level": 0, "mode": 0} for _ in range(LAYERS)]
+        self.last_loaded = 0
+        self.bg_shown = None     # the picture last put on screen (bg_flush)
+        self.alpha = {}          # archive entry -> it has transparent parts
         self.screen_next = []    # phone screens waiting for the next line
         self.cha_reset = set()   # character slots reset by a macro since the last line   # the picture shown; the scene's own (layer 1)
         self.cg_up, self.cg_waiting = False, {}   # an event picture up; shows held back meanwhile
@@ -276,6 +294,90 @@ class Converter:
         os.makedirs(os.path.join(self.out, "bg"), exist_ok=True)
         image.save(os.path.join(self.out, "hd", "bg", base + ".jpg"), quality=92)
         image.resize(SD_BG, Image.LANCZOS).save(os.path.join(self.out, "bg", base + ".jpg"), quality=90)
+
+    def bg_rgba(self, eid):
+        from PIL import Image
+        return Image.open(io.BytesIO(self.arc["bg"].read(self.arc["bg"].by_id[eid]))).convert("RGBA")
+
+    def bg_has_alpha(self, eid):
+        if eid not in self.alpha:
+            # a cut-out (more than a few stray see-through pixels: scene pictures have some)
+            hist = self.bg_rgba(eid).getchannel("A").histogram()
+            self.alpha[eid] = sum(hist[:255]) > 0.005 * sum(hist)
+        return self.alpha[eid]
+
+    def bg_visible(self):
+        """what the buffers show now: a picture name for `bg` (the front one; a composite of
+        the shown buffers when the front one has transparent parts, e.g. a figure cut out over
+        a room), or None when nothing is shown"""
+        order = sorted((k for k, layer in enumerate(self.layers) if layer["shown"] and layer["pic"] is not None),
+                       key=lambda k: (self.layers[k]["prio"], -k))
+        if not order:
+            return None
+        # from the front back to the first buffer that covers everything behind it
+        stack = []
+        for k in reversed(order):
+            pic = self.layers[k]["pic"]
+            if isinstance(pic, str) and self.layers[k]["mode"] == TINT_MODE:
+                level = min(max(self.layers[k]["level"], 0), 256)
+                if level == 0:
+                    continue
+                if level < 256:
+                    pic = "%s%02x" % (pic, level * 255 // 256)   # "#rrggbbaa": see-through
+            stack.append(pic)
+            if (isinstance(pic, str) and len(pic) == 7) or (isinstance(pic, int) and not self.bg_has_alpha(pic)):
+                break
+        if not stack:
+            return None
+        stack.reverse()
+        if len(stack) == 1 and isinstance(stack[0], str) and len(stack[0]) == 7:
+            return self.colour(stack[0])
+        if len(stack) == 1 and not self.bg_has_alpha(stack[0]):
+            return self.media("bg", stack[0], self.write_bg)
+        names = [p[1:] if isinstance(p, str) else os.path.splitext(self.arc["bg"].name(p))[0].lower() for p in stack]
+        base = "__".join(reversed(names))   # named after the front picture (ev_... stays ev_...)
+        if ("bg", base) not in self.done:
+            from PIL import Image
+            self.done.add(("bg", base))
+            image = Image.new("RGBA", (1920, 1080), (0, 0, 0, 255))
+            for p in stack:
+                part = Image.new("RGBA", image.size, p) if isinstance(p, str) else self.bg_rgba(p)
+                image.alpha_composite(part.resize(image.size) if part.size != image.size else part)
+            buf = io.BytesIO()
+            image.convert("RGB").save(buf, "PNG")
+            self.write_bg(base, buf.getvalue())
+        return base
+
+    def colour(self, value):
+        """a plain colour screen: black and white are 3DVN's own; others a picture col_rrggbb"""
+        if value in ("#000000", "#ffffff"):
+            return "black" if value == "#000000" else "white"
+        base = "col_" + value[1:]
+        if ("bg", base) not in self.done:
+            from PIL import Image
+            self.done.add(("bg", base))
+            buf = io.BytesIO()
+            Image.new("RGB", (16, 9), value).save(buf, "PNG")
+            self.write_bg(base, buf.getvalue())
+        return base
+
+    def bg_flush(self):
+        """before a line (or a pause): the picture the buffers show, if it changed. The
+        characters leave with a new scene picture (buffer 1's) and under an event picture or a
+        colour screen; the game keeps them over effect layers"""
+        name = self.bg_visible()
+        scene = self.layers[0]["pic"]
+        out = []
+        if name is None or name == self.bg_shown:
+            self.scene_seen = scene
+            return out
+        covering = name.startswith(("ev_", "col_")) or name in ("black", "white")
+        if self.shown and (scene != getattr(self, "scene_seen", None) or covering):
+            out.append("hide * fade 0.3")
+            self.shown = {}
+        self.scene_seen = scene
+        self.bg_shown = self.current_bg = name
+        return out + [f"bg {name} fade 0.4"]
 
     def sprite(self, eid, face=1):
         """character eid (its sheet; eid + 1 is its .lay) and face -> (sprite name, left, top) or
@@ -393,7 +495,7 @@ class Converter:
         out = []
         for line in lines:
             if line.startswith("bg "):
-                self.cg_up = line.split()[1].lower().startswith("ev_")
+                self.cg_up = line.split()[1].lower().startswith(("ev_", "col_"))
                 out.append(line)
                 if not self.cg_up and self.cg_waiting:
                     out += [re.sub(r"( fade [0-9.]+)?$", " fade 0.3", l) for l in self.cg_waiting.values()]
@@ -655,6 +757,12 @@ class Converter:
                     t = expr_tokens(d, at + 1)
                     if self.cha_work(t):
                         continue
+                    if len(t) == 4 and t[0] == "op28" and t[2] == "op14" and isinstance(t[1], int) \
+                            and isinstance(t[3], int) and LAYER_WORK <= t[1] < LAYER_WORK + LAYERS * LAYER_STRIDE \
+                            and (t[1] - LAYER_WORK) % LAYER_STRIDE in LAYER_FIELDS:
+                        field = LAYER_FIELDS[(t[1] - LAYER_WORK) % LAYER_STRIDE]
+                        self.layers[(t[1] - LAYER_WORK) // LAYER_STRIDE][field] = t[3]
+                        continue
                     if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
                         plate = self.date_plate(t[3])
                         if plate:
@@ -713,7 +821,7 @@ class Converter:
             speaker, text = decode_string(d, offs[line])
             if not text:
                 return []
-            lines = self.cha_show()
+            lines = self.bg_flush() + self.cha_show()
             if t & 1 and isinstance(args[1], int):
                 voice = self.media("voice", args[1], self.write_audio("v"))
                 if voice:
@@ -723,32 +831,50 @@ class Converter:
             else:
                 lines.append(quote(text))
             return lines
-        if name == "InstBGload" and len(args) >= 2 and args[1] == "x" and args[0] != 1:
-            # BGload [n, ScrWork[4507]]: the scene's own picture (layer 1's) loaded again to come
-            # back to it, e.g. after an event picture
-            if self.current_bg.lower().startswith("ev_") and self.scene_bg:
-                self.current_bg = self.scene_bg
-                return [f"bg {self.scene_bg} fade 0.4"]
-            return []
-        if name == "InstBGload" and len(args) >= 2 and isinstance(args[1], int):
-            # the game loads pictures into several buffers (1, 2, 4, 8 ...) and shows one: buffer 1
-            # is the scene; on the others only event pictures (EV_...) are shown here, not the
-            # effect layers (IBG...) and pictures loaded ahead for a later swap
-            layer, picture = args[0], args[1]
-            entry = self.arc["bg"].name(picture) if picture >= 0 else None
-            if layer != 1 and not (entry and entry.upper().startswith("EV_")):
+        if name == "InstBGload" and len(args) >= 2 and isinstance(args[0], int) and args[0] > 0:
+            # a picture into buffer 1 << k (shown by its flag; see bg_flush): an archive entry,
+            # a colour (negative: 0xAARRGGBB), or ScrWork[4507] ("x"), buffer 1's own picture
+            k = args[0].bit_length() - 1
+            if k >= LAYERS:
                 return []
-            out = ["hide * fade 0.3"] if self.shown else []    # a new scene: the figures go
-            self.shown = {}
-            if picture < 0:
-                self.current_bg = "black"
-                return out + ["bg black fade 0.4"]
-            bg = self.media("bg", picture, self.write_bg)
-            if bg:
-                self.current_bg = bg
-                if layer == 1:
-                    self.scene_bg = bg
-            return out + ([f"bg {bg} fade 0.4"] if bg else [])
+            picture = args[1]
+            if picture == "x":
+                pic = self.layers[0]["pic"]
+            elif isinstance(picture, int) and picture < 0:
+                pic = "#%06x" % (picture & 0xFFFFFF)
+            elif isinstance(picture, int) and self.arc["bg"].name(picture) is not None:
+                pic = picture
+            else:
+                return []
+            self.layers[k]["pic"] = pic
+            self.last_loaded = k
+            if k == 0:
+                # a new scene picture: what the other buffers showed goes (the playthrough: the
+                # red screen ends at the black one; buffers loaded after it still show)
+                for other in self.layers[1:]:
+                    other["shown"] = False
+                if isinstance(pic, int):
+                    self.scene_bg = self.media("bg", pic, self.write_bg)
+            return []
+        if name in ("InstSetFlag", "InstResetFlag") and args and isinstance(args[0], int) \
+                and LAYER_FLAG <= args[0] < LAYER_FLAG + LAYERS:
+            self.layers[args[0] - LAYER_FLAG]["shown"] = name == "InstSetFlag"
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_RESET:
+            self.layers[LAYER_RESET[args[1]]].update(prio=0, level=0, mode=0)
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_SHOW:
+            self.layers[self.last_loaded]["shown"] = True
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] == LAYER_IN:
+            # buffer 2's picture comes in (a transition) and is the scene's from then on
+            if self.layers[1]["pic"] is not None:
+                self.layers[0].update(pic=self.layers[1]["pic"], shown=True)
+                self.layers[1]["shown"] = False
+            return []
+        if name == "InstBGswap":
+            a, b = self.layers[0], self.layers[1]
+            a["pic"], b["pic"] = b["pic"], a["pic"]
         if name == "InstCHAload" and len(args) >= 3 and isinstance(args[2], int):
             # (buffer, 1 << k, sheet): character k gets this sheet; its face and x follow
             mask = args[1] if isinstance(args[1], int) and args[1] > 0 else 1
@@ -821,7 +947,7 @@ class Converter:
         if name == "InstPhoneSG" and len(args) == 3 and args[0] == 0 and args[1] == 0 and isinstance(args[2], int):
             return self.mail(args[2])   # mail flag 0 set: the mail is in the phone now
         if name in ("InstWait", "InstMwait") and isinstance(args[0], int) and args[0] >= 30:
-            return [f"wait {args[0] / 60:.2f}"]
+            return self.bg_flush() + [f"wait {args[0] / 60:.2f}"]
         return []
 
 

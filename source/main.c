@@ -3420,7 +3420,7 @@ static const char *phone_field(int k, char field)
 }
 
 /* A mail's body: the text itself, or "file:PATH" for a long one kept in the game folder. */
-#define PHONE_BODY_MAX 4096
+#define PHONE_BODY_MAX 16384   /* a long mail with its attachment */
 static void phone_body(int k, char *out, size_t size)
 {
 	const char *body = phone_field(k, 'b');
@@ -10981,6 +10981,9 @@ int main(int argc, char **argv)
 			menu_on_main = 1;
 		}
 #endif
+		/* the phone in use is such a menu too: right click goes back, the wheel scrolls, a click
+		   opens a mail, picks a reply word or a menu icon */
+		if (mode == MODE_PLAY && waiting == PLAY_PHONE && panel == PANEL_NONE && !lower_screen_shown) menu_on_main = 1;
 		if (panel == PANEL_GUIDE && guide_on_main) lower_screen_shown = menu_on_main = 0;
 #ifdef __ANDROID__
 		if (drawer_open) {   /* the side panel: taps are the engine's (vn_mouse_top), Back closes it */

@@ -423,6 +423,28 @@ class Converter:
         out += [f"if {var} == 0"] + self.mail(root, again=True) + [f"set {var} = {root}", "end"]
         return out
 
+    def attachment(self, aid):
+        """a mail's attachment: a text in _ATCH.SCX. Its label 1 lists, per attachment, the
+        label whose u16 list (to 65535) names its lines (strings)"""
+        if not hasattr(self, "_atch"):
+            d = self.scripts.read(self.scripts.by_name["_ATCH.SCX"])
+            self._atch = (d, string_table(d), labels_of(d))
+        d, offs, labs = self._atch
+        if not 0 <= aid or 1 >= len(labs):
+            return ""
+        index_at = labs[1]
+        label = struct.unpack_from("<H", d, index_at + 2 * aid)[0]
+        if label >= len(labs) or label < 2:
+            return ""
+        lines, at = [], labs[label]
+        while len(lines) < 400:
+            sid = struct.unpack_from("<H", d, at)[0]
+            if sid == 0xFFFF or sid >= len(offs):
+                break
+            lines.append(decode_string(d, offs[sid], breaks=True)[1])
+            at += 2
+        return "\n".join(lines).strip()
+
     def mail_text(self, mid):
         d, offs, records = self._mails
         return tuple(decode_string(d, offs[s], breaks=True)[1].strip() if s < len(offs) else ""
@@ -442,6 +464,10 @@ class Converter:
         self.done_mails.add(mid)
         record = records[mid]
         subject, contact, body = self.mail_text(mid)
+        if record[3] != 999:   # its attachment (a text), below the mail
+            text = self.attachment(record[3])
+            if text:
+                body = (body + "\n\n" if body else "") + "[Attachment]\n" + text
         body = re.sub(r"\[\[\s*(.*?)\s*\]\]", r"[[\1]]", body)   # no spaces inside the word marks
         has_words = record[0] == 2 and "[[" in body
         if not has_words:

@@ -42,7 +42,13 @@ LAYERS, LAYER_FLAG, LAYER_WORK, LAYER_STRIDE, LAYER_PRIO = 8, 2400, 4500, 40, 8
 # darkened scenes: black at 128); macros 504 and 510 bring in the buffer just loaded
 LAYER_LEVEL, LAYER_MODE, TINT_MODE = 10, 11, 16
 LAYER_SHOW = {504, 510}
-LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode"}
+# an inset picture (IBG..., cut out) over the scene is drawn in front of the characters, as
+# a sprite in the last slot ("_b": 3DVN draws those after the others); field 0 / 32 is its
+# shift right in 1920 pixels (the capsule toys: 8032, 251 px as in the playthrough)
+INSET_SLOT, LAYER_X = 7, 0
+# macro 395 moves the character loaded last to ScrWork[5100] (Mayuri beside the capsule toys)
+CHA_MOVE, CHA_MOVE_X = 395, 5100
+LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LAYER_X: "x"}
 LAYER_RESET = {6 + k: k for k in range(8)}
 LAYER_IN = 425
 PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 220: "phone down",
@@ -58,7 +64,11 @@ CHA_RESET = {63 + k: k for k in range(8)}
 # before the explosion); 1142-1145 start the game's cut transition (label 1301) to another
 # shot, as does BGswap
 CHA_CLEAR = {29, 336}
-CHA_CUT = {1142, 1143, 1144, 1145}
+CHA_CUT = {1142, 1143, 1144, 1145, 252}   # 252: the playthrough (Mayuri gone at the second
+# capsule-toy inset; her first pose gone before the second as Okabe returns to the hall);
+# 334 flashes the screen (a fade on buffer 2) and the characters go: the scream in the hall
+CHA_FLASH = 334
+CHA_CUT.add(CHA_FLASH)
 
 
 # ---------------------------------------------------------------------------- archives
@@ -267,7 +277,9 @@ class Converter:
         # the game's picture buffers 1, 2, 4 ... 128 (k = 0 ... 7): what each holds (an archive
         # entry, a colour "#rrggbb" or None), whether it is shown (flag 2400 + k) and its place in
         # the drawing order (ScrWork[4500 + 40k + 8]; on a tie the lower buffer is in front)
-        self.layers = [{"pic": None, "shown": False, "prio": 0, "level": 0, "mode": 0} for _ in range(LAYERS)]
+        self.layers = [{"pic": None, "shown": False, "prio": 0, "level": 0, "mode": 0, "x": 0} for _ in range(LAYERS)]
+        self.inset_shown = None   # (sprite, x, y) of the inset in front, or None
+        self.last_cha = None
         self.last_loaded = 0
         self.bg_shown = None     # the picture last put on screen (bg_flush)
         self.alpha = {}          # archive entry -> it has transparent parts
@@ -316,6 +328,13 @@ class Converter:
             return None
         # from the front back to the first buffer that covers everything behind it
         stack = []
+        self.inset_want = None
+        while order and isinstance(self.layers[order[-1]]["pic"], int) and self.layers[order[-1]]["mode"] != TINT_MODE \
+                and self.arc["bg"].name(self.layers[order[-1]]["pic"]).upper().startswith("IBG") \
+                and self.bg_has_alpha(self.layers[order[-1]]["pic"]) and len(order) > 1:
+            k = order.pop()
+            if self.inset_want is None:   # the front one (insets over insets: rare, the front kept)
+                self.inset_want = self.inset(self.layers[k]["pic"], self.layers[k]["x"])
         for k in reversed(order):
             pic = self.layers[k]["pic"]
             if isinstance(pic, str) and self.layers[k]["mode"] == TINT_MODE:
@@ -348,6 +367,24 @@ class Converter:
             self.write_bg(base, buf.getvalue())
         return base
 
+    def inset(self, eid, shift):
+        """an inset picture as a sprite: (name, x, y) in the 400-wide scene area"""
+        base = os.path.splitext(self.arc["bg"].name(eid))[0].lower() + "_b"
+        image = self.bg_rgba(eid)
+        box = image.getchannel("A").point(lambda a: 255 if a else 0).getbbox()
+        if ("sprites", base) not in self.done:
+            from PIL import Image
+            self.done.add(("sprites", base))
+            cut = image.crop(box)
+            for folder, scale in (("hd/sprites", 1), ("sprites", SD_SCALE)):
+                os.makedirs(os.path.join(self.out, folder), exist_ok=True)
+                part = cut if scale == 1 else cut.resize(
+                    (max(1, round(cut.width / scale)), max(1, round(cut.height / scale))), Image.LANCZOS)
+                part.save(os.path.join(self.out, folder, base + ".png"))
+        x = round((box[0] + shift / 32 - 960) / SD_SCALE + 200)
+        y = round(box[1] / SD_SCALE)
+        return (base, x, y)
+
     def colour(self, value):
         """a plain colour screen: black and white are 3DVN's own; others a picture col_rrggbb"""
         if value in ("#000000", "#ffffff"):
@@ -370,14 +407,23 @@ class Converter:
         out = []
         if name is None or name == self.bg_shown:
             self.scene_seen = scene
-            return out
+            return out + self.inset_lines()
         covering = name.startswith(("ev_", "col_")) or name in ("black", "white")
         if self.shown and (scene != getattr(self, "scene_seen", None) or covering):
             out.append("hide * fade 0.3")
             self.shown = {}
         self.scene_seen = scene
         self.bg_shown = self.current_bg = name
-        return out + [f"bg {name} fade 0.4"]
+        return out + [f"bg {name} fade 0.4"] + self.inset_lines()
+
+    def inset_lines(self):
+        want = getattr(self, "inset_want", None)
+        if want == self.inset_shown:
+            return []
+        self.inset_shown = want
+        if want is None:
+            return [f"hide ch{INSET_SLOT} fade 0.3"]
+        return [f"show ch{INSET_SLOT} {want[0]} at {want[1]} {want[2]} fade 0.3"]
 
     def sprite(self, eid, face=1):
         """character eid (its sheet; eid + 1 is its .lay) and face -> (sprite name, left, top) or
@@ -779,6 +825,8 @@ class Converter:
                         self.date = t[3]
                     continue
                 for line in self.cg_cover(self.op(d, offs, name, args)):
+                    if line.startswith("hide * "):
+                        self.inset_shown = None
                     # a phone the story showed goes away when the scene changes (the game's own
                     # macros put it away in ways not followed here)
                     if line.startswith("bg ") and self.phone_shown:
@@ -861,7 +909,7 @@ class Converter:
             self.layers[args[0] - LAYER_FLAG]["shown"] = name == "InstSetFlag"
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_RESET:
-            self.layers[LAYER_RESET[args[1]]].update(prio=0, level=0, mode=0)
+            self.layers[LAYER_RESET[args[1]]].update(prio=0, level=0, mode=0, x=0)
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_SHOW:
             self.layers[self.last_loaded]["shown"] = True
@@ -881,6 +929,14 @@ class Converter:
             slot = mask.bit_length() - 1
             self.cha.setdefault(slot, {"eid": None, "x": 640, "face": 1})["eid"] = args[2]
             self.cha_dirty.add(slot)
+            self.last_cha = slot
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] == CHA_MOVE:
+            moved = self.cha.pop(0, None) if self.last_cha != 0 else self.cha.get(0)
+            self.cha_dirty.discard(0)
+            if moved and self.last_cha in self.cha:
+                self.cha[self.last_cha]["x"] = moved["x"]
+                self.cha_dirty.add(self.last_cha)
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in CHA_RESET:
             slot = CHA_RESET[args[1]]
@@ -896,6 +952,8 @@ class Converter:
             out = ["hide * fade 0.3"] if self.shown else []
             self.shown = {}
             self.cha = {k: v for k, v in self.cha.items() if k in self.cha_dirty}
+            if name == "InstCallFar" and args[1] == CHA_FLASH:
+                out.append("flash 0.6")
             return out
         if name == "InstBGMplay" and isinstance(args[-1], int):
             music = self.media("bgm", args[-1], self.write_audio("bgm"))

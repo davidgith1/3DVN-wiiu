@@ -1198,7 +1198,7 @@ const Button *play_button_set(int *count)
 float strip_y(void)
 {
 #if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
-	if (reader_active()) return (float)vn_bottom_height() - 40.0f;
+	if (phone_bar_active()) return (float)vn_bottom_height() - 40.0f;
 #endif
 	return 208.0f;
 }
@@ -1231,7 +1231,7 @@ static const Button strip_buttons[] = {
 int reader_skip;   /* Reader: fast-forward on until a choice or this is tapped again */
 int strip_set(Button *out, int *actions)
 {
-	if (!reader_active()) {
+	if (!phone_bar_active()) {
 		for (int i = 0; i < COUNT_OF(strip_buttons); ++i) {
 			out[i] = strip_buttons[i];
 			actions[i] = i;
@@ -1399,6 +1399,28 @@ void draw_bottom_controls(void)
 	draw_line("Choices appear here as buttons", 12, 86, 0.42f, dim, Z_TEXT, BOTTOM_W - 24);
 	if (notice[0] != '\0') {
 		draw_line(notice, 12, bh - 24.0f, 0.42f, C2D_Color32(255, 200, 120, 255), Z_TEXT, BOTTOM_W - 24);
+	}
+}
+
+/* A phone upright with the text in the scene (ADV): the page below holds the choices as
+   buttons, otherwise the game's name, the playtime and where to tap; the reading bar is at its
+   foot (draw_bottom). */
+void draw_phone_controls(void)
+{
+	const float bh = STRIP_Y;
+	rect(0, 0, BOTTOM_W, bh, UI_BG, Z_BOX);
+	if (waiting == PLAY_MENU && !ui_hidden) {
+		draw_choice_buttons();
+		return;
+	}
+	draw_line(config.title[0] != '\0' ? config.title : game_name, 16, 14, 0.55f, LIB_TEXT, Z_TEXT, BOTTOM_W - 32);
+	char status[48];
+	status_text(status, sizeof(status));
+	draw_line(status, 16, 40, 0.42f, LIB_DIM, Z_TEXT, BOTTOM_W - 32);
+	draw_centered(ui_hidden ? HINT("Text hidden - tap to show it") : HINT("Tap here: next line"),
+		0, 60.0f, BOTTOM_W, bh - 60.0f, 0.45f, LIB_DIM, Z_TEXT);
+	if (notice[0] != '\0') {
+		draw_line(notice, 16, bh - 24.0f, 0.42f, C2D_Color32(255, 200, 120, 255), Z_TEXT, BOTTOM_W - 32);
 	}
 }
 

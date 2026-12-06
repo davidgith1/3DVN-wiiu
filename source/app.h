@@ -501,6 +501,8 @@ void draw_button_box(const Button *button, int selected);
 void draw_strip_button(const Button *button, int selected);
 void draw_choice_buttons(void);
 void draw_bottom_controls(void);
+void draw_phone_controls(void);
+int phone_bar_active(void);
 extern int page_rebuild_pending;
 void draw_bottom_dialogue(void);
 void handle_play_input(u32 down, u32 held, float dt);

@@ -171,6 +171,17 @@ int reader_active(void)
 #endif
 }
 
+/* A phone upright while reading (Reader or ADV): the page below the scene ends in the reading
+   bar (Skip, Auto, Log, Guide, Menu), not the 3DS's grid of buttons. */
+int phone_bar_active(void)
+{
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+	return vn_phone_portrait();
+#else
+	return 0;
+#endif
+}
+
 /* Lines gather on a page (NVL, Reader) instead of one at a time. */
 int text_accumulates(void)
 {
@@ -252,7 +263,7 @@ const char *psp_hint(const char *text)
 /* Either touch layout: strip buttons, tappable choices, tap to advance. */
 int touch_layout_active(void)
 {
-	return bottom_text_active() || choices_below_active();
+	return bottom_text_active() || choices_below_active() || phone_bar_active();
 }
 
 /* Text speed and auto-mode pacing from Options. */
@@ -638,13 +649,15 @@ static void draw_bottom(C3D_RenderTarget *target)
 			if (waiting == PLAY_TIMER && say_held) event = held_say;
 			draw_bottom_dialogue();
 			event = current;
+		} else if (phone_bar_active()) {
+			draw_phone_controls();
 		} else {
 			draw_bottom_controls();
 		}
 		Button strip[8];
 		int strip_actions[8];
 		int strip_count = strip_set(strip, strip_actions);
-		if (reader_active()) {   /* the reading bar: icon and label, an accent pill for what is on */
+		if (phone_bar_active()) {   /* the reading bar: icon and label, an accent pill for what is on */
 			float top = strip_y();
 			rect(0, top, BOTTOM_W, lower_h() - top, UI_SHEET, Z_BOX - 0.01f);
 			rect(0, top, BOTTOM_W, 1.0f, UI_HAIRLINE, Z_BOX - 0.005f);
@@ -652,7 +665,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		for (int index = 0; index < strip_count; ++index) {
 			int on = (strip_actions[index] == AUTO_BUTTON && auto_mode)
 				|| (strip_actions[index] == SKIP_ACTION && reader_skip);
-			if (!reader_active()) {
+			if (!phone_bar_active()) {
 				draw_strip_button(&strip[index], on);
 				continue;
 			}

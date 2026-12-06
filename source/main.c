@@ -38,7 +38,6 @@ float top_w = 400.0f;
 #define MAX_GALLERY_ITEMS 512
 #define GALLERY_PAGE_SIZE 6
 #define SAVE_SLOTS 15
-#define LIST_ROWS 8
 #define FF_SPEED 8.0f
 #define FF_STEP 0.07f
 #define AUTO_DELAY_VOICED 0.5f    /* seconds after a voice clip ends */
@@ -81,11 +80,6 @@ typedef struct {
 	char bg[128];   /* the scene's background then (its picture on the slot's card) */
 } SlotInfo;
 
-typedef struct {
-	float x, y, w, h;
-	const char *label;
-} Button;
-
 typedef enum {
 	PANEL_NONE, PANEL_MENU, PANEL_BACKLOG, PANEL_SAVE, PANEL_LOAD, PANEL_GLOSSARY, PANEL_QUIT, PANEL_OPTIONS,
 	PANEL_ENDINGS, PANEL_GUIDE, PANEL_SYNC
@@ -107,11 +101,7 @@ typedef enum {
 typedef enum { UI_TWO_SCREENS, UI_PHONE_TALL, UI_ONE_PICTURE } UiLayout;
 static UiLayout ui_layout(void);
 static int ui_two_screens(void);
-static int ui_tall(void);
 static int ui_one_picture(void);
-/* A phone upright: the bottom buttons (Exit, Game list, Close, Back) lifted off the screen's
-   bottom edge, nearer the thumb and the choices above them */
-#define TALL_LIFT (ui_tall() ? lower_h() * 0.07f : 0.0f)
 #define SELECT_EXIT_Y (lower_h() - 40.0f - TALL_LIFT)   /* the game list's Exit button */
 /* Android: a TV remote has only the D-pad, A and Back, and START never quits there, so the
    D-pad also stops on every list's bottom button (VN_DPAD_EXTRA_BUTTON, as on the PSP): the
@@ -119,9 +109,6 @@ static int ui_one_picture(void);
    game list selects Exit. VN_LIST_EXIT_TEST builds the same on PC, to test it. */
 #if defined(__ANDROID__) || defined(VN_LIST_EXIT_TEST)
 #define VN_ANDROID_LISTS 1
-#ifndef VN_DPAD_EXTRA_BUTTON
-#define VN_DPAD_EXTRA_BUTTON 1
-#endif
 #endif
 /* The game list on the bottom screen: 6 rows from the top; on a phone upright, taller rows
    (larger type) stacked from the Exit button up, where a thumb reaches. */
@@ -764,7 +751,7 @@ static UiLayout ui_layout(void)
 	return UI_TWO_SCREENS;
 }
 static int ui_two_screens(void) { return ui_layout() == UI_TWO_SCREENS; }
-static int ui_tall(void) { return ui_layout() == UI_PHONE_TALL; }
+int ui_tall(void) { return ui_layout() == UI_PHONE_TALL; }
 static int ui_one_picture(void) { return ui_layout() == UI_ONE_PICTURE; }
 #define GUIDE_TOP (guide_on_main ? 30.0f : 48.0f)   /* below the heading */
 #define GUIDE_BOTTOM (guide_on_main ? TOP_H - 28.0f : lower_h() - 56.0f)   /* above the hint and Back */
@@ -4139,22 +4126,6 @@ static void draw_textbox_contents(void)
 #endif
 }
 
-/* PC: the menus on the main screen answer the mouse. Each frame their rows note where they
-   were drawn and which cursor they belong to; the mouse over a row moves that cursor there,
-   a click also chooses it (A). */
-typedef struct {
-	float x, y, w, h;
-	int *cursor, index;
-} HotRow;
-static HotRow hot_rows[40];
-static int hot_count;
-
-void hot_add(float x, float y, float w, float h, int *cursor, int index)
-{
-	if (hot_count < (int)(sizeof(hot_rows) / sizeof(hot_rows[0])))
-		hot_rows[hot_count++] = (HotRow){x, y, w, h, cursor, index};
-}
-
 static void draw_choices(void)
 {
 	const int *n = config.num;
@@ -4175,20 +4146,6 @@ static void draw_choices(void)
 		draw_line(event.choices[index], x + (float)n[NUM_CHOICE_TEXT_X], y + (height - 30.0f * scale) / 2.0f,
 			scale, selected && !skinned ? theme_dark_text() : game_text(), Z_OVERLAY_TEXT,
 			width - 2.0f * (float)n[NUM_CHOICE_TEXT_X]);
-	}
-}
-
-/* The game's full-screen image if it has one, otherwise a dark tint over the scene. */
-static void draw_backdrop(int image, u8 tint_alpha)
-{
-	Picture *picture = ui_image(image);
-	if (picture != NULL) {
-		rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 255), Z_BOX);
-		C2D_DrawImageAt(picture->image, (TOP_W - (float)picture->width) / 2.0f,
-			(TOP_H - (float)picture->height) / 2.0f, Z_BOX + 0.01f, NULL, 1.0f, 1.0f);
-	} else {
-		rect(0, 0, TOP_W, TOP_H, config.has_panel ? theme_panel(tint_alpha)
-			: C2D_Color32(6, 10, 14, tint_alpha), Z_BOX);
 	}
 }
 
@@ -4252,7 +4209,6 @@ static int log_rows(void)   /* 5 on a 240-tall screen, more on a taller one (Rea
 	int fit = (int)((bottom - LOG_TOP) / LOG_ROW_H);
 	return fit < 5 ? 5 : fit;
 }
-static int hit_button(const Button *buttons, int count, const touchPosition *touch);
 /* The Close button beside the hint along the bottom edge. */
 static Button log_close_button(void)
 {
@@ -4533,9 +4489,6 @@ static void draw_options(void)
 		C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
 
-static int list_first(int cursor, int total);
-static void draw_list_row(float y, const char *label, int selected);
-
 static void draw_glossary(void)
 {
 	draw_backdrop(IMG_MENU_BG, 225);
@@ -4713,13 +4666,9 @@ static void draw_title_menu(void)
 #else
 #define START_HINT "START exit app"
 #endif
-static int hit_button(const Button *buttons, int count, const touchPosition *touch);
 #ifdef VN_ANDROID_LISTS
 static u32 exit_armed_at;   /* the game list's Exit was chosen once (ms); a second time quits */
 #endif
-static int touch_list_buttons(Button *out, const char *const *labels, int count, const char *extra);
-static void draw_touch_list(const char *header, const char *const *labels, int count, int cursor,
-	const char *extra);
 
 #if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
 /* Wii U: START asks where to go (Homebrew Launcher, Wii U Menu) instead of quitting.
@@ -4824,7 +4773,6 @@ static void draw_exit_bottom(C3D_RenderTarget *target)
 static void draw_drawer(void);
 #endif
 
-static int list_extra_focus;
 /* ---------- the library (game list) ----------
    Tall lower screen (Android portrait, VN_PORTRAIT on PC): a Continue / Play button and a grid
    of games; the main screen shows the chosen game's last scene, title and last line. Shorter
@@ -5746,23 +5694,6 @@ static void draw_bottom_dialogue(void)
 #endif
 }
 
-static int list_first(int cursor, int total)
-{
-	int first = cursor - LIST_ROWS / 2;
-	if (first > total - LIST_ROWS) {
-		first = total - LIST_ROWS;
-	}
-	return first < 0 ? 0 : first;
-}
-
-static void draw_list_row(float y, const char *label, int selected)
-{
-	draw_panel(selected ? IMG_ITEM_SEL : IMG_ITEM, 40, y, TOP_W - 80, 22,
-		selected ? theme_accent() : theme_panel(215), Z_OVERLAY);
-	draw_line(label, 48, y + 3, 0.45f, selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(),
-		Z_OVERLAY_TEXT, TOP_W - 96);
-}
-
 /* "N   YYYY-MM-DD HH:MM   preview" for a save slot, or "N   - empty -". */
 static void slot_label(int slot, char *label, size_t size, size_t preview_chars)
 {
@@ -5836,168 +5767,6 @@ static void draw_quit_confirm(void)
 		Z_OVERLAY_TEXT, 0.0f);
 }
 
-/* Menus as touch buttons on the bottom screen (title menu, in-game menu): `count` item
-   rows under a header, plus one `extra` button (Game list / Close) at the bottom edge. */
-#define LIST_EXTRA_Y (lower_h() - 36.0f - TALL_LIFT)
-
-/* With VN_DPAD_EXTRA_BUTTON (PSP: no touch screen) the D-pad also stops on a list's bottom
-   button (Back, Close, Game list, Exit) and A presses it. A flag rather than a cursor value,
-   so the cursor stays a valid slot / option / item index.
-   Android does the same (VN_ANDROID_LISTS, at the top). */
-static int list_extra_focus;
-static int lower_screen_shown = 1;   /* PC / PSP: whether the lower screen's overlay is up */
-
-static void list_nav(int *cursor, int count, u32 keys)
-{
-	if (count <= 0) return;
-#ifdef VN_DPAD_EXTRA_BUTTON
-	if (!lower_screen_shown) {   /* the button is not on screen: plain wrap-around */
-		list_extra_focus = 0;
-		if (keys & KEY_DDOWN) *cursor = (*cursor + 1) % count;
-		if (keys & KEY_DUP) *cursor = (*cursor + count - 1) % count;
-		return;
-	}
-	if (keys & KEY_DDOWN) {
-		if (list_extra_focus) {
-			list_extra_focus = 0;
-			*cursor = 0;
-		} else if (*cursor >= count - 1) {
-			list_extra_focus = 1;
-		} else {
-			++*cursor;
-		}
-	}
-	if (keys & KEY_DUP) {
-		if (list_extra_focus) {
-			list_extra_focus = 0;
-			*cursor = count - 1;
-		} else if (*cursor <= 0) {
-			list_extra_focus = 1;
-		} else {
-			--*cursor;
-		}
-	}
-#else
-	if (keys & KEY_DDOWN) *cursor = (*cursor + 1) % count;
-	if (keys & KEY_DUP) *cursor = (*cursor + count - 1) % count;
-#endif
-}
-
-/* The same for a list the lower screen draws as a grid (touch_list_buttons: two columns
-   past 6 items, filled row by row): Left / Right change column, Up / Down change row. */
-static void list_nav_columns(int *cursor, int count, u32 keys, int columns);
-
-static void list_nav_grid(int *cursor, int count, u32 keys)
-{
-#if defined(VN_SDL) && !defined(__WIIU__)
-	int columns = lower_screen_shown && count > 6 ? 2 : 1;   /* PC / PSP: the grid is what is seen */
-#else
-	int columns = 1;   /* 3DS, Wii U: the main screen shows these as a vertical list */
-#endif
-	list_nav_columns(cursor, count, keys, columns);
-}
-
-/* D-pad in a grid of `columns` (1: a list). */
-static void list_nav_columns(int *cursor, int count, u32 keys, int columns)
-{
-	if (columns == 1 || list_extra_focus || count <= 0) {
-		list_nav(cursor, count, keys);
-		return;
-	}
-	if ((keys & KEY_DRIGHT) && *cursor % columns < columns - 1 && *cursor + 1 < count) ++*cursor;
-	if ((keys & KEY_DLEFT) && *cursor % columns > 0) --*cursor;
-	if (keys & KEY_DDOWN) {
-		if (*cursor + columns < count) {
-			*cursor += columns;
-		} else {   /* past the last row: as from the list's end (bottom button, or the top) */
-			*cursor = count - 1;
-			list_nav(cursor, count, KEY_DDOWN);
-		}
-	}
-	if (keys & KEY_DUP) {
-		if (*cursor - columns >= 0) {
-			*cursor -= columns;
-		} else {
-			*cursor = 0;
-			list_nav(cursor, count, KEY_DUP);
-		}
-	}
-}
-
-/* A pressed with the bottom button selected (clears the selection). */
-static int list_extra_chosen(u32 down)
-{
-	if (list_extra_focus && (down & KEY_A)) {
-		list_extra_focus = 0;
-		return 1;
-	}
-	return 0;
-}
-/* A phone upright: where a menu's block of choices ends. Not at the screen's bottom edge but about
-   two thirds down (still near the thumb), so its heading, drawn right above the choices,
-   stays with them; a long menu takes the room down to the bottom button. `needed`: the block's
-   height. */
-static float tall_block_bottom(float top, float needed, float bottom_limit)
-{
-	float bottom = lower_h() * 0.68f;
-	if (bottom < top + needed) bottom = top + needed;
-	return bottom > bottom_limit ? bottom_limit : bottom;
-}
-
-/* The heading of a tall menu: right above its first choice (the top on short screens). */
-static float menu_header_y(float first_y)
-{
-	return ui_tall() && first_y - 36.0f > 6.0f ? first_y - 36.0f : 6.0f;
-}
-
-static float touch_list_top = 34.0f;   /* where a list's first button may start (below a heading) */
-
-static int touch_list_buttons(Button *out, const char *const *labels, int count, const char *extra)
-{
-	const float top = touch_list_top, gap = 5.0f;
-	float bottom = LIST_EXTRA_Y - 8.0f;
-	/* long menus in two columns, so the buttons stay big enough to tap; a tall screen (Reader)
-	   fits them in one, with room for their text */
-	int columns = count > 6 && (bottom - top - gap * (float)(count - 1)) / (float)count < 28.0f ? 2 : 1;
-	int rows = (count + columns - 1) / columns;
-	int tall = ui_tall();   /* a phone upright: bigger buttons, near the thumb */
-	if (tall) bottom = tall_block_bottom(top, (float)rows * 52.0f + gap * (float)(rows - 1), bottom);
-	float h = rows > 0 ? fminf(tall ? 52.0f : 34.0f, (bottom - top - gap * (float)(rows - 1)) / (float)rows) : 0.0f;
-	float w = (BOTTOM_W - 40.0f - gap * (float)(columns - 1)) / (float)columns;
-	float first_y = tall ? bottom - ((float)rows * h + gap * (float)(rows - 1)) : top;
-	for (int index = 0; index < count; ++index) {
-		int column = index % columns, row = index / columns;
-		out[index] = (Button){20.0f + (float)column * (w + gap), first_y + (float)row * (h + gap), w, h, labels[index]};
-	}
-	out[count] = (Button){20.0f, LIST_EXTRA_Y, BOTTOM_W - 40.0f, 30.0f, extra};
-	return count + 1;
-}
-
-static void draw_touch_buttons(const char *header, const Button *buttons, int total, int cursor);
-
-static void draw_touch_list(const char *header, const char *const *labels, int count, int cursor,
-	const char *extra)
-{
-	Button buttons[LABEL_COUNT + 2];
-	int total = touch_list_buttons(buttons, labels, count, extra);
-	if (list_extra_focus) cursor = count;
-	draw_touch_buttons(header, buttons, total, cursor);
-}
-
-static void draw_touch_buttons(const char *header, const Button *buttons, int total, int cursor)
-{
-	draw_line(header, 20, menu_header_y(total > 1 ? buttons[0].y : 34.0f), 0.6f, theme_accent(), Z_TEXT, BOTTOM_W - 40);
-	for (int index = 0; index < total; ++index) {
-		const Button *b = &buttons[index];
-		int selected = index == cursor;
-		draw_panel(selected ? IMG_ITEM_SEL : IMG_ITEM, b->x, b->y, b->w, b->h,
-			selected ? theme_accent() : lighten(theme_item(), 14), Z_BOX);
-		float scale = ui_tall() ? fminf(0.66f, b->h / 44.0f) : fminf(0.55f, b->h / 42.0f);
-		draw_centered(b->label, b->x, b->y, b->w, b->h, scale,
-			selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(), Z_TEXT);
-	}
-}
-
 static const char *title_item_label(int item);
 
 static int title_touch_labels(const char **labels)
@@ -6037,8 +5806,6 @@ static int slot_touch_labels(const char **labels)
 	}
 	return SLOT_VISIBLE;
 }
-
-static void draw_touch_scrollbar(int first, int visible, int total);
 
 /* Deleting a save: Delete (touch) then the save, or Y on it; then a confirmation. */
 static int slot_delete_mode;   /* the next save tapped is the one to delete */
@@ -6120,16 +5887,6 @@ static void delete_slot(int slot)
 	remove(backup);
 	refresh_slots();
 	snprintf(notice, sizeof(notice), "Save %d deleted", slot + 1);
-}
-
-/* A thin scrollbar along the right edge of a bottom-screen touch list. */
-static void draw_touch_scrollbar(int first, int visible, int total)
-{
-	if (total <= visible) return;
-	const float top = 34.0f, height = LIST_EXTRA_Y - 8.0f - top;
-	rect(BOTTOM_W - 12.0f, top, 3.0f, height, C2D_Color32(255, 255, 255, 40), Z_TEXT);
-	rect(BOTTOM_W - 12.0f, top + height * (float)first / (float)total, 3.0f,
-		height * (float)visible / (float)total, theme_accent(), Z_TEXT + 0.001f);
 }
 
 /* ---------- Options, laid out with Clay (third_party/clay) ----------
@@ -11354,8 +11111,6 @@ static void choose_title_item(void)
 	}
 }
 
-static int hit_button(const Button *buttons, int count, const touchPosition *touch);
-
 static void handle_title_input(u32 down, u32 repeat)
 {
 	if (down & KEY_B) {
@@ -11391,17 +11146,6 @@ static void handle_title_input(u32 down, u32 repeat)
 	}
 }
 
-static int hit_button(const Button *buttons, int count, const touchPosition *touch)
-{
-	for (int index = 0; index < count; ++index) {
-		const Button *b = &buttons[index];
-		if (touch->px >= b->x && touch->px < b->x + b->w && touch->py >= b->y && touch->py < b->y + b->h) {
-			return index;
-		}
-	}
-	return -1;
-}
-
 static void scroll_backlog(int direction)
 {
 	int target = backlog_view + direction;
@@ -11430,58 +11174,6 @@ static void confirm_slot(void)
 	} else {
 		refresh_slots();
 	}
-}
-
-/* Touch lists longer than their screen (Options, saves): dragging scrolls them a row at a time;
-   a touch that does not move is a tap, acted on when it lifts. Returns 1 for a tap (at *tap);
-   *rows: rows to scroll (a drag upwards shows later rows). */
-static int list_drag, list_drag_moved;
-static float list_drag_y, list_drag_start;
-static touchPosition list_drag_at;
-
-static int list_touch(u32 down, float pitch, int *rows, touchPosition *tap)
-{
-	touchPosition t;
-	*rows = 0;
-	if (down & KEY_TOUCH) {
-		hidTouchRead(&t);
-		list_drag = 1;
-		list_drag_moved = 0;
-		list_drag_y = list_drag_start = (float)t.py;
-		list_drag_at = t;
-		return 0;
-	}
-	if (list_drag && (hidKeysHeld() & KEY_TOUCH)) {
-		hidTouchRead(&t);
-		if (fabsf((float)t.py - list_drag_start) > 8.0f) list_drag_moved = 1;
-		float d = list_drag_y - (float)t.py;
-		while (pitch > 0.0f && d >= pitch) { ++*rows; list_drag_y -= pitch; d -= pitch; }
-		while (pitch > 0.0f && d <= -pitch) { --*rows; list_drag_y += pitch; d += pitch; }
-		return 0;
-	}
-	if (list_drag) {
-		list_drag = 0;
-		if (!list_drag_moved) {
-			*tap = list_drag_at;
-			return 1;
-		}
-	}
-	return 0;
-}
-
-/* Moves a list's window by `rows`, keeping the cursor inside it. */
-static void scroll_list_window(int *top, int *cursor, int visible, int total, int rows)
-{
-	*top += rows;
-	if (*top > total - visible) *top = total - visible;
-	if (*top < 0) *top = 0;
-	if (*cursor < *top) *cursor = *top;
-	if (*cursor >= *top + visible) *cursor = *top + visible - 1;
-}
-
-static float button_pitch(const Button *buttons, int count)
-{
-	return count >= 2 && buttons[1].y > buttons[0].y ? buttons[1].y - buttons[0].y : 30.0f;
 }
 
 static void handle_panel_input(u32 down, u32 repeat)

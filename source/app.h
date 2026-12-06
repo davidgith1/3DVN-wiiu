@@ -61,6 +61,7 @@
 #define MAX_GAMES 32
 #define SAVE_SLOTS 15
 #define LIST_ROWS 8
+#define LOG_SCALE 0.45f
 
 /* Draw depth: citro2d draws higher z on top, so layers must be explicit. */
 #define Z_BG 0.10f
@@ -203,7 +204,11 @@ extern int select_cursor;
 extern int title_items[9], title_count, title_cursor;
 extern Panel panel;
 extern int panel_cursor;
+extern int backlog_view;
 extern Backlog backlog;
+extern WrapLayout log_layout[BACKLOG_MAX];
+extern char log_voice[BACKLOG_MAX][GS_STR_LEN];
+extern char pending_voice[GS_STR_LEN];
 extern SlotInfo slots[SAVE_SLOTS];
 extern C2D_TextBuf measure_buf;
 extern GameConfig config;
@@ -232,12 +237,9 @@ unsigned char *read_file(const char *path, size_t *size);
 Picture *load_picture(const char *path);
 void free_picture(Picture *picture);
 Picture *get_picture(const char *folder, const char *name);
+void play_audio_event(const GsEvent *e, int is_music);
 int kirikiri_setting(const char *base, const char *name, const char *key, char *out, size_t size);
 int onscripter_setting(const char *base, const char *name, const char *key, char *out, size_t size);
-extern float measure_scale;
-float swap_measure_scale(float scale);
-float measure_text(const char *text, size_t length, void *user);
-int backlog_slot(int age);
 void save_path(int slot, char *path, size_t size);
 void options_path(char *path, size_t size);
 int current_textbox_available(void);
@@ -251,6 +253,7 @@ void build_title_items(void);
 void begin_game(void);
 void start_extras(void);
 size_t utf8_prefix(const char *text, size_t chars);
+u32 speaker_color(unsigned rgb);
 #if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
 #ifdef VN_EXIT_MENU_TEST
 int vn_wiiu_can_exit_to_hbl(void);
@@ -281,6 +284,18 @@ u32 library_input(u32 down);
 float select_pitch(void);
 int select_rows(void);
 float select_top(void);
+
+/* ui_backlog.c */
+extern float measure_scale;
+float swap_measure_scale(float scale);
+float measure_text(const char *text, size_t length, void *user);
+int backlog_slot(int age);
+void backlog_push(const char *speaker, unsigned color, const char *text);
+void draw_backlog(void);
+void draw_backlog_touch(void);
+void backlog_touch_input(u32 down, u32 held);
+void backlog_clay_input(u32 down, u32 held);
+void scroll_backlog(int direction);
 
 /* ui_options.c */
 void apply_screen_options(void);

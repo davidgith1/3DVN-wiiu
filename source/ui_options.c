@@ -328,12 +328,16 @@ static void opt_set(const OptRow *row, int target)
 	}
 }
 
+/* What draw_options_clay hands its steps (ui_scroll_screen). */
+typedef struct { const OptRow *rows; int count, wide; } OptPage;
+
 /* The screen's description. wide: two columns (Reading and Sound | Look). */
-static void opt_layout_content(const OptRow *rows, int count, float width, int wide)
+static void opt_layout_content(UiScroll *s)
 {
-	const Clay_Color card = CC(LIB_CARD), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT),
-		on_accent = CC(LIB_ON_ACCENT), focus_bg = CC(C2D_Color32(31, 58, 70, 255)), chip = CC(C2D_Color32(34, 52, 64, 255)),
-		track = CC(C2D_Color32(52, 70, 82, 255));
+	const OptPage *p = s->user;
+	const OptRow *rows = p->rows;
+	const int count = p->count, wide = p->wide;
+	const float width = s->width;
 	const uint16_t label_size = wide ? 12 : 14, chip_size = wide ? 11 : 13, section_size = wide ? 11 : 12;
 	static const char *sections[] = {"Reading", "Sound", "Look"};
 	CLAY({.id = CLAY_ID("content"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIT(0)},
@@ -346,10 +350,8 @@ static void opt_layout_content(const OptRow *rows, int count, float width, int w
 				.childGap = 8, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
 				for (int section = 0; section < 3; ++section) {
 					if (wide && (section == 2) != (column == 1)) continue;
-					CLAY_TEXT(clay_str(sections[section]), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = section_size}));
-					CLAY({.id = CLAY_IDI("card", section), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-						.padding = CLAY_PADDING_ALL(6), .childGap = 2, .layoutDirection = CLAY_TOP_TO_BOTTOM},
-						.backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
+					ui_text(sections[section], section_size, LIB_DIM);
+					CLAY(ui_card(CLAY_IDI("card", section), 6, 2, 12)) {
 						for (int r = 0; r < count; ++r) {
 							const OptRow *row = &rows[r];
 							if (row->section != section) continue;
@@ -360,46 +362,28 @@ static void opt_layout_content(const OptRow *rows, int count, float width, int w
 								.padding = {8, 8, 6, 6}, .childGap = stacked ? 6 : 8,
 								.childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
 								.layoutDirection = stacked ? CLAY_TOP_TO_BOTTOM : CLAY_LEFT_TO_RIGHT},
-								.backgroundColor = focused ? focus_bg : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(9)}) {
+								.backgroundColor = focused ? CC(UI_FOCUS_FILL) : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(9)}) {
 								CLAY({.layout = {.sizing = {row->kind == OK_SWITCH || stacked ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIXED(wide ? 52 : 64), CLAY_SIZING_FIT(0)}}}) {
-									CLAY_TEXT(clay_str(row->name), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = label_size}));
+									ui_text(row->name, label_size, LIB_TEXT);
 								}
 								if (row->kind == OK_SEG) {
-									CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 4}}) {
-										for (int v = 0; v < row->count; ++v) {
-											int chosen = v == value;
-											CLAY({.id = CLAY_IDI("chip", r * 16 + v), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 20 : 28)},
-												.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-												.backgroundColor = chosen ? accent : chip, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 7 : 9)}) {
-												CLAY_TEXT(clay_str(row->values[v]), CLAY_TEXT_CONFIG({.textColor = chosen ? on_accent : text,
-													.fontSize = chip_size, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-											}
-										}
-									}
+									ui_segmented(CLAY_STRING("chip"), (uint32_t)(r * 16), row->values, row->count, value,
+										wide ? 20 : 28, wide ? 7 : 9, chip_size);
 								} else if (row->kind == OK_SLIDER) {
 									CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 18 : 24)},
 										.childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
 										CLAY({.id = CLAY_IDI("minus", r), .layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_GROW(0)},
 											.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
-											CLAY_TEXT(CLAY_STRING("-"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 16}));
+											ui_text("-", 16, LIB_DIM);
 										}
-										CLAY({.id = CLAY_IDI("track", r), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(5)}},
-											.backgroundColor = track, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {
-											CLAY({.layout = {.sizing = {CLAY_SIZING_PERCENT((float)value / 10.0f), CLAY_SIZING_GROW(0)}},
-												.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {}
-										}
+										ui_slider_track(CLAY_IDI("track", r), (float)value / 10.0f);
 										CLAY({.id = CLAY_IDI("plus", r), .layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_GROW(0)},
 											.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
-											CLAY_TEXT(CLAY_STRING("+"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 16}));
+											ui_text("+", 16, LIB_DIM);
 										}
 									}
-								} else if (row->kind == OK_SWITCH) {   /* a pill with its knob left (off) or right (on) */
-									CLAY({.id = CLAY_IDI("switch", r), .layout = {.sizing = {CLAY_SIZING_FIXED(38), CLAY_SIZING_FIXED(22)},
-										.padding = CLAY_PADDING_ALL(3), .childAlignment = {.x = value ? CLAY_ALIGN_X_RIGHT : CLAY_ALIGN_X_LEFT}},
-										.backgroundColor = value ? accent : track, .cornerRadius = CLAY_CORNER_RADIUS(11)}) {
-										CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(16)}},
-											.backgroundColor = text, .cornerRadius = CLAY_CORNER_RADIUS(8)}) {}
-									}
+								} else if (row->kind == OK_SWITCH) {
+									ui_switch(CLAY_IDI("switch", r), value);
 								}
 							}
 						}
@@ -411,31 +395,16 @@ static void opt_layout_content(const OptRow *rows, int count, float width, int w
 }
 
 /* Heading, notice and Back: drawn over the scrolling cards (opaque top and bottom bands). */
-static void opt_layout_chrome(const OptRow *rows, int count, float width, float height, int wide)
+static void opt_layout_chrome(UiScroll *s)
 {
-	const Clay_Color bg = CC(LIB_BG), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
-	int back_row = count - 1, focused = opt_focus == back_row;
-	(void)rows;
-	CLAY({.id = CLAY_ID("screen"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(height)},
-		.layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-		CLAY({.id = CLAY_ID("head"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-			.padding = {LIB_PAD, LIB_PAD, wide ? 8 : 12, 8}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
-			CLAY_TEXT(CLAY_STRING("Options"), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 18 : 24, .fontId = 1}));
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-			CLAY_TEXT(clay_str(notice[0] ? notice : "This game"), CLAY_TEXT_CONFIG({.textColor = notice[0] ? accent : dim,
-				.fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-		}
-		CLAY({.id = CLAY_ID("middle"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
-		CLAY({.id = CLAY_ID("foot"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-			.padding = {LIB_PAD, LIB_PAD, 6, wide ? 6 : 12}}, .backgroundColor = bg}) {
-			CLAY({.id = CLAY_ID("backring"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(2)},
-				.backgroundColor = focused ? text : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 15 : 22)}) {
-				CLAY({.id = CLAY_ID("back"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 26 : 40)},
-					.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-					.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 13 : 20)}) {
-					CLAY_TEXT(CLAY_STRING("Back"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = wide ? 13 : 15}));
-				}
-			}
+	const OptPage *p = s->user;
+	const int wide = p->wide;
+	CLAY(ui_screen(s->width, s->height)) {
+		ui_page_head("Options", wide, notice[0] ? notice : "This game", notice[0] ? LIB_ACCENT : LIB_DIM);
+		ui_band();
+		CLAY(ui_page_foot(wide, 0, 0)) {
+			ui_button((UiButton){.id = CLAY_ID("back"), .label = "Back", .height = wide ? 26 : 40, .font = wide ? 13 : 15,
+				.ring = 1, .focused = opt_focus == p->count - 1});
 		}
 	}
 }
@@ -448,34 +417,17 @@ static void opt_add_target(Clay_ElementId id, int row, int value, float dy)
 	opt_targets[opt_target_count++] = (OptTarget){data.boundingBox, row, value};
 }
 
-/* Options laid out with Clay: on a tall lower screen, or the main screen of one picture. */
-void draw_options_clay(float width, float height, int wide)
+/* The cards laid out: scrolled so the focused row is in view. */
+static void opt_placed(UiScroll *s)
 {
-	OptRow rows[16];
-	int count = opt_rows(rows);
-	if (opt_focus >= count) opt_focus = count - 1;
-	clay_setup(width, height);
-	if (!clay_ready) return;
-	/* the chrome first, to know the band between heading and Back */
-	Clay_BeginLayout();
-	opt_layout_chrome(rows, count, width, height, wide);
-	Clay_RenderCommandArray chrome = Clay_EndLayout();
-	Clay_ElementData middle = Clay_GetElementData(CLAY_ID("middle"));
-	float top = middle.found ? middle.boundingBox.y : 40.0f, bottom = middle.found ? middle.boundingBox.y + middle.boundingBox.height : height - 50.0f;
-	(void)chrome;
-	opt_target_count = 0;
-	/* the cards, scrolled so the focused row is in view */
-	Clay_RenderCommandArray content;
+	const OptPage *p = s->user;
+	Clay_ElementData all = Clay_GetElementData(CLAY_ID("content"));
+	float room = s->bottom - s->top, full = all.found ? all.boundingBox.height : room;
+	float max_scroll = full > room ? full - room : 0.0f;
+	Clay_ElementData focus = Clay_GetElementData(CLAY_IDI("row", opt_focus));
 	for (int pass = 0; pass < 2; ++pass) {
-		Clay_BeginLayout();
-		opt_layout_content(rows, count, width, wide);
-		content = Clay_EndLayout();
-		Clay_ElementData all = Clay_GetElementData(CLAY_ID("content"));
-		float room = bottom - top, full = all.found ? all.boundingBox.height : room;
-		float max_scroll = full > room ? full - room : 0.0f;
-		Clay_ElementData focus = Clay_GetElementData(CLAY_IDI("row", opt_focus));
 		int moved = 0;
-		if (focus.found && opt_focus != count - 1 && !opt_dragging) {
+		if (focus.found && opt_focus != p->count - 1 && !opt_dragging) {
 			float fy = focus.boundingBox.y - opt_scroll, fh = focus.boundingBox.height;
 			if (fy < 4.0f) { opt_scroll += fy - 4.0f; moved = 1; }
 			else if (fy + fh > room - 4.0f) { opt_scroll += fy + fh - room + 4.0f; moved = 1; }
@@ -484,42 +436,59 @@ void draw_options_clay(float width, float height, int wide)
 		if (opt_scroll < 0.0f) opt_scroll = 0.0f;
 		if (!moved) break;
 	}
-	float dy = top - opt_scroll;
-	for (int r = 0; r < count - 1; ++r) {
-		if (rows[r].kind == OK_SEG) for (int v = 0; v < rows[r].count; ++v) opt_add_target(CLAY_IDI("chip", r * 16 + v), r, v, dy);
-		else if (rows[r].kind == OK_SLIDER) {
-			opt_add_target(CLAY_IDI("minus", r), r, -1, dy);
-			opt_add_target(CLAY_IDI("plus", r), r, -2, dy);
-			opt_add_target(CLAY_IDI("track", r), r, -4, dy);
-		} else if (rows[r].kind == OK_SWITCH) opt_add_target(CLAY_IDI("row", r), r, -3, dy);
+	s->scroll = opt_scroll;
+}
+
+/* The cards drawn: what taps and clicks can choose in them. */
+static void opt_drawn(UiScroll *s)
+{
+	const OptPage *p = s->user;
+	opt_target_count = 0;
+	for (int r = 0; r < p->count - 1; ++r) {
+		const OptRow *row = &p->rows[r];
+		if (row->kind == OK_SEG) for (int v = 0; v < row->count; ++v) opt_add_target(CLAY_IDI("chip", r * 16 + v), r, v, s->dy);
+		else if (row->kind == OK_SLIDER) {
+			opt_add_target(CLAY_IDI("minus", r), r, -1, s->dy);
+			opt_add_target(CLAY_IDI("plus", r), r, -2, s->dy);
+			opt_add_target(CLAY_IDI("track", r), r, -4, s->dy);
+		} else if (row->kind == OK_SWITCH) opt_add_target(CLAY_IDI("row", r), r, -3, s->dy);
 	}
-	/* draw: the cards moved down to the band, then the heading and Back over them (laid out
-	   again: a layout's commands live only until the next one) */
-	for (int32_t i = 0; i < content.length; ++i) Clay_RenderCommandArray_Get(&content, i)->boundingBox.y += dy;
-	rect(0, 0, width, height, LIB_BG, Z_SPRITE + 0.05f);   /* over the scene's pictures (one picture) */
-	clay_draw(content, Z_BOX, Z_TEXT);
-	Clay_BeginLayout();
-	opt_layout_chrome(rows, count, width, height, wide);
-	chrome = Clay_EndLayout();
-	opt_add_target(CLAY_ID("back"), count - 1, 0, 0.0f);
-	clay_draw(chrome, Z_OVERLAY, Z_OVERLAY_TEXT);
-	/* sliders' knobs (Clay has no circles): a round knob at the end of each fill */
+}
+
+/* Back, the sliders' knobs and the mouse. */
+static void opt_chrome_drawn(UiScroll *s)
+{
+	const OptPage *p = s->user;
+	opt_add_target(CLAY_ID("back"), p->count - 1, 0, 0.0f);
 	for (int t = 0; t < opt_target_count; ++t) {
 		if (opt_targets[t].value != -4) continue;
 		Clay_BoundingBox b = opt_targets[t].box;
-		if (b.y < top - 6.0f || b.y > bottom) continue;
-		float x = b.x + b.width * (float)opt_value(rows[opt_targets[t].row].id) / 10.0f, mid = b.y + b.height / 2.0f;
-		if (opt_targets[t].row == opt_focus) round_rect(x - 9.0f, mid - 9.0f, 18.0f, 18.0f, 9.0f, C2D_Color32(79, 195, 217, 90), Z_TEXT - 0.002f);
-		round_rect(x - 6.0f, mid - 6.0f, 12.0f, 12.0f, 6.0f, LIB_TEXT, Z_TEXT - 0.001f);
+		if (b.y < s->top - 6.0f || b.y > s->bottom) continue;
+		ui_knob(b.x + b.width * (float)opt_value(p->rows[opt_targets[t].row].id) / 10.0f, b.y + b.height / 2.0f, 6.0f,
+			opt_targets[t].row == opt_focus, Z_TEXT - 0.002f);
 	}
 	/* the mouse (one-picture layouts): rows answer it as menus do (hot_rows) */
-	if (wide) {
+	if (p->wide) {
 		for (int t = 0; t < opt_target_count; ++t) {
 			Clay_BoundingBox b = opt_targets[t].box;
-			if (opt_targets[t].row != count - 1 && (b.y < top || b.y + b.height > bottom)) continue;
+			if (opt_targets[t].row != p->count - 1 && (b.y < s->top || b.y + b.height > s->bottom)) continue;
 			hot_add(b.x, b.y, b.width, b.height, &opt_pick, t);
 		}
 	}
+}
+
+/* Options laid out with Clay: on a tall lower screen, or the main screen of one picture. */
+void draw_options_clay(float width, float height, int wide)
+{
+	OptRow rows[16];
+	int count = opt_rows(rows);
+	if (opt_focus >= count) opt_focus = count - 1;
+	OptPage page = {rows, count, wide};
+	UiScroll s = {.width = width, .height = height, .chrome = opt_layout_chrome, .content = opt_layout_content,
+		.placed = opt_placed, .drawn = opt_drawn, .chrome_drawn = opt_chrome_drawn,
+		.bg_z = Z_SPRITE + 0.05f, .z_box = Z_BOX, .z_text = Z_TEXT, .chrome_z_box = Z_OVERLAY, .chrome_z_text = Z_OVERLAY_TEXT,
+		.user = &page};
+	ui_scroll_screen(&s);
 }
 
 /* A target chosen (tap, click): what it does. */

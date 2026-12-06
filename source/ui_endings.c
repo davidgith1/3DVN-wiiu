@@ -8,77 +8,59 @@ static int endings_fit = 8;   /* rows the screen shows (set when drawn) */
 static int endings_pick = -1;   /* the mouse over Back */
 static Clay_BoundingBox endings_back_box;
 
-static void endings_layout_chrome(float W, float H, int wide, int seen)
+typedef struct { int wide, seen; float row_h; } EndingsPage;
+
+static void endings_layout_chrome(UiScroll *s)
 {
-	const Clay_Color bg = CC(LIB_BG), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
+	const EndingsPage *p = s->user;
+	const int wide = p->wide;
 	static char count[48];
-	snprintf(count, sizeof(count), "%d of %d seen", seen, ending_count);
-	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, wide ? 8 : 12, 8},
-			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
-			CLAY_TEXT(clay_str(config.labels[LABEL_ENDINGS]), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 18 : 24, .fontId = 1}));
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-			CLAY_TEXT(clay_str(count), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-		}
-		CLAY({.id = CLAY_ID("emid"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
-		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 6, wide ? 6 : 12},
-			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
+	snprintf(count, sizeof(count), "%d of %d seen", p->seen, ending_count);
+	CLAY(ui_screen(s->width, s->height)) {
+		ui_page_head(config.labels[LABEL_ENDINGS], wide, count, LIB_DIM);
+		ui_band();
+		CLAY(ui_page_foot(wide, 0, 0)) {
 			if (wide) {
-				CLAY_TEXT(CLAY_STRING("Up / Down scroll   B back"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+				ui_text("Up / Down scroll   B back", 10, LIB_DIM);
+				ui_spacer();
 			}
-			CLAY({.id = CLAY_ID("eback"), .layout = {.sizing = {wide ? CLAY_SIZING_FIXED(90) : CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 26 : 40)},
-				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-				.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 13 : 20)}) {
-				CLAY_TEXT(CLAY_STRING("Back"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = wide ? 12 : 15}));
+			ui_button((UiButton){.id = CLAY_ID("eback"), .label = "Back", .width = wide ? 90 : 0,
+				.height = wide ? 26 : 40, .font = wide ? 12 : 15});
+		}
+	}
+}
+
+/* The endings in view (as many as the band fits, from ending_top) in a card. */
+static void endings_layout_list(UiScroll *s)
+{
+	const EndingsPage *p = s->user;
+	endings_fit = (int)((s->bottom - s->top - 12.0f) / p->row_h);
+	if (endings_fit < 1) endings_fit = 1;
+	int last_top = ending_count > endings_fit ? ending_count - endings_fit : 0;
+	if (ending_top > last_top) ending_top = last_top;
+	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(s->width), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 4, 0}}}) {
+		CLAY(ui_card((Clay_ElementId){0}, 6, 0, UI_RADIUS)) {
+			for (int k = 0; k < endings_fit && ending_top + k < ending_count; ++k) {
+				const Ending *ending = &endings[ending_top + k];
+				int done = ending_seen(ending);
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(p->row_h)}, .padding = {8, 8, 0, 0}, .childGap = 10,
+					.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+					CLAY({.id = CLAY_IDI("echeck", k), .layout = {.sizing = {CLAY_SIZING_FIXED(14), CLAY_SIZING_FIXED(14)}}}) {}
+					ui_text_line(ending->name, p->wide ? 12 : 14, done ? LIB_TEXT : LIB_DIM);
+				}
 			}
 		}
 	}
 }
 
-void draw_endings_clay(int wide)
+/* The check boxes, in the boxes the list left for them. */
+static void endings_list_drawn(UiScroll *s)
 {
-	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
-	const float row_h = wide ? 22.0f : 30.0f;
-	int seen = 0;
-	for (int index = 0; index < ending_count; ++index) seen += ending_seen(&endings[index]);
-	clay_setup(W, H);
-	if (!clay_ready) return;
-	Clay_BeginLayout();
-	endings_layout_chrome(W, H, wide, seen);
-	Clay_EndLayout();
-	Clay_ElementData mid = Clay_GetElementData(CLAY_ID("emid"));
-	float top = mid.found ? mid.boundingBox.y : 40.0f, band = mid.found ? mid.boundingBox.height : H - 90.0f;
-	endings_fit = (int)((band - 12.0f) / row_h);
-	if (endings_fit < 1) endings_fit = 1;
-	int last_top = ending_count > endings_fit ? ending_count - endings_fit : 0;
-	if (ending_top > last_top) ending_top = last_top;
-	Clay_BeginLayout();
-	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 0, 0}}}) {
-		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(6), .layoutDirection = CLAY_TOP_TO_BOTTOM},
-			.backgroundColor = CC(LIB_CARD), .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS)}) {
-			for (int k = 0; k < endings_fit && ending_top + k < ending_count; ++k) {
-				const Ending *ending = &endings[ending_top + k];
-				int done = ending_seen(ending);
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(row_h)}, .padding = {8, 8, 0, 0}, .childGap = 10,
-					.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-					CLAY({.id = CLAY_IDI("echeck", k), .layout = {.sizing = {CLAY_SIZING_FIXED(14), CLAY_SIZING_FIXED(14)}}}) {}
-					CLAY_TEXT(clay_str(ending->name), CLAY_TEXT_CONFIG({.textColor = done ? CC(LIB_TEXT) : CC(LIB_DIM),
-						.fontSize = wide ? 12 : 14, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-				}
-			}
-		}
-	}
-	Clay_RenderCommandArray list = Clay_EndLayout();
-	for (int32_t i = 0; i < list.length; ++i) Clay_RenderCommandArray_Get(&list, i)->boundingBox.y += top + 4.0f;
-	if (wide) rect(0, 0, W, H, LIB_BG, Z_SPRITE + 0.05f);
-	else rect(0, 0, W, H, LIB_BG, Z_BG + 0.02f);
-	const float zb = wide ? Z_OVERLAY : Z_BOX, zt = wide ? Z_OVERLAY_TEXT : Z_TEXT;
-	clay_draw(list, zb, zt);
-	for (int k = 0; k < endings_fit && ending_top + k < ending_count; ++k) {   /* the check boxes */
+	const float zt = s->z_text;
+	for (int k = 0; k < endings_fit && ending_top + k < ending_count; ++k) {
 		Clay_ElementData box = Clay_GetElementData(CLAY_IDI("echeck", k));
 		if (!box.found) continue;
-		float x = box.boundingBox.x, y = box.boundingBox.y + top + 4.0f;
+		float x = box.boundingBox.x, y = box.boundingBox.y + s->dy;
 		int done = ending_seen(&endings[ending_top + k]);
 		round_rect(x, y, 14.0f, 14.0f, 4.0f, done ? LIB_ACCENT : UI_TRACK, zt + 0.001f);
 		if (!done) round_rect(x + 2.0f, y + 2.0f, 10.0f, 10.0f, 3.0f, LIB_CARD, zt + 0.002f);
@@ -87,17 +69,31 @@ void draw_endings_clay(int wide)
 			draw_stroke(x + 6.0f, y + 10.5f, x + 11.0f, y + 3.5f, 1.9f, LIB_ON_ACCENT, zt + 0.003f);
 		}
 	}
-	Clay_BeginLayout();
-	endings_layout_chrome(W, H, wide, seen);
-	Clay_RenderCommandArray chrome = Clay_EndLayout();
+}
+
+/* Back; where in the list (a thin bar at the right); the mouse over Back. */
+static void endings_chrome_drawn(UiScroll *s)
+{
+	const EndingsPage *p = s->user;
 	Clay_ElementData back = Clay_GetElementData(CLAY_ID("eback"));
 	endings_back_box = back.found ? back.boundingBox : (Clay_BoundingBox){0};
-	clay_draw(chrome, wide ? Z_HEADER : Z_OVERLAY, wide ? Z_HEADER_TEXT : Z_OVERLAY_TEXT);
-	if (ending_count > endings_fit) {   /* where in the list: a thin bar at the right */
+	if (ending_count > endings_fit) {
+		float band = s->bottom - s->top;
 		float bar = band * (float)endings_fit / (float)ending_count, pos = band * (float)ending_top / (float)ending_count;
-		rect(W - 5.0f, top + pos, 3.0f, bar, UI_TRACK, wide ? Z_HEADER : Z_OVERLAY);
+		rect(s->width - 5.0f, s->top + pos, 3.0f, bar, UI_TRACK, p->wide ? Z_HEADER : Z_OVERLAY);
 	}
-	if (wide) hot_add(endings_back_box.x, endings_back_box.y, endings_back_box.width, endings_back_box.height, &endings_pick, 1);
+	if (p->wide) hot_add(endings_back_box.x, endings_back_box.y, endings_back_box.width, endings_back_box.height, &endings_pick, 1);
+}
+
+void draw_endings_clay(int wide)
+{
+	EndingsPage page = {wide, 0, wide ? 22.0f : 30.0f};
+	for (int index = 0; index < ending_count; ++index) page.seen += ending_seen(&endings[index]);
+	UiScroll s = {.width = wide ? TOP_W : BOTTOM_W, .height = wide ? TOP_H : lower_h(), .chrome = endings_layout_chrome,
+		.content = endings_layout_list, .drawn = endings_list_drawn, .chrome_drawn = endings_chrome_drawn,
+		.bg_z = wide ? Z_SPRITE + 0.05f : Z_BG + 0.02f, .z_box = wide ? Z_OVERLAY : Z_BOX, .z_text = wide ? Z_OVERLAY_TEXT : Z_TEXT,
+		.chrome_z_box = wide ? Z_HEADER : Z_OVERLAY, .chrome_z_text = wide ? Z_HEADER_TEXT : Z_OVERLAY_TEXT, .user = &page};
+	ui_scroll_screen(&s);
 }
 
 /* Endings checklist; the same list on both screens (`width` wide from `x`). */

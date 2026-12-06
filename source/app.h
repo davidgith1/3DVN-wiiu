@@ -672,6 +672,48 @@ Clay_String clay_str(const char *text);
 void clay_choice_card(int lower, const char *title, const char *text, const char *const *labels, int count, int shown, int *cursor, const char *hint);
 void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint);
 int choice_hit(const touchPosition *touch);
+/* the widget kit */
+typedef struct {
+	Clay_ElementId id;       /* to find it again: a target, a label or an icon drawn into it */
+	const char *label;       /* NULL: none */
+	float width, height;     /* width 0: grows to fill */
+	float radius;            /* 0: round ends (height / 2) */
+	u32 fill, ink;           /* 0: the accent, and the ink on it */
+	uint16_t font, pad_x;    /* the label's size; room left and right of it */
+	int left;                /* the label at the left (else centred) */
+	Clay_TextElementConfigWrapMode wrap;
+	int ring, focused;       /* ring: in a 2-pixel ring, white when focused */
+} UiButton;
+typedef struct UiScroll UiScroll;
+struct UiScroll {
+	float width, height;
+	void (*chrome)(UiScroll *s);         /* lays out the heading and the foot, ui_band() between */
+	void (*content)(UiScroll *s);        /* lays out what scrolls, from y = 0 (the band is known) */
+	void (*placed)(UiScroll *s);         /* the content laid out (its boxes readable): sets scroll */
+	void (*drawn)(UiScroll *s);          /* the content drawn, moved by dy: pictures, marks, targets */
+	void (*chrome_drawn)(UiScroll *s);   /* the chrome laid out again and drawn: its boxes */
+	int whole;                           /* lay all the content out (Clay leaves out what is off screen) */
+	float bg_z, z_box, z_text, chrome_z_box, chrome_z_text;
+	void *user;
+	Clay_BoundingBox band;               /* between heading and foot; top, bottom: its edges */
+	float top, bottom, scroll, dy;       /* the content scrolled by scroll, moved by dy = top - scroll */
+};
+void ui_spacer(void);
+void ui_heading(const char *text, uint16_t size);
+void ui_text(const char *text, uint16_t size, u32 color);
+void ui_text_line(const char *text, uint16_t size, u32 color);
+Clay_ElementDeclaration ui_screen(float width, float height);
+void ui_page_head(const char *title, int wide, const char *note, u32 note_color);
+Clay_ElementDeclaration ui_page_foot(int wide, uint16_t gap, int column);
+void ui_band(void);
+Clay_ElementDeclaration ui_card(Clay_ElementId id, uint16_t pad, uint16_t gap, float radius);
+void ui_button(UiButton b);
+void ui_segmented(Clay_String id, uint32_t first, const char *const *labels, int count, int chosen, float height,
+	float radius, uint16_t font);
+void ui_slider_track(Clay_ElementId id, float fraction);
+void ui_knob(float x, float mid, float r, int focused, float z);
+void ui_switch(Clay_ElementId id, int on);
+void ui_scroll_screen(UiScroll *s);
 
 /* ui_saves.c */
 void draw_slot_list(void);

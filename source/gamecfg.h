@@ -5,9 +5,9 @@
 
 /* Per-game menu appearance (game.3vc) and glossary (glossary.3vg) parsing. */
 
-#define CFG_MAX_TERMS 64
+#define CFG_MAX_TERMS 256   /* STEINS;GATE: 189 TIPS */
 #define CFG_TERM_LEN 48
-#define CFG_TEXT_LEN 500
+#define CFG_TEXT_LEN 1600   /* its longest TIPS text: ~1480 */
 #define CFG_LABEL_LEN 32
 #define CFG_PATH_LEN 128
 

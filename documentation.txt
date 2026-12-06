@@ -785,8 +785,8 @@ themes modest. See games/demo/game.3vc and games/demo/ui/.
 If glossary.3vg contains at least one term, a Glossary entry appears in the
 menu. Format: a line "term NAME" starts an entry; following lines (until the
 next term) are its description. Blank lines and line breaks are kept; lines
-starting with # are comments. Descriptions are limited to 500 characters
-(scrollable in the detail view); up to 64 terms.
+starting with # are comments. Descriptions are limited to 1600 characters
+(scrollable in the detail view); up to 256 terms.
 
 Terms are visible by default. To hide a term until a story variable is true,
 add an @unlock directive within that entry:
@@ -839,7 +839,7 @@ You can check a script on a PC without the 3DS (see Testing).
     Cached textures ..................... 32
     Video size .......................... 512x256; 256 KB per frame; 100000 frames
     Save slots per game ................. 15
-    Glossary terms ...................... 64 (500 characters each)
+    Glossary terms ...................... 256 (1600 characters each)
     Backlog entries kept ................ 40 (each up to 12 wrapped lines)
     Words on one script line ............ 16
     Script line length .................. 1023 bytes

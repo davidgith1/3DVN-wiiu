@@ -1106,6 +1106,10 @@ class Converter:
             return out
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in PHONE_MACROS:
             return [PHONE_MACROS[args[1]]]
+        if name == "InstEncyclopedia" and len(args) >= 2 and args[0] == 0 and isinstance(args[1], int):
+            # a TIP added to the Tips list (glossary.3vg's "@unlock g_tipN": kept across saves, as
+            # the game keeps its TIPS)
+            return [f"set g_tip{args[1]} = 1"]
         if name == "InstPhoneSG" and args and args[0] == 19:
             return self.mail_checkpoint(getattr(self, "thread_mask", 0) or 0)
         if name == "InstPhoneSG" and len(args) == 3 and args[0] == 0 and args[1] == 0 and isinstance(args[2], int):
@@ -1148,6 +1152,54 @@ def copy_font(out, font):
     if licence is not None and font is None:
         shutil.copyfile(licence, os.path.join(out, "ui", "sgfont-LICENSE.txt"))
     return os.path.basename(path)
+
+
+def tips_table(scripts):
+    """the TIPS (_TIPS.SCX): [(name, sort key, text)] by their number (InstEncyclopedia [0, N]).
+    Its table: per tip a count of text pages, then string numbers: category, name, display
+    name, sort key, the pages; found as the longest run of such records in the file"""
+    entry = scripts.by_name.get("_TIPS.SCX")
+    if entry is None:
+        return []
+    d = scripts.read(entry)
+    offs = string_table(d)
+    end = struct.unpack("<I", d[4:8])[0]
+
+    def run(at):
+        recs, expect = [], None
+        while at + 2 <= end:
+            pages = struct.unpack_from("<H", d, at)[0]
+            if not 1 <= pages <= 9 or at + 2 * (5 + pages) > end:
+                break
+            r = struct.unpack_from("<%dH" % (4 + pages), d, at + 2)
+            if any(b != a + 1 for a, b in zip(r, r[1:])) or r[-1] >= len(offs) \
+                    or (expect is not None and r[0] != expect):
+                break
+            recs.append(r)
+            expect = r[-1] + 1
+            at += 2 * (5 + pages)
+        return recs
+    best = max((run(at) for at in range(0, end - 12, 2)), key=len)
+    if len(best) < 10:
+        return []
+    text = lambda i: decode_string(d, offs[i])[1]
+    return [(text(r[1]), text(r[3]), "\n\n".join(text(i) for i in r[4:])) for r in best]
+
+
+def write_glossary(out, scripts):
+    """glossary.3vg from the game's TIPS, each hidden until the story adds it (g_tipN)"""
+    tips = tips_table(scripts)
+    if not tips:
+        return 0
+    lines = ["# STEINS;GATE's TIPS (from your copy), each shown once the story adds it"]
+    for n, (name, key, text) in sorted(enumerate(tips), key=lambda t: t[1][1].lower()):
+        lines += [f"term {name[:47]}", f"@unlock g_tip{n}"]
+        for row in text[:1600].split("\n"):
+            # a description line that would read as a directive or comment
+            lines.append(" " + row if row.startswith(("#", "term ", "@unlock")) else row)
+    with open(os.path.join(out, "glossary.3vg"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return len(tips)
 
 
 def write_theme(out, steam, patch, font=None):
@@ -1214,7 +1266,8 @@ def write_theme(out, steam, patch, font=None):
     return copy_font(out, font)
 
 
-THEME = """textbox_img textbox
+THEME = """label_glossary TIPS
+textbox_img textbox
 namebox_img namebox
 textbox_x 0
 textbox_y 168
@@ -1297,6 +1350,7 @@ def main():
     with open(os.path.join(a.out, "main.3vs"), "w", encoding="utf-8") as f:
         f.write("\n".join(head + body + ["stop", ""]))
     font = write_theme(a.out, steam, a.patch, a.font)
+    print(f"glossary: {write_glossary(a.out, scripts)} TIPS", file=sys.stderr)
     with open(os.path.join(a.out, "game.3vc"), "w") as f:
         name = f"STEINS;GATE (to chapter {a.chapters})" if a.chapters else "STEINS;GATE"
         f.write(f"title {name}\nmenu_title STEINS;GATE\n" + ("font sgfont\n" if font else "") + THEME)

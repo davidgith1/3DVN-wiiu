@@ -1060,6 +1060,8 @@ static void read_save(void)
 }
 static int custom_textbox_available, custom_nvl_available;
 static Glossary glossary;
+static unsigned char gloss_shown[CFG_MAX_TERMS];   /* glossary_watch: terms visible so far */
+static int gloss_watch_ready;
 static int gloss_indices[CFG_MAX_TERMS], gloss_visible_count;
 static unsigned short gloss_starts[CFG_TEXT_LEN], gloss_ends[CFG_TEXT_LEN];
 static int gloss_line_count, gloss_scroll, gloss_detail;
@@ -2403,6 +2405,7 @@ static int load_slot(int slot)
 	state = data->state;
 	say_held = 0;
 	globals_apply();
+	gloss_watch_ready = 0;   /* what is visible now is not new */
 	scene = data->scene;
 	leaving_count = hidden_now_count = 0;
 	event = data->event;
@@ -3128,6 +3131,7 @@ static void begin_game(void)
 	say_held = 0;
 	gs_state_init(program, &state);
 	globals_apply();
+	gloss_watch_ready = 0;   /* what is visible now is not new */
 	memset(&backlog, 0, sizeof(backlog));
 	memset(log_layout, 0, sizeof(log_layout));
 	memset(log_voice, 0, sizeof(log_voice));
@@ -3563,6 +3567,29 @@ static void phone_answer(int answered)
 	phone_close();
 }
 
+/* A glossary term that becomes visible while reading (its @unlock variable set, e.g. a TIP the
+   story adds) says so with a notice, as the game's own "New TIP" does; starting a game or
+   loading a save only notes what is visible (gloss_watch_ready = 0 there). */
+
+static void glossary_watch(void)
+{
+	if (glossary.count == 0) return;
+	int indices[CFG_MAX_TERMS];
+	unsigned char now[CFG_MAX_TERMS];
+	memset(now, 0, sizeof(now));
+	int visible = glossary_visible_indices(&glossary, &state, indices);
+	for (int i = 0; i < visible; ++i) now[indices[i]] = 1;
+	for (int t = 0; gloss_watch_ready && t < glossary.count; ++t) {
+		if (now[t] && !gloss_shown[t]) {
+			snprintf(phone_toast, sizeof(phone_toast), "New in %s: %s", config.labels[LABEL_GLOSSARY],
+				glossary.terms[t].name);
+			phone_toast_left = 3.0f;
+		}
+	}
+	memcpy(gloss_shown, now, sizeof(gloss_shown));
+	gloss_watch_ready = 1;
+}
+
 /* Runs the script until something needs the player's attention. */
 static void advance(void)
 {
@@ -3571,6 +3598,7 @@ static void advance(void)
 		gs_next(program, &state, &event);
 		if (event.type != GS_EV_HIDE && event.type != GS_EV_BG) hidden_now_count = 0;
 		if (!extras_mode) globals_sync();
+		if (!extras_mode) glossary_watch();
 		if (event.type == GS_EV_SAY) {
 			apply_italics(event.text);
 			held_say = event;
@@ -4304,7 +4332,7 @@ static void draw_scene(void)
 		rect(0, 0, TOP_W, TOP_H, C2D_Color32(shade, shade, shade, (u8)(255.0f * flash_left / flash_total)),
 			Z_SPRITE + 0.05f);
 	}
-	if (gs_variable_number(&state, "_phplate")) {   /* "phone plate on": the date on every screen */
+	if (gs_variable_number(&state, "_phplate") && panel == PANEL_NONE) {   /* "phone plate on": the date on every screen (not over a menu) */
 		Picture *plate = date_plate_picture();
 		if (plate != NULL) {
 			C2D_DrawImageAt(plate->image, (float)SCENE_X + (float)config.num[NUM_PHONE_DATE_X],

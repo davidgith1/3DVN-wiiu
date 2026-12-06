@@ -6268,8 +6268,14 @@ static void slot_label(int slot, char *label, size_t size, size_t preview_chars)
 
 static const char *slot_panel_header(void);
 
+static void draw_saves_clay(float width, float height, int wide);
+
 static void draw_slot_list(void)
 {
+	if (options_clay_wide()) {   /* one picture (TV, the PC's window): the Clay layout */
+		draw_saves_clay(TOP_W, TOP_H, 1);
+		return;
+	}
 	draw_backdrop(IMG_MENU_BG, 225);
 	draw_line(slot_panel_header(), 40, 6, 0.55f,
 		theme_accent(), Z_OVERLAY_TEXT, TOP_W - 80);
@@ -6564,8 +6570,6 @@ static void slot_when(long long at, char *out, size_t size)
 	}
 }
 
-
-static void draw_saves_clay(float width, float height, int wide);
 
 static void draw_slot_panel(void)
 {
@@ -7068,7 +7072,7 @@ static void draw_stroke(float x0, float y0, float x1, float y1, float thickness,
 
 static int saves_tabs(void) { return mode == MODE_PLAY; }   /* the title screen only loads */
 
-static int saves_clay_active(void) { return lower_h() > 240.0f; }
+static int saves_clay_active(void) { return options_clay_active(); }
 
 /* A save's picture in a box: the saved scene's background, or a + for an empty slot. */
 static void saves_picture(const SlotInfo *info, float x, float y, float w, float h, float z)

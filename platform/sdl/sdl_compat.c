@@ -261,7 +261,12 @@ static void note_top_tap(int output, float x, float y)
 {
 	C3D_RenderTarget *t = &targets[GFX_TOP];
 	if (t->output != output || t->place.w <= 0 || t->place.h <= 0) return;
-	if (x < t->place.x || y < t->place.y || x >= t->place.x + t->place.w || y >= t->place.y + t->place.h) return;
+	if (x < t->place.x || y < t->place.y || x >= t->place.x + t->place.w || y >= t->place.y + t->place.h) {
+		/* beside the scene (the bars round the enlarged phone): a tap on nothing */
+		top_tap_x = top_tap_y = -1.0f;
+		top_tap_pending = 1;
+		return;
+	}
 	float x0 = top_crop_x1 > top_crop_x0 ? top_crop_x0 : 0.0f;
 	top_tap_x = x0 + (x - (float)t->place.x) * top_shown_w() / (float)t->place.w;
 	top_tap_y = (y - (float)t->place.y) * (float)TOP_H / (float)t->place.h;

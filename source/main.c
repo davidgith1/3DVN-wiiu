@@ -3705,25 +3705,43 @@ static u32 rgb_color(unsigned rgb, u8 alpha)
 	return C2D_Color32((u8)(rgb >> 16), (u8)(rgb >> 8), (u8)rgb, alpha);
 }
 
-static u32 theme_accent(void)
+/* The game's own colours (game.3vc): its text box, choices and backdrops keep them. */
+static u32 game_accent(void)
 {
 	return config.has_accent ? rgb_color(config.accent, 255) : COLOR_ACCENT;
 }
 
-static u32 theme_panel(u8 alpha)
+static u32 game_panel(u8 alpha)
 {
 	return config.has_panel ? rgb_color(config.panel, alpha) : C2D_Color32(15, 26, 34, alpha);
+}
+
+static u32 game_text(void)
+{
+	return config.has_text ? rgb_color(config.text, 255) : C2D_Color32(231, 241, 245, 255);
+}
+
+/* 3DVN's own screens (menus, saves, options, backlog, guide, sync...): Ocean slate in every
+   game, so they look and read the same everywhere. */
+static u32 theme_accent(void)
+{
+	return COLOR_ACCENT;
+}
+
+static u32 theme_panel(u8 alpha)
+{
+	return C2D_Color32(15, 26, 34, alpha);
 }
 
 /* Buttons and list rows on the bottom screen. */
 static u32 theme_item(void)
 {
-	return config.has_panel ? rgb_color(config.panel, 255) : C2D_Color32(30, 47, 58, 255);
+	return C2D_Color32(30, 47, 58, 255);
 }
 
 static u32 theme_text(void)
 {
-	return config.has_text ? rgb_color(config.text, 255) : C2D_Color32(231, 241, 245, 255);
+	return C2D_Color32(231, 241, 245, 255);
 }
 
 static u32 theme_dark_text(void)
@@ -3840,6 +3858,13 @@ static void draw_panel(int image, float x, float y, float w, float h, u32 color,
 }
 
 static void draw_line(const char *text, float x, float y, float scale, u32 color, float z, float max_width);
+
+/* A heading: the line drawn twice, a little apart (the font has one weight: a bold look). */
+static void draw_heading(const char *text, float x, float y, float scale, u32 color, float z, float max_width)
+{
+	draw_line(text, x, y, scale, color, z, max_width);
+	draw_line(text, x + 0.45f + 0.35f * scale, y, scale, color, z + 0.0001f, max_width);
+}
 
 /* A label centred in a box (buttons): across, and down on the line's height. */
 static void draw_centered(const char *text, float x, float y, float w, float h, float scale, u32 color, float z)
@@ -4446,7 +4471,7 @@ static void draw_textbox_contents(void)
 				bw / (float)textbox->width, bh / (float)textbox->height);
 		}
 		if (n[NUM_NVL_BORDER]) {
-			u32 border = custom ? theme_accent() : COLOR_ACCENT;
+			u32 border = custom ? game_accent() : COLOR_ACCENT;
 			rect(bx, by, bw, 2, border, Z_BOX + 0.02f);
 			rect(bx, by + bh - 2, bw, 2, border, Z_BOX + 0.02f);
 			rect(bx, by, 2, bh, border, Z_BOX + 0.02f);
@@ -4457,7 +4482,7 @@ static void draw_textbox_contents(void)
 			bw / (float)textbox->width, bh / (float)textbox->height);
 	} else {
 		rect(bx, by, bw, bh, fill, Z_BOX);
-		rect(bx, by, bw, 2, custom ? theme_accent() : COLOR_ACCENT, Z_BOX);
+		rect(bx, by, bw, 2, custom ? game_accent() : COLOR_ACCENT, Z_BOX);
 	}
 	float face_inset = 0.0f;
 	if (!display_options.nvl && config.num[NUM_FACE_BOX]) {
@@ -4604,10 +4629,10 @@ static void draw_choices(void)
 		int selected = index == menu_cursor;
 		int skinned = ui_image(selected ? IMG_CHOICE_SEL : IMG_CHOICE) != NULL;
 		draw_panel(selected ? IMG_CHOICE_SEL : IMG_CHOICE, x, y, width, height,
-			selected ? theme_accent() : theme_panel(235), Z_OVERLAY);
+			selected ? game_accent() : game_panel(235), Z_OVERLAY);
 		hot_add(x, y, width, height, &menu_cursor, index);
 		draw_line(event.choices[index], x + (float)n[NUM_CHOICE_TEXT_X], y + (height - 30.0f * scale) / 2.0f,
-			scale, selected && !skinned ? theme_dark_text() : theme_text(), Z_OVERLAY_TEXT,
+			scale, selected && !skinned ? theme_dark_text() : game_text(), Z_OVERLAY_TEXT,
 			width - 2.0f * (float)n[NUM_CHOICE_TEXT_X]);
 	}
 }
@@ -4730,7 +4755,7 @@ static size_t fit_prefix(const char *text, float width, float scale, int at_spac
    wide Back to the story. */
 static void draw_backlog_cards(void)
 {
-	draw_line("Backlog", LIB_PAD, 14, 0.8f, theme_text(), Z_TEXT, 0.0f);
+	draw_heading("Backlog", LIB_PAD, 14, 0.8f, theme_text(), Z_TEXT, 0.0f);
 	char where[80];
 	snprintf(where, sizeof(where), "%d / %d  \xc2\xb7  swipe to scroll, tap a line to hear it",
 		backlog.count - backlog_view, backlog.count);
@@ -5488,7 +5513,7 @@ static void draw_library_hero(float x, float y, float w, float h, float text_sca
 	}
 	char title[64], line[96], when[32];
 	library_title(i, title, sizeof(title));
-	draw_line(title, x + pad, y + h - band + 6.0f * text_scale, 0.8f * text_scale, LIB_TEXT, Z_TEXT, w - 2 * pad);
+	draw_heading(title, x + pad, y + h - band + 6.0f * text_scale, 0.8f * text_scale, LIB_TEXT, Z_TEXT, w - 2 * pad);
 	if (game_played_at[i] > 0) {
 		library_when(game_played_at[i], when, sizeof(when));
 		snprintf(line, sizeof(line), "Played %s", when);
@@ -5526,7 +5551,7 @@ static void draw_library_bottom(void)
 	rect(0, 0, BOTTOM_W, lower_h(), LIB_BG, Z_BG);
 	char count[32];
 	snprintf(count, sizeof(count), game_count == 1 ? "1 game" : "%d games", game_count);
-	draw_line(notice[0] != '\0' ? notice : "Library", LIB_PAD, 10, 0.7f, LIB_TEXT, Z_TEXT, BOTTOM_W - 110.0f);
+	draw_heading(notice[0] != '\0' ? notice : "Library", LIB_PAD, 10, 0.7f, LIB_TEXT, Z_TEXT, BOTTOM_W - 110.0f);
 	draw_line(count, BOTTOM_W - LIB_PAD - 70.0f, 18, 0.42f, LIB_DIM, Z_TEXT, 70.0f);
 	if (game_count == 0) {
 		draw_wrapped("No games yet. Add a folder with games from the menu, or put each game in "
@@ -5591,7 +5616,7 @@ static void draw_library_wide(void)
 {
 	rect(0, 0, TOP_W, TOP_H, LIB_BG, Z_BG);
 	if (game_count == 0) {
-		draw_line("Library", LIB_PAD, 12, 0.7f, LIB_TEXT, Z_TEXT, 0.0f);
+		draw_heading("Library", LIB_PAD, 12, 0.7f, LIB_TEXT, Z_TEXT, 0.0f);
 		draw_wrapped("No games yet. Add a folder with games from the menu, or put each game in "
 			"3dvn/games/NAME/.", LIB_PAD, 50, TOP_W - 2 * LIB_PAD, 0.45f, LIB_DIM, Z_TEXT);
 	} else {
@@ -5606,7 +5631,7 @@ static void draw_library_wide(void)
 			list_extra_focus ? lighten(LIB_CARD, 22) : LIB_ACCENT, Z_TEXT - 0.01f);
 		draw_centered(label, TOP_W - LIB_PAD - pill_w, WIDE_HERO_H - 34.0f, pill_w, 24.0f, 0.45f,
 			list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
-		draw_line(notice[0] != '\0' ? notice : "Library", LIB_PAD, WIDE_HERO_H + 6.0f, 0.5f, LIB_TEXT, Z_TEXT, TOP_W - 120.0f);
+		draw_heading(notice[0] != '\0' ? notice : "Library", LIB_PAD, WIDE_HERO_H + 6.0f, 0.5f, LIB_TEXT, Z_TEXT, TOP_W - 120.0f);
 		snprintf(count, sizeof(count), game_count == 1 ? "1 game" : "%d games", game_count);
 		draw_line(count, TOP_W - LIB_PAD - 50.0f, WIDE_HERO_H + 9.0f, 0.38f, LIB_DIM, Z_TEXT, 50.0f);
 		int first = wide_first(), shown = wide_shown();
@@ -6530,7 +6555,7 @@ static void slot_when(long long at, char *out, size_t size)
 /* A phone upright: each slot as a card, the scene's picture at its left. */
 static void draw_slot_cards(const Button *buttons, int slot_count, int total, int cursor)
 {
-	draw_line(panel == PANEL_SAVE ? "Save" : "Load", LIB_PAD, 14.0f, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+	draw_heading(panel == PANEL_SAVE ? "Save" : "Load", LIB_PAD, 14.0f, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
 	const char *hint = slot_panel_header();
 	draw_line(notice[0] != '\0' ? notice : panel == PANEL_SAVE ? "Choose a slot to save in" : "Choose a save to load",
 		LIB_PAD, 46.0f, 0.42f, notice[0] != '\0' ? theme_accent() : LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
@@ -6625,7 +6650,7 @@ static void draw_option_cards(void)
 	int first = option_first(), cursor = list_extra_focus ? count : panel_cursor - first;
 	float head = buttons[0].y - 64.0f;
 	if (head < 6.0f) head = 6.0f;
-	draw_line("Options", LIB_PAD, head, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+	draw_heading("Options", LIB_PAD, head, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
 	draw_line(notice[0] != '\0' ? notice : "This game \xc2\xb7 saved as you change them", LIB_PAD, head + 32.0f, 0.4f,
 		notice[0] != '\0' ? theme_accent() : LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
 	for (int i = 0; i < count; ++i) {
@@ -6736,6 +6761,8 @@ static int quick_menu_active(void)
 static void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
 static int menu_touch_labels(const char **labels);
 
+enum { ICON_SKIP = -1, ICON_AUTO = -2, ICON_MENU = -3 };   /* icons besides the menu's items */
+
 /* A small line icon for a menu item, centred at (cx, cy), about 20 px. */
 static void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
 {
@@ -6770,6 +6797,15 @@ static void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
 		break;
 	case LABEL_QUIT:   /* a door with an arrow out */
 		L(-2, -9, -9, -9); L(-9, -9, -9, 9); L(-9, 9, -2, 9); L(-4, 0, 9, 0); L(9, 0, 5, -4); L(9, 0, 5, 4);
+		break;
+	case ICON_SKIP:   /* two triangles */
+		L(-9, -7, -1, 0); L(-1, 0, -9, 7); L(-9, 7, -9, -7); L(0, -7, 8, 0); L(8, 0, 0, 7); L(0, 7, 0, -7);
+		break;
+	case ICON_AUTO:   /* a play triangle */
+		L(-5, -8, 7, 0); L(7, 0, -5, 8); L(-5, 8, -5, -8);
+		break;
+	case ICON_MENU:   /* three bars */
+		L(-8, -6, 8, -6); L(-8, 0, 8, 0); L(-8, 6, 8, 6);
 		break;
 	default:
 		L(-6, 0, 6, 0);
@@ -6886,7 +6922,7 @@ static void draw_quick_menu(int cursor)
 	/* the sheet */
 	round_rect(0, sheet_top, BOTTOM_W, lower_h() - sheet_top + 30.0f, 20.0f, C2D_Color32(21, 34, 44, 255), Z_BOX - 0.01f);
 	round_rect(BOTTOM_W / 2.0f - 18.0f, sheet_top + 7.0f, 36.0f, 4.0f, 2.0f, C2D_Color32(70, 90, 104, 255), Z_BOX);
-	draw_line("Paused", LIB_PAD, sheet_top + 16.0f, 0.62f, LIB_TEXT, Z_TEXT, 0.0f);
+	draw_heading("Paused", LIB_PAD, sheet_top + 16.0f, 0.62f, LIB_TEXT, Z_TEXT, 0.0f);
 	char status[64];
 	status_text(status, sizeof(status));
 	float prev = measure_scale;
@@ -10004,7 +10040,7 @@ static float select_top(void)
 
 static void draw_bottom(C3D_RenderTarget *target)
 {
-	C2D_TargetClear(target, config.has_bg ? rgb_color(config.bg, 255) : C2D_Color32(17, 29, 34, 255));
+	C2D_TargetClear(target, C2D_Color32(15, 26, 34, 255));   /* Ocean slate (3DVN's own screens) */
 	C2D_SceneBegin(target);
 	C2D_TextBufClear(text_buf);
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
@@ -10164,10 +10200,32 @@ static void draw_bottom(C3D_RenderTarget *target)
 		Button strip[8];
 		int strip_actions[8];
 		int strip_count = strip_set(strip, strip_actions);
+		if (reader_active()) {   /* the reading bar: icon and label, an accent pill for what is on */
+			float top = strip_y();
+			rect(0, top, BOTTOM_W, lower_h() - top, C2D_Color32(21, 34, 44, 255), Z_BOX - 0.01f);
+			rect(0, top, BOTTOM_W, 1.0f, C2D_Color32(52, 70, 82, 255), Z_BOX - 0.005f);
+		}
 		for (int index = 0; index < strip_count; ++index) {
 			int on = (strip_actions[index] == AUTO_BUTTON && auto_mode)
 				|| (strip_actions[index] == SKIP_ACTION && reader_skip);
-			draw_strip_button(&strip[index], on);
+			if (!reader_active()) {
+				draw_strip_button(&strip[index], on);
+				continue;
+			}
+			const Button *b = &strip[index];
+			int action = strip_actions[index];
+			int icon = action == SKIP_ACTION ? ICON_SKIP : action == AUTO_BUTTON ? ICON_AUTO
+				: action == 1 ? LABEL_BACKLOG : action == 5 ? LABEL_GUIDE : ICON_MENU;
+			const char *label = action == SKIP_ACTION ? "Skip" : b->label;
+			if (on) round_rect(b->x + 2.0f, b->y + 2.0f, b->w - 4.0f, b->h - 4.0f, (b->h - 4.0f) / 2.0f, LIB_ACCENT, Z_BOX);
+			u32 ink = on ? LIB_ON_ACCENT : LIB_TEXT;
+			float previous = measure_scale;
+			measure_scale = 0.42f;
+			float lw = measure_text(label, strlen(label), NULL);
+			measure_scale = previous;
+			float group = 20.0f + 5.0f + lw, gx = b->x + (b->w - group) / 2.0f;
+			draw_menu_icon(icon, gx + 10.0f, b->y + b->h / 2.0f, ink, Z_TEXT);
+			draw_line(label, gx + 25.0f, b->y + b->h / 2.0f - 7.5f, 0.42f, ink, Z_TEXT, 0.0f);
 		}
 		return;
 	}

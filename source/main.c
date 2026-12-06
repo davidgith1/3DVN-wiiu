@@ -1575,6 +1575,9 @@ int main(int argc, char **argv)
 #endif
 		/* a new screen (or panel) fades in over 150 ms instead of appearing at once; opening the
 		   quick menu from reading slides it in instead (quick_menu_slide_in) */
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+		vn_keep_awake(mode == MODE_PLAY && (auto_mode || reader_skip || fast_forward || waiting == PLAY_VIDEO));
+#endif
 		static int seen_mode = -1, seen_panel = -1;
 		static Tween fade_top, fade_bottom;
 		if ((int)mode != seen_mode || (int)panel != seen_panel) {

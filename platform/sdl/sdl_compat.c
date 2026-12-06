@@ -2553,9 +2553,35 @@ static u32 read_keys(void)
 	return keys;
 }
 
+/* The screen stays on while someone is reading (input in the last five minutes) or while
+   the game plays by itself (auto, skip, a video: vn_keep_awake); otherwise the system may
+   turn it off as usual, instead of never (a phone put down mid-chapter). */
+#define AWAKE_AFTER_INPUT_MS (5u * 60u * 1000u)
+static int keep_awake_busy;
+void vn_keep_awake(int busy) { keep_awake_busy = busy; }
+
+static void screen_awake_update(u32 keys)
+{
+#if !defined(__WIIU__) && !defined(__PSP__)
+	static Uint64 last_input;
+	static int kept_on = -1;
+	Uint64 now = SDL_GetTicks64();
+	if (keys != 0 || last_input == 0) last_input = now;
+	int want = keep_awake_busy || now - last_input < AWAKE_AFTER_INPUT_MS;
+	if (want != kept_on) {
+		if (want) SDL_DisableScreenSaver();
+		else SDL_EnableScreenSaver();
+		kept_on = want;
+	}
+#else
+	(void)keys;
+#endif
+}
+
 void hidScanInput(void)
 {
 	u32 keys = read_keys() | script_step() | mouse_keys;
+	screen_awake_update(keys);
 	mouse_keys = 0;
 	if (touch_held) keys |= KEY_TOUCH;
 	if (desktop && fullscreen && SDL_GetTicks() - last_mouse_move > 3000) SDL_ShowCursor(SDL_DISABLE);

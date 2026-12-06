@@ -1621,13 +1621,28 @@ static void replay(C3D_RenderTarget *t)
 			SDL_FRect rect = {cmd->x * s, cmd->y * s, cmd->w * s, cmd->h * s};
 			SDL_RenderFillRectF(r, &rect);
 		} else if (cmd->type == CMD_TRIANGLE) {
-			u32 k0 = cmd->color, k1 = cmd->color1, k2 = cmd->color2;
-			SDL_Vertex corners[3] = {
-				{{cmd->x * s, cmd->y * s}, {k0 & 255, k0 >> 8 & 255, k0 >> 16 & 255, k0 >> 24 & 255}, {0, 0}},
-				{{cmd->w * s, cmd->h * s}, {k1 & 255, k1 >> 8 & 255, k1 >> 16 & 255, k1 >> 24 & 255}, {0, 0}},
-				{{cmd->src_x * s, cmd->src_y * s}, {k2 & 255, k2 >> 8 & 255, k2 >> 16 & 255, k2 >> 24 & 255}, {0, 0}},
-			};
-			SDL_RenderGeometry(r, NULL, corners, 3, NULL, 0);
+			/* a run of triangles (a rounded box is about a hundred) in one call: one draw for
+			   the run, not one each (on the Wii U each was a draw of its own) */
+			static SDL_Vertex *corners;
+			static int corners_size;
+			int run = 1;
+			while (i + run < q->count && q->items[i + run].type == CMD_TRIANGLE) ++run;
+			if (run * 3 > corners_size) {
+				SDL_Vertex *bigger = realloc(corners, sizeof(*corners) * (size_t)run * 3);
+				if (bigger == NULL) continue;
+				corners = bigger;
+				corners_size = run * 3;
+			}
+			for (int j = 0; j < run; ++j) {
+				const DrawCmd *tri = &q->items[i + j];
+				u32 k0 = tri->color, k1 = tri->color1, k2 = tri->color2;
+				SDL_Vertex *v = corners + j * 3;
+				v[0] = (SDL_Vertex){{tri->x * s, tri->y * s}, {k0 & 255, k0 >> 8 & 255, k0 >> 16 & 255, k0 >> 24 & 255}, {0, 0}};
+				v[1] = (SDL_Vertex){{tri->w * s, tri->h * s}, {k1 & 255, k1 >> 8 & 255, k1 >> 16 & 255, k1 >> 24 & 255}, {0, 0}};
+				v[2] = (SDL_Vertex){{tri->src_x * s, tri->src_y * s}, {k2 & 255, k2 >> 8 & 255, k2 >> 16 & 255, k2 >> 24 & 255}, {0, 0}};
+			}
+			SDL_RenderGeometry(r, NULL, corners, run * 3, NULL, 0);
+			i += run - 1;
 		} else if (cmd->type == CMD_IMAGE) {
 			SDL_Texture *texture = texture_for(cmd->tex, t->output);
 			if (texture == NULL) continue;

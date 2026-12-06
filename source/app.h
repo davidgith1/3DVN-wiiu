@@ -67,6 +67,8 @@
 #define Z_TEXT 0.40f
 #define Z_OVERLAY 0.50f
 #define Z_OVERLAY_TEXT 0.60f
+#define Z_HEADER 0.70f
+#define Z_HEADER_TEXT 0.80f
 #define SCRIPT_FILE "main.3vs"
 #define SAVE_EXT ".3vsav"
 
@@ -93,6 +95,8 @@ typedef enum {
 	PANEL_NONE, PANEL_MENU, PANEL_BACKLOG, PANEL_SAVE, PANEL_LOAD, PANEL_GLOSSARY, PANEL_QUIT, PANEL_OPTIONS,
 	PANEL_ENDINGS, PANEL_GUIDE, PANEL_SYNC
 } Panel;
+
+typedef enum { MODE_SELECT, MODE_TITLE, MODE_PLAY, MODE_ERROR } Mode;
 typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDINGS, TITLE_GUIDE, TITLE_SYNC,
 	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT,
 	TITLE_ONSCRIPTER, TITLE_ONSCRIPTER_IMPORT } TitleItem;
@@ -135,6 +139,8 @@ typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDIN
 #define HINT(text) (text)
 #endif
 
+#define RESUME_SLOT (-1)   /* <game>_resume.3vsav: where the player left off */
+
 /* PC: the menus on the main screen answer the mouse. Each frame their rows note where they
    were drawn and which cursor they belong to; the mouse over a row moves that cursor there,
    a click also chooses it (A). */
@@ -146,6 +152,7 @@ typedef struct {
 
 #define CC(c) ((Clay_Color){(float)(((c) >> 0) & 0xFF), (float)(((c) >> 8) & 0xFF), (float)(((c) >> 16) & 0xFF), (float)(((c) >> 24) & 0xFF)})
 #define LIST_EXTRA_Y (lower_h() - 36.0f - TALL_LIFT)
+#define SLOT_VISIBLE slot_visible()
 
 /* main.c */
 extern float top_w;
@@ -167,6 +174,7 @@ extern int game_count;
 extern char game_dir[160];
 extern char game_name[64];
 extern Scene scene;
+extern Mode mode;
 extern char message[GS_TEXT_LEN];
 extern char notice[96];
 #ifdef AUTOTEST
@@ -174,6 +182,8 @@ void test_log(const char *format, ...);
 #endif
 extern int select_cursor;
 extern int title_items[9], title_count, title_cursor;
+extern Panel panel;
+extern int panel_cursor;
 extern SlotInfo slots[SAVE_SLOTS];
 extern C2D_TextBuf measure_buf;
 extern GameConfig config;
@@ -183,6 +193,7 @@ const char *psp_hint(const char *text);
 float lower_h(void);
 int ui_tall(void);
 int ui_one_picture(void);
+extern Panel panel_return;
 extern C2D_Font font;
 extern C2D_TextBuf text_buf;
 unsigned char *read_file(const char *path, size_t *size);
@@ -193,6 +204,11 @@ int kirikiri_setting(const char *base, const char *name, const char *key, char *
 int onscripter_setting(const char *base, const char *name, const char *key, char *out, size_t size);
 extern float measure_scale;
 float measure_text(const char *text, size_t length, void *user);
+void save_path(int slot, char *path, size_t size);
+extern SlotInfo resume_info;
+void refresh_slots(void);
+int save_slot(int slot);
+int load_slot(int slot);
 void onscripter_load_globals(void);
 int onscripter_import(int copy, char *message, size_t message_size, int *slots);
 void build_title_items(void);
@@ -206,6 +222,7 @@ void continue_server(void);
 void continue_start(void);
 void leave_game(void);
 void open_panel(Panel which);
+void close_panel(void);
 
 /* ui_library.c */
 void write_resume_thumb(void);
@@ -290,5 +307,19 @@ Clay_String clay_str(const char *text);
 void clay_choice_card(int lower, const char *title, const char *text, const char *const *labels, int count, int shown, int *cursor, const char *hint);
 void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint);
 int choice_hit(const touchPosition *touch);
+
+/* ui_saves.c */
+void draw_slot_list(void);
+int slot_visible(void);
+extern int slot_top;
+int slot_first(void);
+extern int slot_delete_mode;
+extern int slot_deleting;
+int slot_panel_buttons(Button *out, const char **labels, int *slot_count);
+void draw_slot_panel(void);
+void delete_slot(int slot);
+extern int saves_place;
+void saves_clay_input(u32 down, u32 repeat);
+void confirm_slot(void);
 
 #endif

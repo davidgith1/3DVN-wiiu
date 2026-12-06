@@ -3698,6 +3698,17 @@ static void rect(float x, float y, float w, float h, u32 color, float z)
 	C2D_DrawRectangle(x, y, z, w, h, color, color, color, color);
 }
 
+/* An opaque colour lightened towards white by amount / 255 (a tint without layering). */
+static u32 lighten(u32 color, int amount)
+{
+	u32 out = color & 0xFF000000u;
+	for (int shift = 0; shift < 24; shift += 8) {
+		int c = (int)((color >> shift) & 0xFF);
+		out |= (u32)(c + (255 - c) * amount / 255) << shift;
+	}
+	return out;
+}
+
 /* A rectangle with rounded corners (radius r; quarter circles of 4 triangles each). */
 static void round_rect(float x, float y, float w, float h, float r, u32 color, float z)
 {
@@ -3707,7 +3718,9 @@ static void round_rect(float x, float y, float w, float h, float r, u32 color, f
 		rect(x, y, w, h, color, z);
 		return;
 	}
-	rect(x + r - 0.5f, y, w - 2.0f * r + 1.0f, h, color, z);   /* overlapping a little: no seams */
+	/* opaque: overlapping a little hides seams; see-through: an overlap would show darker */
+	float overlap = (color >> 24) == 0xFF ? 0.5f : 0.0f;
+	rect(x + r - overlap, y, w - 2.0f * r + 2.0f * overlap, h, color, z);
 	if (h > 2.0f * r) {
 		rect(x, y + r, r, h - 2.0f * r, color, z);
 		rect(x + w - r, y + r, r, h - 2.0f * r, color, z);
@@ -3786,6 +3799,24 @@ static void draw_panel(int image, float x, float y, float w, float h, u32 color,
 	} else {   /* a whole screen's backdrop */
 		rect(x, y, w, h, color, z);
 	}
+}
+
+static void draw_line(const char *text, float x, float y, float scale, u32 color, float z, float max_width);
+
+/* A label centred in a box (buttons): across, and down on the line's height. */
+static void draw_centered(const char *text, float x, float y, float w, float h, float scale, u32 color, float z)
+{
+	if (text[0] == '\0') return;
+	C2D_Text parsed;
+	float width, height;
+	C2D_TextFontParse(&parsed, font, text_buf, text);
+	C2D_TextGetDimensions(&parsed, scale, scale, &width, &height);
+	float room = w - 16.0f;
+	if (width > room && room > 0.0f) {
+		scale *= room / width;
+		width = room;
+	}
+	draw_line(text, x + (w - width) / 2.0f, y + (h - 30.0f * scale) / 2.0f, scale, color, z, room);
 }
 
 /* The first `visible` bytes of `full`, with a line break wherever the whole text wraps, so a
@@ -4676,7 +4707,7 @@ static void draw_backlog_touch(void)
 	draw_line(HINT("Swipe to scroll   Tap a line: voice"), 14, lower_h() - 26.0f, 0.38f, dim, Z_TEXT, BOTTOM_W - 110);
 	Button close = log_close_button();
 	draw_panel(IMG_ITEM, close.x, close.y, close.w, close.h, theme_item(), Z_BOX);
-	draw_line(close.label, close.x + 14.0f, close.y + 5.0f, 0.45f, theme_text(), Z_TEXT, 0.0f);
+	draw_centered(close.label, close.x, close.y, close.w, close.h, 0.45f, theme_text(), Z_TEXT);
 }
 
 static void backlog_touch_input(u32 down, u32 held)
@@ -5316,7 +5347,15 @@ static void draw_library_hero(float x, float y, float w, float h, float text_sca
 	int i = select_cursor < game_count ? select_cursor : 0;
 	library_picture(i, x, y, w, h, Z_BG + 0.01f, 0);
 	float band = 86.0f * text_scale, pad = 16.0f * text_scale;
-	rect(x, y + h - band, w, band, C2D_Color32(8, 16, 22, 200), Z_BOX);
+	Picture *cover = library_thumb(i) == NULL ? library_cover(i) : NULL;
+	if (cover != NULL) {   /* only a cover (whole, at the left): the text beside it, no band over it */
+		float beside = h * (float)cover->width / (float)cover->height;
+		if (beside > w / 2.0f) beside = w / 2.0f;
+		x += beside;
+		w -= beside;
+	} else {
+		rect(x, y + h - band, w, band, C2D_Color32(8, 16, 22, 200), Z_BOX);
+	}
 	char title[64], line[96], when[32];
 	library_title(i, title, sizeof(title));
 	draw_line(title, x + pad, y + h - band + 6.0f * text_scale, 0.8f * text_scale, LIB_TEXT, Z_TEXT, w - 2 * pad);
@@ -5369,9 +5408,9 @@ static void draw_library_bottom(void)
 		int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
 		snprintf(label, sizeof(label), "%s  %s", resume ? "Continue" : "Play", title);
 		int on = !list_extra_focus;
-		rect(LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, on ? LIB_ACCENT : LIB_CARD, Z_BOX);
-		draw_line(label, LIB_PAD + 16, LIB_PLAY_Y + LIB_PLAY_H / 2.0f - 9.0f, 0.55f,
-			on ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT, BOTTOM_W - 2 * LIB_PAD - 32);
+		round_rect(LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, 14.0f, on ? LIB_ACCENT : LIB_CARD, Z_BOX);
+		draw_centered(label, LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, 0.55f,
+			on ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
 		float tile_w = library_tile_w(), tile_h = tile_w * 4.0f / 3.0f, pitch = library_pitch();
 		int first = library_first_row() * LIB_COLUMNS, last = first + library_rows_shown() * LIB_COLUMNS;
 		for (int g = first; g < game_count && g < last; ++g) {
@@ -5403,8 +5442,8 @@ static void draw_library_bottom(void)
 			rect(BOTTOM_W - 5.0f, LIB_GRID_Y + at, 3.0f, bar, C2D_Color32(90, 96, 106, 255), Z_TEXT);
 		}
 	}
-	rect(LIB_PAD, SELECT_EXIT_Y, BOTTOM_W - 2 * LIB_PAD, 34, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
-	draw_line("Exit", LIB_PAD + 16, SELECT_EXIT_Y + 8, 0.5f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT, 0.0f);
+	round_rect(LIB_PAD, SELECT_EXIT_Y, BOTTOM_W - 2 * LIB_PAD, 34, 12.0f, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
+	draw_centered("Exit", LIB_PAD, SELECT_EXIT_Y, BOTTOM_W - 2 * LIB_PAD, 34, 0.5f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
 }
 
 /* A frame in the accent colour around a box. */
@@ -5434,8 +5473,8 @@ static void draw_library_wide(void)
 		float pill_w = resume ? 92.0f : 64.0f;   /* on the card, at the right */
 		round_rect(TOP_W - LIB_PAD - pill_w, WIDE_HERO_H - 34.0f, pill_w, 24.0f, 12.0f,
 			list_extra_focus ? LIB_CARD : LIB_ACCENT, Z_TEXT - 0.01f);
-		draw_line(label, TOP_W - LIB_PAD - pill_w + 12.0f, WIDE_HERO_H - 30.0f, 0.45f,
-			list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT, pill_w - 16.0f);
+		draw_centered(label, TOP_W - LIB_PAD - pill_w, WIDE_HERO_H - 34.0f, pill_w, 24.0f, 0.45f,
+			list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
 		draw_line(notice[0] != '\0' ? notice : "Library", LIB_PAD, WIDE_HERO_H + 6.0f, 0.5f, LIB_TEXT, Z_TEXT, TOP_W - 120.0f);
 		snprintf(count, sizeof(count), game_count == 1 ? "1 game" : "%d games", game_count);
 		draw_line(count, TOP_W - LIB_PAD - 50.0f, WIDE_HERO_H + 9.0f, 0.38f, LIB_DIM, Z_TEXT, 50.0f);
@@ -5453,7 +5492,7 @@ static void draw_library_wide(void)
 	}
 	float ex = TOP_W - LIB_PAD - WIDE_EXIT_W, ey = TOP_H - WIDE_EXIT_H - 4.0f;
 	round_rect(ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, 8.0f, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
-	draw_line("Exit", ex + 14.0f, ey + 1.0f, 0.36f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT, 0.0f);
+	draw_centered("Exit", ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, 0.36f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
 	hot_add(ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, &wide_pick, -2);
 	if (game_count > 0)
 		draw_line("Left / Right  choose      Down  Exit", LIB_PAD, ey + 1.0f, 0.34f, LIB_DIM, Z_TEXT, 0.0f);
@@ -5831,8 +5870,8 @@ static void draw_button_box(const Button *button, int selected)
 	int skinned = ui_image(selected ? IMG_ITEM_SEL : IMG_ITEM) != NULL;
 	draw_panel(selected ? IMG_ITEM_SEL : IMG_ITEM, button->x, button->y, button->w, button->h,
 		selected ? theme_accent() : theme_item(), Z_BOX);
-	draw_line(button->label, button->x + 12, button->y + button->h / 2.0f - 9.0f, 0.55f,
-		selected && !skinned ? theme_dark_text() : theme_text(), Z_TEXT, button->w - 24);
+	draw_centered(button->label, button->x, button->y, button->w, button->h, 0.55f,
+		selected && !skinned ? theme_dark_text() : theme_text(), Z_TEXT);
 }
 
 static void draw_strip_button(const Button *button, int selected)
@@ -5857,14 +5896,10 @@ static void draw_choice_buttons(void)
 		int selected = index == menu_cursor;
 		int skinned = ui_image(selected ? IMG_CHOICE_SEL : IMG_CHOICE) != NULL;
 		draw_panel(selected ? IMG_CHOICE_SEL : IMG_CHOICE, b->x, b->y, b->w, b->h,
-			selected ? theme_accent() : theme_item(), Z_BOX + 0.01f);
-		if (!selected) {
-			/* Light tint and outline so the buttons read as tappable in any theme. */
-			round_rect(b->x, b->y, b->w, b->h, b->h < 40.0f ? 8.0f : 12.0f, C2D_Color32(255, 255, 255, 18), Z_BOX + 0.015f);
-		}
+			selected ? theme_accent() : skinned ? theme_item() : lighten(theme_item(), 18), Z_BOX + 0.01f);
 		float scale = fminf(0.5f, b->h / 44.0f);
-		draw_line(b->label, b->x + 10.0f, b->y + (b->h - 30.0f * scale) / 2.0f, scale,
-			selected && !skinned ? theme_dark_text() : theme_text(), Z_TEXT, b->w - 20.0f);
+		draw_centered(b->label, b->x, b->y, b->w, b->h, scale,
+			selected && !skinned ? theme_dark_text() : theme_text(), Z_TEXT);
 	}
 }
 
@@ -6243,11 +6278,10 @@ static void draw_touch_buttons(const char *header, const Button *buttons, int to
 		const Button *b = &buttons[index];
 		int selected = index == cursor;
 		draw_panel(selected ? IMG_ITEM_SEL : IMG_ITEM, b->x, b->y, b->w, b->h,
-			selected ? theme_accent() : theme_item(), Z_BOX);
-		if (!selected) round_rect(b->x, b->y, b->w, b->h, b->h < 40.0f ? 8.0f : 12.0f, C2D_Color32(255, 255, 255, 14), Z_BOX + 0.005f);
+			selected ? theme_accent() : lighten(theme_item(), 14), Z_BOX);
 		float scale = lower_h() > 240.0f ? fminf(0.66f, b->h / 44.0f) : fminf(0.55f, b->h / 42.0f);
-		draw_line(b->label, b->x + 12.0f, b->y + (b->h - 30.0f * scale) / 2.0f, scale,
-			selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(), Z_TEXT, b->w - 24.0f);
+		draw_centered(b->label, b->x, b->y, b->w, b->h, scale,
+			selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(), Z_TEXT);
 	}
 }
 
@@ -6471,7 +6505,7 @@ static void draw_endings_list(float x, float width, int touch)
 	}
 	if (touch) {
 		draw_panel(IMG_ITEM, 20, LIST_EXTRA_Y, BOTTOM_W - 40, 30, theme_item(), Z_BOX);
-		draw_line("Back", 32, LIST_EXTRA_Y + 6, 0.5f, theme_text(), Z_TEXT, 0.0f);
+		draw_centered("Back", 20, LIST_EXTRA_Y, BOTTOM_W - 40, 30, 0.5f, theme_text(), Z_TEXT);
 	} else {
 		draw_line(HINT("B back"), x + 14, 224, 0.4f, dim, Z_OVERLAY_TEXT, 0.0f);
 	}
@@ -6526,7 +6560,7 @@ static void draw_guide(void)
 	draw_line(how, 14, GUIDE_BOTTOM + 12, 0.38f, dim, Z_TEXT + 0.04f + dz, 0.0f);
 	if (guide_on_main) return;   /* nothing to tap there: right click / Esc */
 	draw_panel(IMG_ITEM, W - 86, GUIDE_BOTTOM + 5, 72, 26, theme_item(), Z_TEXT + 0.03f);
-	draw_line("Back", W - 72, GUIDE_BOTTOM + 9, 0.45f, theme_text(), Z_TEXT + 0.04f, 0.0f);
+	draw_centered("Back", W - 86, GUIDE_BOTTOM + 5, 72, 26, 0.45f, theme_text(), Z_TEXT + 0.04f);
 }
 
 static void draw_guide_top(void)
@@ -9428,8 +9462,8 @@ static void draw_bottom(C3D_RenderTarget *target)
 		for (int index = first; index < game_count && index < first + SELECT_ROWS; ++index) {
 			int selected = index == select_cursor && !list_extra_focus;
 			float y = top + (float)(index - first) * pitch;
-			rect(14, y, BOTTOM_W - 28, pitch - 4.0f,
-				selected ? COLOR_ACCENT : C2D_Color32(40, 62, 66, 255), Z_BOX);
+			round_rect(14, y, BOTTOM_W - 28, pitch - 4.0f, 8.0f,
+				selected ? COLOR_ACCENT : C2D_Color32(30, 47, 58, 255), Z_BOX);
 			draw_line(game_titles[index][0] ? game_titles[index] : game_names[index], 22,
 				y + (pitch - 4.0f) / 2.0f - 30.0f * row_scale / 2.0f, row_scale,
 				selected ? C2D_Color32(10, 16, 18, 255) : C2D_Color32(220, 230, 225, 255),
@@ -10401,6 +10435,14 @@ int main(int argc, char **argv)
 	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
 	C2D_Init(C2D_DEFAULT_MAX_OBJECTS);
 	C2D_Prepare();
+#if defined(VN_SDL) && !defined(__WIIU__)
+	/* the main screen's width from the start (the game list too, before a game's options set it) */
+#ifdef __ANDROID__
+	top_w = 427.0f;
+#else
+	top_w = getenv("VN_WIDE") != NULL || vn_desktop_mode() ? 427.0f : 400.0f;
+#endif
+#endif
 	osSetSpeedupEnable(true);  /* faster CPU on New 3DS; ignored on the original */
 	system_font = font = C2D_FontLoadSystem(CFG_REGION_USA);
 	text_buf = C2D_TextBufNew(8192);

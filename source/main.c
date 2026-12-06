@@ -3892,6 +3892,10 @@ static void draw_centered(const char *text, float x, float y, float w, float h, 
    longer fits. Lines are measured with 2 px to spare so the renderer keeps these breaks. */
 #define REWRAP_SLACK 1.2f
 
+/* For draw_text_reveal: how many characters of the text each line break of the last
+   reveal_with_breaks replaced (a space or a '\n'; none between Japanese characters). */
+static unsigned char reveal_break_chars[64];
+
 static void reveal_with_breaks(const char *full, size_t visible, float width, float scale,
 	char *out, size_t size)
 {
@@ -3912,12 +3916,18 @@ static void reveal_with_breaks(const char *full, size_t visible, float width, fl
 	}
 	size_t used = 0;
 	if (count <= 0 || count >= 64) {   /* fall back to the plain prefix */
+		memset(reveal_break_chars, 1, sizeof(reveal_break_chars));   /* its own '\n's */
 		used = visible < size - 1 ? visible : size - 1;
 		memcpy(out, full, used);
 		out[used] = '\0';
 		return;
 	}
 	for (int i = 0; i < count && starts[i] < visible; ++i) {
+		if (i > 0) {
+			unsigned replaced = 0;
+			for (size_t b = ends[i - 1]; b < starts[i]; ++b) replaced += ((unsigned char)full[b] & 0xC0) != 0x80;
+			reveal_break_chars[i - 1] = (unsigned char)(replaced < 255 ? replaced : 255);
+		}
 		if (i > 0 && used + 1 < size) out[used++] = '\n';
 		size_t end = ends[i] < visible ? ends[i] : visible;
 		size_t n = end > starts[i] ? end - starts[i] : 0;
@@ -4109,7 +4119,8 @@ static void draw_text_reveal(const char *text, float x, float y, float scale, u3
 			break;
 		}
 		draw_line(line, x, y + (float)row * line_height, scale, color, Z_TEXT, 0.0f);
-		reveal -= (float)chars + 1.0f;   /* the line break stands for the space it replaced */
+		/* the line break stands for what it replaced: a space, a '\n', or nothing (CJK) */
+		reveal -= (float)chars + (row < 64 ? (float)reveal_break_chars[row] : 1.0f);
 		if (end == NULL) break;
 		start = end + 1;
 	}

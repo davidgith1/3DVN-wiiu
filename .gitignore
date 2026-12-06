@@ -35,6 +35,7 @@
 !/tests/test_xp3.py
 !/tests/test_audio_feed.c
 !/tests/test_audio_feed.sh
+!/tests/test_wrap.c
 !/tests/psp/
 /witch on the holy night/
 /g-senjou no maou/

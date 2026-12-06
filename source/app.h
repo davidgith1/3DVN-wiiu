@@ -39,6 +39,9 @@
 #ifdef VN_ONSCRIPTER
 #include <sys/time.h>
 #endif
+#ifndef VN_SDL   /* 3DS: no boot.log (the SDL platform layer's) */
+#define vn_log(...) ((void)0)
+#endif
 #define TOP_W top_w
 #define SCENE_X ((TOP_W - 400.0f) / 2.0f)   /* left edge of the 400-wide scene area */
 #define TOP_H 240.0f
@@ -119,6 +122,8 @@ typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDIN
 /* The game list on the bottom screen: 6 rows from the top; on a phone upright, taller rows
    (larger type) stacked from the Exit button up, where a thumb reaches. */
 #define SELECT_ROWS select_rows()
+#define ONSCRIPTER_GLOBAL_BORDER 200   /* NScripter's globalon: variables 200 and up */
+#define ONSCRIPTER_GLOBALS 3896        /* 200 .. 4095 */
 
 #ifdef AUTOTEST
 #define TEST_LOG(...) test_log(__VA_ARGS__)
@@ -180,6 +185,30 @@ enum { EXIT_HBL, EXIT_WIIU_MENU };
 #define SLOT_VISIBLE slot_visible()
 
 enum { ICON_SKIP = -1, ICON_AUTO = -2, ICON_MENU = -3 };   /* icons besides the menu's items */
+enum { SYNC_ADDRESS, SYNC_WORKING, SYNC_REVIEW, SYNC_DONE };
+enum { SYNC_SAME, SYNC_LOCAL_NEWER, SYNC_REMOTE_NEWER, SYNC_LOCAL_ONLY, SYNC_REMOTE_ONLY };
+enum { WORK_NONE, WORK_SCAN, WORK_PULL, WORK_PUSH, WORK_NEWEST };
+
+typedef struct {
+	int slot, status;
+	long long local_time, remote_time;
+	unsigned char *remote;
+	size_t remote_size;
+	char file[64];   /* a KiriKiri game's: the save file's name (slot: its number, or ESYNC_BRIDGE) */
+} SyncItem;
+#define SYNC_ITEMS_MAX 128   /* 3DVN: the slots and the resume; KiriKiri: its save files */
+/* A KiriKiri game (see "KiriKiri save sync" below): its save folder against the server's
+   /3dvn/kirikiri/<name>/, or Import saves (esync_import >= 0: against a folder on this
+   computer). The bridge row: its newest save against the converted game's resume. */
+#define ESYNC_BRIDGE (-100)
+typedef struct {
+	const char *engine;                       /* saves/<engine>/<name>/, /3dvn/<engine>/<name>/ */
+	void (*scan)(FtpConn *ftp);               /* fills sync_items (ftp NULL: Import saves); then esync_scan_done */
+	void (*apply)(int work, FtpConn *ftp);    /* copies (esync_copy), merges; sync_message, SYNC_DONE */
+	void (*launch)(void);                     /* starts the engine */
+	int (*auto_import)(char *message, size_t size);   /* saves imported into an empty save folder */
+	const char *review_help;                  /* the review's explanation (server) */
+} EngineSaves;
 
 /* main.c */
 extern float top_w;
@@ -195,12 +224,15 @@ extern Picture *game_thumb[MAX_GAMES];
 extern signed char game_cover_state[MAX_GAMES];
 extern Picture *game_cover[MAX_GAMES];
 extern unsigned char game_is_kirikiri[MAX_GAMES];
+extern int kirikiri_game;
 extern unsigned char game_is_onscripter[MAX_GAMES];
+extern int onscripter_game;
 extern char game_bases[MAX_GAMES][200];
 extern char games_dir[200];
 extern int game_count;
 extern char game_dir[160];
 extern char game_name[64];
+extern GsProgram *program;
 extern Scene scene;
 extern Mode mode;
 extern char message[GS_TEXT_LEN];
@@ -226,6 +258,12 @@ int reader_possible(void);
 #ifdef __PSP__
 const char *psp_hint(const char *text);
 #endif
+extern int autosync_resume_written;
+extern int autosync_resume_ended;
+int is_global_name(const char *name);
+void globals_path(char *path, size_t size);
+void globals_load(void);
+void globals_apply(void);
 void playtime_save(void);
 void status_text(char *out, size_t size);
 void clock_battery_text(char *out, size_t size);
@@ -236,6 +274,8 @@ float lower_h(void);
 int ui_two_screens(void);
 int ui_tall(void);
 int ui_one_picture(void);
+void read_path(char *path, size_t size);
+void read_load(void);
 void read_save(void);
 extern int menu_items[LABEL_COUNT];
 extern int menu_count;
@@ -245,11 +285,13 @@ extern int auto_mode;
 extern float auto_wait;
 extern C2D_Font font;
 extern C2D_TextBuf text_buf;
+u32 now_ms(void);
 unsigned char *read_file(const char *path, size_t *size);
 Picture *load_picture(const char *path);
 void free_picture(Picture *picture);
 Picture *get_picture(const char *folder, const char *name);
 void play_audio_event(const GsEvent *e, int is_music);
+int engine_setting(const char *base, const char *name, const char *suffix, const char *key, char *out, size_t size);
 int kirikiri_setting(const char *base, const char *name, const char *key, char *out, size_t size);
 int onscripter_setting(const char *base, const char *name, const char *key, char *out, size_t size);
 void save_path(int slot, char *path, size_t size);
@@ -259,8 +301,17 @@ extern SlotInfo resume_info;
 void refresh_slots(void);
 int save_slot(int slot);
 int load_slot(int slot);
+int resume_exists(void);
+void resume_checkpoint(int sync);
+void engine_save_dir(const char *engine, char *out, size_t size);
+void kirikiri_datapath(char *out, size_t size);
+void kirikiri_load_system_save(void);
+void launch_kirikiri(void);
+void onscripter_savedir(char *out, size_t size);
 void onscripter_load_globals(void);
 int onscripter_import(int copy, char *message, size_t message_size, int *slots);
+int onscripter_auto_import(char *message, size_t size);
+void launch_onscripter(void);
 void build_title_items(void);
 void begin_game(void);
 void start_extras(void);
@@ -273,11 +324,7 @@ int vn_wiiu_can_exit_to_hbl(void);
 int choose_exit(int item);
 #endif
 extern int reader_skip;
-void play_engine(void);
-void kirikiri_import_open(int source);
-void continue_local(void);
-void continue_server(void);
-void continue_start(void);
+void draw_button_box(const Button *button, int selected);
 void leave_game(void);
 void open_panel(Panel which);
 void close_panel(void);
@@ -443,5 +490,49 @@ void draw_endings_clay(int wide);
 void draw_endings_list(float x, float width, int touch);
 void draw_endings_top(void);
 void endings_input(u32 down, u32 repeat);
+
+/* sync.c */
+extern int sync_step, sync_cursor, sync_work, sync_wait;
+extern char sync_address[64], sync_user[48], sync_password[64], sync_folder[64];
+extern char sync_message[220];
+extern SyncItem sync_items[SYNC_ITEMS_MAX > SAVE_SLOTS + 1 ? SYNC_ITEMS_MAX : SAVE_SLOTS + 1];
+extern int esync_import, esync_import_count, esync_then_play;
+extern char esync_imported[160];
+extern char esync_note[160];
+extern u32 esync_launch_at;
+extern char esync_source[400], ksync_prefix[64];
+extern int sync_item_count, sync_differ;
+int sync_configured(void);
+void sync_free_items(void);
+void sync_open(void);
+unsigned char *read_local(const char *path, size_t *size);
+int write_local(const char *path, const unsigned char *data, size_t size);
+long long save_data_time(const unsigned char *data, size_t size);
+char *merge_globals_text(const char *a, const char *b);
+int in_listing(const char *listing, const char *line);
+void sync_merge_file(FtpConn *ftp, const char *local_path, const char *folder, const char *name, int is_text, int *changed);
+void sync_connect_poll(void);
+void sync_start(int work, const char *message);
+void sync_input(u32 down, u32 repeat);
+void draw_sync_top(void);
+void draw_sync_bottom(void);
+void continue_local(void);
+void continue_server(void);
+void continue_start(void);
+void continue_poll(void);
+void autosync_request(void);
+void autosync_poll(void);
+void autosync_finish(void);
+
+/* sync_engines.c */
+const EngineSaves *esync_engine(void);
+void kirikiri_start_request_done(void);
+int onscripter_share_progress(FtpConn *ftp, int *failed);
+void esync_exited(void);
+void play_engine(void);
+void esync_launch(void);
+void esync_launch_poll(void);
+int kirikiri_import_sources(char folders[][400], int max);
+void kirikiri_import_open(int source);
 
 #endif

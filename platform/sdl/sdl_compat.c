@@ -1621,13 +1621,28 @@ static void replay(C3D_RenderTarget *t)
 			SDL_FRect rect = {cmd->x * s, cmd->y * s, cmd->w * s, cmd->h * s};
 			SDL_RenderFillRectF(r, &rect);
 		} else if (cmd->type == CMD_TRIANGLE) {
-			u32 k0 = cmd->color, k1 = cmd->color1, k2 = cmd->color2;
-			SDL_Vertex corners[3] = {
-				{{cmd->x * s, cmd->y * s}, {k0 & 255, k0 >> 8 & 255, k0 >> 16 & 255, k0 >> 24 & 255}, {0, 0}},
-				{{cmd->w * s, cmd->h * s}, {k1 & 255, k1 >> 8 & 255, k1 >> 16 & 255, k1 >> 24 & 255}, {0, 0}},
-				{{cmd->src_x * s, cmd->src_y * s}, {k2 & 255, k2 >> 8 & 255, k2 >> 16 & 255, k2 >> 24 & 255}, {0, 0}},
-			};
-			SDL_RenderGeometry(r, NULL, corners, 3, NULL, 0);
+			/* a run of triangles (a rounded box is about a hundred) in one call: one draw for
+			   the run, not one each (on the Wii U each was a draw of its own) */
+			static SDL_Vertex *corners;
+			static int corners_size;
+			int run = 1;
+			while (i + run < q->count && q->items[i + run].type == CMD_TRIANGLE) ++run;
+			if (run * 3 > corners_size) {
+				SDL_Vertex *bigger = realloc(corners, sizeof(*corners) * (size_t)run * 3);
+				if (bigger == NULL) continue;
+				corners = bigger;
+				corners_size = run * 3;
+			}
+			for (int j = 0; j < run; ++j) {
+				const DrawCmd *tri = &q->items[i + j];
+				u32 k0 = tri->color, k1 = tri->color1, k2 = tri->color2;
+				SDL_Vertex *v = corners + j * 3;
+				v[0] = (SDL_Vertex){{tri->x * s, tri->y * s}, {k0 & 255, k0 >> 8 & 255, k0 >> 16 & 255, k0 >> 24 & 255}, {0, 0}};
+				v[1] = (SDL_Vertex){{tri->w * s, tri->h * s}, {k1 & 255, k1 >> 8 & 255, k1 >> 16 & 255, k1 >> 24 & 255}, {0, 0}};
+				v[2] = (SDL_Vertex){{tri->src_x * s, tri->src_y * s}, {k2 & 255, k2 >> 8 & 255, k2 >> 16 & 255, k2 >> 24 & 255}, {0, 0}};
+			}
+			SDL_RenderGeometry(r, NULL, corners, run * 3, NULL, 0);
+			i += run - 1;
 		} else if (cmd->type == CMD_IMAGE) {
 			SDL_Texture *texture = texture_for(cmd->tex, t->output);
 			if (texture == NULL) continue;
@@ -1720,6 +1735,65 @@ static void replay(C3D_RenderTarget *t)
 
 static void save_screenshot(const char *name);
 static const char *pending_shot;
+#ifdef __WIIU__
+/* SDL's Wii U renderer reads pixels back with the surface's pitch in pixels taken as bytes:
+   each row it returns starts a quarter row on, so a read gives only the top quarter (seen in
+   Cemu, which also has a window's pixels only as shown a frame or few before, and a texture's
+   not at all). So a screenshot takes several frames, each showing another part of the screen
+   at the top under a marker row naming the part, read as one stream (rows a quarter apart
+   overlap with the same pixels); each part is kept when its marker comes back. For test
+   scripts in Cemu (VN_DEBUG); a real Wii U's buffers are tiled, not readable like this. */
+#define SHOT_PARTS 5
+static int shot_frame, shot_got[2], shot_serial;   /* the marker's green: this shot's, not an earlier one's */
+static SDL_Surface *shot_surfaces[2];
+
+static int shot_part_rows(int o) { return outputs[o].height / 4 - 1; }
+
+/* Frame composing: where the screens go while a shot is taken, and the marker row on top. */
+static int shot_shift(int o) { return pending_shot != NULL ? (shot_frame % SHOT_PARTS) * shot_part_rows(o) - 1 : 0; }
+
+static void shot_marker(int o)
+{
+	if (pending_shot == NULL) return;
+	SDL_Renderer *r = outputs[o].renderer;
+	SDL_SetRenderDrawColor(r, (Uint8)(16 * (shot_frame % SHOT_PARTS + 1)), (Uint8)(128 + shot_serial % 128), 0x5a, 255);
+	SDL_Rect row = {0, 0, outputs[o].width, 1};
+	SDL_RenderFillRect(r, &row);
+}
+
+static void wiiu_shot_part(void)
+{
+	int done = 1;
+	for (int o = 0; o < output_count; ++o) {
+		int w = outputs[o].width, h = outputs[o].height, rows = shot_part_rows(o);
+		int pitch_px = (w + 63) & ~63;
+		if (shot_surfaces[o] == NULL) shot_surfaces[o] = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA8888);
+		u8 *stream = malloc((size_t)pitch_px * (size_t)h + (size_t)w * 4);
+		SDL_Rect all = {0, 0, w, h};
+		if (shot_surfaces[o] != NULL && stream != NULL
+			&& SDL_RenderReadPixels(outputs[o].renderer, &all, SDL_PIXELFORMAT_RGBA8888, stream, pitch_px) == 0) {
+			/* RGBA8888 in a big-endian word: R, G, B, A in memory */
+			int part = stream[0] / 16 - 1;
+			if (stream[0] % 16 == 0 && stream[1] == 128 + shot_serial % 128 && stream[2] == 0x5a && part >= 0 && part < SHOT_PARTS
+				&& !(shot_got[o] & 1 << part)) {
+				shot_got[o] |= 1 << part;
+				for (int y = part * rows; y < (part + 1) * rows && y < h; ++y) {
+					memcpy((u8 *)shot_surfaces[o]->pixels + (size_t)y * shot_surfaces[o]->pitch,
+						stream + (size_t)(y - part * rows + 1) * pitch_px * 4, (size_t)w * 4);
+				}
+			}
+		}
+		free(stream);
+		if (shot_got[o] != (1 << SHOT_PARTS) - 1) done = 0;
+	}
+	if (!done && ++shot_frame < 60) return;
+	if (!done) boot_log("screenshot %s: parts missing (%x %x)", pending_shot, shot_got[0], shot_got[1]);
+	save_screenshot(pending_shot);
+	pending_shot = NULL;
+	shot_frame = shot_got[0] = shot_got[1] = 0;
+	++shot_serial;
+}
+#endif
 static char frame_note[64] = "";
 
 void vn_frame_note(const char *note)
@@ -1745,6 +1819,8 @@ static uint64_t frame_hash_bytes(uint64_t h, const void *data, size_t size)
 	for (size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
 	return h;
 }
+
+static int redraw_needed;   /* the screens may not show the last frame drawn any more */
 
 /* Whether this frame would look exactly like the last one drawn (and so need not be). */
 static int frame_same(void)
@@ -1780,8 +1856,10 @@ static int frame_same(void)
 	h = frame_hash_bytes(h, &overlay_visible, sizeof(overlay_visible));
 	h = frame_hash_bytes(h, &top_crop_x0, sizeof(top_crop_x0));
 	h = frame_hash_bytes(h, &top_crop_x1, sizeof(top_crop_x1));
-	/* drawn anyway: a screenshot asked for, and once a second (a lost surface, a missed change) */
-	int same = h == last_hash && pending_shot == NULL && frames_since_drawn < 60;
+	/* drawn anyway: a screenshot asked for, back from the background (the Wii U's HOME menu
+	   had the screens), and once a second (a lost surface, a missed change) */
+	int same = h == last_hash && pending_shot == NULL && !redraw_needed && frames_since_drawn < 60;
+	redraw_needed = 0;
 	if (same) ++frames_since_drawn;
 	else frames_since_drawn = 0;
 	last_hash = h;
@@ -1789,6 +1867,7 @@ static int frame_same(void)
 }
 
 static void audio_idle_check(void);
+static Uint64 frame_last;   /* when the last frame ended, drawn or skipped */
 
 void C3D_FrameEnd(u8 flags)
 {
@@ -1811,10 +1890,10 @@ void C3D_FrameEnd(u8 flags)
 			q->count = 0;
 		}
 		current_target = NULL;
-		static Uint64 idle_last;
 		Uint64 idle_now = SDL_GetTicks64();
-		if (idle_last != 0 && idle_now - idle_last < 16) SDL_Delay((Uint32)(16 - (idle_now - idle_last)));
-		idle_last = SDL_GetTicks64();
+		if (frame_last != 0 && idle_now - frame_last < 16) SDL_Delay((Uint32)(16 - (idle_now - frame_last)));
+		frame_last = SDL_GetTicks64();   /* the next drawn frame's time counts from here, not
+		                                    from the last drawn one (no "slow frame" per skip) */
 		return;
 	}
 	for (int i = 0; i < 2; ++i) {
@@ -1850,10 +1929,23 @@ void C3D_FrameEnd(u8 flags)
 				if (crop.h > targets[i].tex_h) crop.h = targets[i].tex_h;
 				SDL_RenderCopy(r, targets[i].texture, &crop, &targets[i].place);
 			} else {
-				SDL_RenderCopy(r, targets[i].texture, NULL, &targets[i].place);
+				SDL_Rect at = targets[i].place;
+#ifdef __WIIU__
+				at.y -= shot_shift(o);
+#endif
+				SDL_RenderCopy(r, targets[i].texture, NULL, &at);
 			}
 		}
+#ifdef __WIIU__
+		shot_marker(o);
+#endif
 	}
+#ifdef __WIIU__
+	for (int o = 0; o < output_count; ++o) {
+		SDL_RenderPresent(outputs[o].renderer);
+	}
+	if (pending_shot != NULL) wiiu_shot_part();
+#else
 	if (pending_shot != NULL) {
 		save_screenshot(pending_shot);
 		pending_shot = NULL;
@@ -1861,9 +1953,10 @@ void C3D_FrameEnd(u8 flags)
 	for (int o = 0; o < output_count; ++o) {
 		SDL_RenderPresent(outputs[o].renderer);
 	}
+#endif
 	current_target = NULL;
 	/* Hold to 60 frames per second when the renderer has no vsync (e.g. off-screen tests). */
-	static Uint64 last;
+	Uint64 last = frame_last;
 	Uint64 now = SDL_GetTicks64();
 #ifdef VN_DEBUG
 	static int slow_logged;
@@ -1878,7 +1971,7 @@ void C3D_FrameEnd(u8 flags)
 	}
 #endif
 	if (last != 0 && now - last < 16) SDL_Delay((Uint32)(16 - (now - last)));
-	last = SDL_GetTicks64();
+	frame_last = SDL_GetTicks64();
 }
 
 /* ---------------------------------------------------------------- input */
@@ -1940,6 +2033,9 @@ static u32 script_step(void)
 			return 0;
 		}
 	}
+#ifdef __WIIU__
+	if (pending_shot != NULL) return 0;   /* a screenshot takes frames here: the script waits */
+#endif
 	if (script_tap_frames > 0) {
 		touch_held = --script_tap_frames > 3;
 		touch_pos.px = (u16)script_tap_x;
@@ -2052,6 +2148,17 @@ static void save_screenshot(const char *name)
 		SDL_FreeSurface(surface);
 		return;
 	}
+#endif
+#ifdef __WIIU__
+	for (int o = 0; o < output_count; ++o) {
+		if (shot_surfaces[o] == NULL) continue;
+		char path[512];
+		snprintf(path, sizeof(path), "%s/%s%s.bmp", dir, name, o == 0 ? "_tv" : "_gamepad");
+		SDL_SaveBMP(shot_surfaces[o], path);
+		SDL_FreeSurface(shot_surfaces[o]);
+		shot_surfaces[o] = NULL;
+	}
+	return;
 #endif
 	for (int o = 0; o < output_count; ++o) {
 		SDL_Renderer *r = outputs[o].renderer;
@@ -2438,6 +2545,10 @@ bool aptMainLoop(void)
 		if (e.type == SDL_RENDER_TARGETS_RESET || e.type == SDL_RENDER_DEVICE_RESET) ++sharp_generation;
 		/* Wii U HOME (and phones): the app goes to the background */
 		if (e.type == SDL_APP_WILLENTERBACKGROUND && vn_background_hook != NULL) vn_background_hook();
+		/* back from the background (the Wii U's scan buffers are made anew, blank): drawn
+		   again at once, not after up to a second of skipped frames */
+		if (e.type == SDL_APP_DIDENTERFOREGROUND || (e.type == SDL_WINDOWEVENT
+			&& (e.window.event == SDL_WINDOWEVENT_SHOWN || e.window.event == SDL_WINDOWEVENT_EXPOSED))) redraw_needed = 1;
 #ifdef __ANDROID__
 		if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_AC_BACK && !e.key.repeat) {
 			mouse_keys |= overlay_visible ? KEY_B : KEY_X;   /* Back: the menu, or back out of it */

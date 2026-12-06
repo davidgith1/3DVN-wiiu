@@ -6204,6 +6204,18 @@ static int quit_choices(const char **labels, int *actions)
 	return count;
 }
 
+static void choose_quit(int action);
+#ifdef __PSP__
+/* PSP: quitting is asked in the system's own dialog (Close 3DVN is the game list's Exit). 1 if
+   the question was asked (answered either way), 0 to use 3DVN's own list instead. */
+static int psp_ask_quit(void)
+{
+	int answer = vn_psp_ask("Quit to the game list?\nUnsaved progress is lost.");
+	if (answer < 0) return 0;
+	if (answer == 1) choose_quit(QUIT_LIST);
+	return 1;
+}
+#endif
 static void choose_quit(int action)
 {
 	if (action == QUIT_LIST) {
@@ -9467,6 +9479,9 @@ static void open_panel(Panel which)
 	} else if (which == PANEL_BACKLOG) {
 		backlog_view = 0;
 	} else if (which == PANEL_QUIT) {
+#ifdef __PSP__
+		if (mode == MODE_PLAY && psp_ask_quit()) return;
+#endif
 		panel_cursor = 0;
 	} else if (which == PANEL_ENDINGS) {
 		ending_top = 0;
@@ -9631,6 +9646,13 @@ static void scroll_backlog(int direction)
 static void confirm_slot(void)
 {
 	if (panel == PANEL_SAVE) {
+#ifdef __PSP__
+		if (slots[panel_cursor].used) {   /* saving over a save: asked in the system's dialog */
+			char question[64];
+			snprintf(question, sizeof(question), "Overwrite slot %d?", panel_cursor + 1);
+			if (vn_psp_ask(question) == 0) return;
+		}
+#endif
 		save_slot(panel_cursor);
 		panel = panel_return = PANEL_NONE;
 	} else if (!slots[panel_cursor].used) {
@@ -10282,6 +10304,11 @@ int main(int argc, char **argv)
 #endif
 		if (start_requested) {   /* e.g. the game list's Exit button */
 			start_requested = 0;
+#ifdef __PSP__
+			if (mode == MODE_SELECT && vn_psp_ask("Exit 3DVN?") == 0) {
+				/* stay */
+			} else
+#endif
 #ifdef VN_ANDROID_LISTS
 			/* a TV remote's A lands on Exit easily: quit only when it is chosen twice */
 			if (now_ms() - exit_armed_at > 4000) {

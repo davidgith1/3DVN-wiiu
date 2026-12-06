@@ -31,6 +31,10 @@
 #include <pspdisplay.h>
 #include <psppower.h>
 #include <psputility.h>
+#include <pspgu.h>
+#include <pspge.h>
+#include <psputility_msgdialog.h>
+#include <malloc.h>
 #include <malloc.h>
 #include <psprtc.h>
 #include <time.h>
@@ -94,6 +98,84 @@ const char *vn_psp_back_button(void)
 const char *vn_psp_confirm_button(void)
 {
 	return psp_enter_cross ? "\xC3\x97" : "\xE2\x97\x8B";
+}
+
+/* A yes/no question in the PSP's own message dialog (the system draws it, in the system's
+   language and with its confirm button), over the picture that is on screen. 1 yes, 0 no,
+   -1 if the dialog could not be shown. Blocks until it is answered. */
+int vn_psp_ask(const char *message)
+{
+	static unsigned int __attribute__((aligned(16))) list[1024];
+	pspUtilityMsgDialogParams params;
+	memset(&params, 0, sizeof(params));
+	params.base.size = sizeof(params);
+	int language = PSP_SYSTEMPARAM_LANGUAGE_ENGLISH;
+	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &language);
+	params.base.language = language;
+	params.base.buttonSwap = psp_enter_cross ? PSP_UTILITY_ACCEPT_CROSS : PSP_UTILITY_ACCEPT_CIRCLE;
+	params.base.graphicsThread = 0x11;
+	params.base.accessThread = 0x13;
+	params.base.fontThread = 0x12;
+	params.base.soundThread = 0x10;
+	params.mode = PSP_UTILITY_MSGDIALOG_MODE_TEXT;
+	params.options = PSP_UTILITY_MSGDIALOG_OPTION_TEXT | PSP_UTILITY_MSGDIALOG_OPTION_YESNO_BUTTONS
+		| PSP_UTILITY_MSGDIALOG_OPTION_DEFAULT_NO;
+	snprintf(params.message, sizeof(params.message), "%s", message);
+
+	/* the picture on screen, kept to show behind the dialog. SDL draws double-buffered (the
+	   draw buffer is the one not shown); the buffers are swapped an even number of times
+	   here, so SDL's own idea of which is which stays right. */
+	void *shown = NULL;
+	int width = 512, format = PSP_DISPLAY_PIXEL_FORMAT_8888;
+	sceDisplayGetFrameBuf(&shown, &width, &format, PSP_DISPLAY_SETBUF_NEXTFRAME);
+	if (shown == NULL || width <= 0) return -1;
+	int bytes = format == PSP_DISPLAY_PIXEL_FORMAT_8888 ? 4 : 2;
+	int gu_psm = format == PSP_DISPLAY_PIXEL_FORMAT_8888 ? GU_PSM_8888
+		: format == PSP_DISPLAY_PIXEL_FORMAT_565 ? GU_PSM_5650
+		: format == PSP_DISPLAY_PIXEL_FORMAT_5551 ? GU_PSM_5551 : GU_PSM_4444;
+	size_t frame = (size_t)width * 272 * (size_t)bytes;
+	unsigned char *saved = memalign(16, frame);
+	if (saved == NULL) return -1;
+	unsigned char *buffer0 = (unsigned char *)((uintptr_t)sceGeEdramGetAddr() | 0x40000000u);   /* uncached */
+	unsigned char *shown_abs = (unsigned char *)(((uintptr_t)shown & 0x0fffffffu) | 0x40000000u);
+	unsigned char *buffer1 = buffer0 + frame;
+	memcpy(saved, shown_abs, frame);
+	sceKernelDcacheWritebackAll();
+
+	if (sceUtilityMsgDialogInitStart(&params) < 0) {
+		free(saved);
+		return -1;
+	}
+	unsigned char *draw = shown_abs == buffer0 ? buffer1 : buffer0;
+	int swaps = 0, done = 0;
+	while (!done || (swaps & 1)) {
+		sceGuStart(GU_DIRECT, list);
+		sceGuCopyImage(gu_psm, 0, 0, 480, 272, width, saved, 0, 0, width,
+			(void *)((uintptr_t)draw & 0x0fffffffu));
+		sceGuTexSync();
+		sceGuFinish();
+		sceGuSync(0, 0);
+		if (!done) {
+			switch (sceUtilityMsgDialogGetStatus()) {
+			case PSP_UTILITY_DIALOG_VISIBLE: sceUtilityMsgDialogUpdate(1); break;
+			case PSP_UTILITY_DIALOG_QUIT: sceUtilityMsgDialogShutdownStart(); break;
+			case PSP_UTILITY_DIALOG_NONE: done = 1; break;
+			default: break;
+			}
+		}
+		sceDisplayWaitVblankStart();
+		sceGuSwapBuffers();
+		draw = draw == buffer0 ? buffer1 : buffer0;
+		++swaps;
+	}
+	free(saved);
+	/* the answering button is still down: wait until it is let go, so the game does not take
+	   it as a new press */
+	SceCtrlData pad;
+	do {
+		sceCtrlReadBufferPositive(&pad, 1);
+	} while (pad.Buttons & (PSP_CTRL_CROSS | PSP_CTRL_CIRCLE));
+	return params.base.result == 0 && params.buttonPressed == PSP_UTILITY_MSGDIALOG_RESULT_YES ? 1 : 0;
 }
 #endif
 

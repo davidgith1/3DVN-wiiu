@@ -35,6 +35,10 @@ typedef void (*ThreadFunc)(void *);
 /* PC desktop mode (the default on PC; VN_DUAL=1 for the classic two-screen window):
    one resizable window with the top screen; the bottom (touch) screen appears as an overlay
    only when main.c says it's needed (menus, choices, title, game list). */
+#ifdef __PSP__
+/* A yes/no question in the PSP's own message dialog: 1 yes, 0 no, -1 not shown. */
+int vn_psp_ask(const char *message);
+#endif
 int vn_desktop_mode(void);
 /* PC: hide the windows (1) while another program runs, or show and raise them again (0). */
 void vn_hide_windows(int hidden);

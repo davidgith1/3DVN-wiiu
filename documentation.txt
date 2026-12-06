@@ -490,6 +490,8 @@ blocks. Words are separated by spaces; text containing spaces goes in
   "NUMBER", gotmail, mail "WHEN" (the newest mail), attach "WHEN" (its
   attachment), video (static), address "NAME|NAME|..." "SELECTED" "POPUP"
   (Call / Mail), outgoing (the newest mail, as written), sent.
+  page TEXT (or "file:PATH" in the game folder): a page read on the phone,
+  held up close over a white haze and scrolled slowly (e.g. a web page).
     phone date IMG
   The phone's status plate (e.g. the date): ui/IMG, shown in the top-left
   corner while the player has the phone open (game.3vc phone_date_x /

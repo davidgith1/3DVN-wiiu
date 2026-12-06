@@ -1,17 +1,5 @@
-#include <math.h>
-#include <3ds.h>
-#include <citro2d.h>
-#include <dirent.h>
-#include <unistd.h>
-#include <errno.h>
-#include <stdio.h>
-#include <stddef.h>
-#include <stdlib.h>
-#include <string.h>
-#include <strings.h>
-#include <sys/stat.h>
-#include <time.h>
-#include <ctype.h>
+/* 3DVN: the shared state, start-up and the main loop, each frame's top and bottom screens and
+   the panels' input. The other parts are in the files app.h lists. */
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
@@ -20,27 +8,8 @@
 #define STBI_NO_STDIO
 #include "stb_image.h"
 
-#include "audio.h"
-#include "gamecfg.h"
-#include "display_options.h"
-#include "vid.h"
-#include "gs.h"
-#include "wrap.h"
-#include "nvl_page.h"
-#include "pack.h"
-#include "ftp.h"
-#include "savefile.h"
-#include "kirikiri.h"
-#include "kirikiri_bridge.h"
-#include "xp3.h"
-#include "onscripter.h"
-#include "engine_saves.h"
-#include "ui_style.h"   /* colours, spacing, radii of 3DVN's own screens */
-#include "onscripter_bridge.h"
-#include "thumb.h"
-#ifdef VN_ONSCRIPTER
-#include <sys/time.h>
-#endif
+#include "app.h"
+
 #ifndef VN_SDL   /* 3DS: no boot.log (the SDL platform layer's) */
 #define vn_log(...) ((void)0)
 #define vn_debug(...) ((void)0)
@@ -51,19 +20,8 @@ u32 __stacksize__ = 256 * 1024;
 
 /* The top screen is 400x240 (3DS). On a Wii U TV it can be 427 wide (16:9): the interface
    uses the extra width, the scene (backgrounds, sprites) stays 400 wide in the middle. */
-static float top_w = 400.0f;
-#define TOP_W top_w
+float top_w = 400.0f;
 #define SCENE_X ((TOP_W - 400.0f) / 2.0f)   /* left edge of the 400-wide scene area */
-#define TOP_H 240.0f
-/* The 3DS bottom screen is 320 wide; the Wii U GamePad (854x480, drawn at 2x) uses its
-   whole 16:9 width instead of a 4:3 area with bars. */
-#ifdef VN_BOTTOM_W
-#define BOTTOM_W ((float)VN_BOTTOM_W)
-#elif defined(__WIIU__)
-#define BOTTOM_W 427.0f
-#else
-#define BOTTOM_W 320.0f
-#endif
 #ifndef ROOT_DIR   /* SDL builds (PC, Wii U) pass their own */
 #define ROOT_DIR "sdmc:/3ds/3dvn"
 #endif
@@ -93,16 +51,9 @@ static float top_w = 400.0f;
 #define LOG_SPEAKER_H 14.0f
 #define LOG_GAP 7.0f
 #define GLOSSARY_VISIBLE_LINES 10
-
-/* Draw depth: citro2d draws higher z on top, so layers must be explicit. */
-#define Z_BG 0.10f
 #define Z_BG_LOOP1 0.11f
 #define Z_BG_LOOP2 0.12f
 #define Z_SPRITE 0.20f
-#define Z_BOX 0.30f
-#define Z_TEXT 0.40f
-#define Z_OVERLAY 0.50f
-#define Z_OVERLAY_TEXT 0.60f
 #define Z_HEADER 0.70f
 #define Z_HEADER_TEXT 0.80f
 #define SCRIPT_FILE "main.3vs"
@@ -123,8 +74,6 @@ typedef struct {
 	unsigned last_used;
 } CacheEntry;
 
-
-
 /* Transient screen effects; not saved. */
 static float shake_left, shake_total, shake_amp, flash_left, flash_total, flash_shade;
 static float fx_x, fx_y;
@@ -132,10 +81,6 @@ static float cam_pan_x, cam_pan_y, cam_zoom = 1.0f;
 static float cam_from[3], cam_to[3] = {0.0f, 0.0f, 1.0f}, cam_t = 1.0f, cam_dur;
 static float hop_t[16]; /* seconds left, indexed by sprite slot */
 static float cur_hop;
-
-
-
-
 
 typedef struct {
 	int used;
@@ -162,7 +107,6 @@ typedef enum {
 	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY
 } Wait;
 
-static float lower_h(void);
 /* The layout 3DVN's own screens are drawn for (ui_layout):
    UI_TWO_SCREENS  two screens, the lower one 240 tall: 3DS, Wii U, the PC's two windows, and
                    a phone upright while it reads in ADV or NVL
@@ -252,7 +196,7 @@ static Picture *loop_pictures[3];
 static Mode mode = MODE_SELECT;
 static Wait waiting = PLAY_NONE;
 static char message[GS_TEXT_LEN];
-static char notice[96];
+char notice[96];
 
 #ifdef AUTOTEST
 /* Emulator test build only: log warnings, errors, chapter loads and text fitting. */
@@ -301,7 +245,7 @@ static char log_voice[BACKLOG_MAX][GS_STR_LEN];
 static char pending_voice[GS_STR_LEN];   /* last voice started since the previous line */
 static SlotInfo slots[SAVE_SLOTS];
 static C2D_TextBuf measure_buf;
-static GameConfig config;
+GameConfig config;
 static DisplayOptions display_options;
 
 /* Text-on-bottom-screen layout: the option applies to ADV text only (NVL stays on top). */
@@ -797,7 +741,6 @@ static void record_story_end(void)
 }
 
 /* ---- Guide: games/<game>.txt, read on the bottom screen ---- */
-static float measure_text(const char *text, size_t length, void *user);
 static int nvl_break_pending;   /* see nvl_next_fits */
 static int nvl_next_fits(const char *prefix, const char *text);
 static float swap_measure_scale(float scale);   /* returns the previous one */
@@ -814,7 +757,7 @@ static float guide_scale = 0.42f, guide_width = BOTTOM_W;
 static int guide_on_main;
 #define GUIDE_SCALE guide_scale
 /* The lower screen's height: 240, or taller in the Reader layout on a phone. */
-static float lower_h(void)
+float lower_h(void)
 {
 #if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
 	return (float)vn_bottom_height();
@@ -1945,7 +1888,7 @@ static void scan_games_in(const char *base)
 
 /* ---------- backlog ---------- */
 
-static float measure_scale = LOG_SCALE;
+float measure_scale = LOG_SCALE;
 
 static float swap_measure_scale(float scale)
 {
@@ -1954,7 +1897,7 @@ static float swap_measure_scale(float scale)
 	return previous;
 }
 
-static float measure_text(const char *text, size_t length, void *user)
+float measure_text(const char *text, size_t length, void *user)
 {
 	(void)user;
 	if (length == 0) {
@@ -3728,7 +3671,7 @@ static u32 theme_dark_text(void)
 	return UI_ON_ACCENT;
 }
 
-static void rect(float x, float y, float w, float h, u32 color, float z)
+void rect(float x, float y, float w, float h, u32 color, float z)
 {
 	C2D_DrawRectangle(x, y, z, w, h, color, color, color, color);
 }
@@ -3745,7 +3688,7 @@ static u32 lighten(u32 color, int amount)
 }
 
 /* A rectangle with rounded corners (radius r; quarter circles of 4 triangles each). */
-static void round_rect(float x, float y, float w, float h, float r, u32 color, float z)
+void round_rect(float x, float y, float w, float h, float r, u32 color, float z)
 {
 	if (r > w / 2.0f) r = w / 2.0f;
 	if (r > h / 2.0f) r = h / 2.0f;
@@ -3836,10 +3779,8 @@ static void draw_panel(int image, float x, float y, float w, float h, u32 color,
 	}
 }
 
-static void draw_line(const char *text, float x, float y, float scale, u32 color, float z, float max_width);
-
 /* A heading: the line drawn twice, a little apart (the font has one weight: a bold look). */
-static void draw_heading(const char *text, float x, float y, float scale, u32 color, float z, float max_width)
+void draw_heading(const char *text, float x, float y, float scale, u32 color, float z, float max_width)
 {
 	draw_line(text, x, y, scale, color, z, max_width);
 	draw_line(text, x + 0.45f + 0.35f * scale, y, scale, color, z + 0.0001f, max_width);
@@ -3939,7 +3880,7 @@ static void draw_wrapped(const char *text, float x, float y, float width, float 
 }
 
 /* Shrinks the text if needed so it fits on one line. */
-static void draw_line(const char *text, float x, float y, float scale, u32 color, float z, float max_width)
+void draw_line(const char *text, float x, float y, float scale, u32 color, float z, float max_width)
 {
 	if (text[0] == '\0') {
 		return;
@@ -4598,7 +4539,7 @@ typedef struct {
 static HotRow hot_rows[40];
 static int hot_count;
 
-static void hot_add(float x, float y, float w, float h, int *cursor, int index)
+void hot_add(float x, float y, float w, float h, int *cursor, int index)
 {
 	if (hot_count < (int)(sizeof(hot_rows) / sizeof(hot_rows[0])))
 		hot_rows[hot_count++] = (HotRow){x, y, w, h, cursor, index};
@@ -4728,8 +4669,6 @@ static void draw_play_icon(float x, float y, float size)
 	float cx = x + size * 0.54f, cy = y + size * 0.5f, h = size * 0.24f;
 	C2D_DrawTriangle(cx - h * 0.8f, cy - h, mark, cx - h * 0.8f, cy + h, mark, cx + h * 1.0f, cy, mark, Z_BOX + 0.02f);
 }
-
-
 
 static void draw_backlog_touch(void)
 {
@@ -4987,7 +4926,6 @@ static void draw_options(void)
 static int list_first(int cursor, int total);
 static void draw_list_row(float y, const char *label, int selected);
 
-
 static void draw_glossary(void)
 {
 	draw_backdrop(IMG_MENU_BG, 225);
@@ -5116,8 +5054,6 @@ static void draw_gallery(void)
 	draw_line(HINT("A preview   B exit"), 118, 220, 0.38f,
 		C2D_Color32(165, 185, 180, 255), Z_OVERLAY_TEXT, 170);
 }
-
-static void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint);
 
 static void draw_title_menu(void)
 {
@@ -5277,157 +5213,6 @@ static void draw_exit_bottom(C3D_RenderTarget *target)
 #ifdef __ANDROID__
 static void draw_drawer(void);
 #endif
-
-/* ---------- Clay (third_party/clay): the layout of 3DVN's own screens ----------
-   Screens are described as nested boxes; Clay places them for the screen they are on, and
-   clay_draw draws its list of rectangles and texts with round_rect and draw_line (pictures,
-   icons and knobs are drawn afterwards into boxes it left room for). A layout's commands
-   live only until the next Clay_BeginLayout. */
-#include "../third_party/clay/clay.h"
-
-static int clay_ready;
-static void clay_error(Clay_ErrorData error)
-{
-	if (getenv("VN_CLAY_DEBUG")) fprintf(stderr, "clay error %d: %.*s\n", (int)error.errorType, (int)error.errorText.length, error.errorText.chars);
-}
-
-static Clay_Dimensions clay_measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *user)
-{
-	(void)user;
-	char buffer[256];
-	size_t length = text.length < (int32_t)sizeof(buffer) - 1 ? (size_t)text.length : sizeof(buffer) - 1;
-	memcpy(buffer, text.chars, length);
-	buffer[length] = '\0';
-	float previous = measure_scale;
-	measure_scale = (float)config->fontSize / 30.0f;
-	float width = measure_text(buffer, length, NULL);
-	measure_scale = previous;
-	return (Clay_Dimensions){width + (config->fontId == 1 ? 1.0f : 0.0f), (float)config->fontSize};
-}
-
-static void clay_setup(float width, float height)
-{
-	if (!clay_ready) {
-		Clay_SetMaxElementCount(1024);
-		Clay_SetMaxMeasureTextCacheWordCount(2048);
-		uint32_t size = Clay_MinMemorySize();
-		void *memory = malloc(size);
-		if (memory == NULL) return;
-		Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(size, memory), (Clay_Dimensions){width, height},
-			(Clay_ErrorHandler){clay_error, 0});
-		Clay_SetMeasureTextFunction(clay_measure, NULL);
-		clay_ready = 1;
-	}
-	Clay_SetLayoutDimensions((Clay_Dimensions){width, height});
-}
-
-static u32 clay_color(Clay_Color c)
-{
-	return C2D_Color32((u8)c.r, (u8)c.g, (u8)c.b, (u8)c.a);
-}
-
-/* Draws Clay's commands: rectangles as (rounded) boxes, texts as lines; z from z_box / z_text
-   in drawing order. */
-static void clay_draw(Clay_RenderCommandArray commands, float z_box, float z_text)
-{
-	for (int32_t i = 0; i < commands.length; ++i) {
-		Clay_RenderCommand *c = Clay_RenderCommandArray_Get(&commands, i);
-		Clay_BoundingBox b = c->boundingBox;
-		float order = (float)i * 0.00002f;
-		if (c->commandType == CLAY_RENDER_COMMAND_TYPE_RECTANGLE) {
-			Clay_RectangleRenderData *r = &c->renderData.rectangle;
-			if (r->backgroundColor.a <= 0.0f) continue;
-			round_rect(b.x, b.y, b.width, b.height, r->cornerRadius.topLeft, clay_color(r->backgroundColor), z_box + order);
-			if (r->cornerRadius.topLeft > 0.0f && r->cornerRadius.bottomLeft <= 0.0f && b.height > 2.0f * r->cornerRadius.topLeft)
-				rect(b.x, b.y + b.height / 2.0f, b.width, b.height / 2.0f, clay_color(r->backgroundColor), z_box + order);   /* top corners only (a sheet) */
-		} else if (c->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
-			Clay_TextRenderData *t = &c->renderData.text;
-			char buffer[256];
-			size_t length = t->stringContents.length < (int32_t)sizeof(buffer) - 1 ? (size_t)t->stringContents.length : sizeof(buffer) - 1;
-			memcpy(buffer, t->stringContents.chars, length);
-			buffer[length] = '\0';
-			float scale = (float)t->fontSize / 30.0f, y = b.y + (b.height - 30.0f * scale) / 2.0f;
-			if (t->fontId == 1) draw_heading(buffer, b.x, y, scale, clay_color(t->textColor), z_text + order, 0.0f);
-			else draw_line(buffer, b.x, y, scale, clay_color(t->textColor), z_text + order, 0.0f);
-		}
-	}
-}
-
-static Clay_String clay_str(const char *text)
-{
-	return (Clay_String){.isStaticallyAllocated = false, .length = (int32_t)strlen(text), .chars = text};
-}
-
-#define CC(c) ((Clay_Color){(float)(((c) >> 0) & 0xFF), (float)(((c) >> 8) & 0xFF), (float)(((c) >> 16) & 0xFF), (float)(((c) >> 24) & 0xFF)})
-
-/* A question or a short menu on one picture (TV, the PC's window), laid out with Clay: a card
-   over the dimmed scene with a heading, a line of text, the choices as buttons (the cursor's
-   in the accent colour; the mouse answers them, hot_rows) and a hint. */
-static Clay_BoundingBox choice_box[12];   /* the card's buttons as last drawn (taps) */
-static int choice_box_count;
-
-/* The card itself: on one picture's main screen (lower 0: over the dimmed scene, the mouse
-   moves *cursor) or a phone's tall lower page (lower 1: wider, bigger buttons for fingers).
-   shown: the highlighted choice. */
-static void clay_choice_card(int lower, const char *title, const char *text, const char *const *labels, int count,
-	int shown, int *cursor, const char *hint)
-{
-	const float W = lower ? BOTTOM_W : TOP_W, H = lower ? lower_h() : TOP_H;
-	const Clay_Color card = CC(UI_SHEET), item = CC(LIB_CARD), fg = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
-	const int compact = !lower && count > 4;   /* many choices on 240 lines: smaller and closer */
-	const float button_h = lower ? 46.0f : compact ? 20.0f : 26.0f;
-	const float zb = lower ? Z_BOX : Z_OVERLAY, zt = lower ? Z_TEXT : Z_OVERLAY_TEXT;
-	if (lower) rect(0, 0, W, H, LIB_BG, Z_BG + 0.02f);
-	else rect(0, 0, W, H, UI_BG_A(200), Z_OVERLAY - 0.02f);
-	choice_box_count = 0;
-	clay_setup(W, H);
-	if (!clay_ready) return;
-	Clay_BeginLayout();
-	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .padding = {LIB_PAD, LIB_PAD, 0, 0},
-		.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
-		CLAY({.layout = {.sizing = {lower ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIXED(W * 0.62f), CLAY_SIZING_FIT(0)},
-			.padding = {16, 16, compact ? 10 : 16, compact ? 8 : 14}, .childGap = lower ? 10 : compact ? 4 : 7,
-			.layoutDirection = CLAY_TOP_TO_BOTTOM}, .backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS_SHEET)}) {
-			if (title != NULL && title[0]) CLAY_TEXT(clay_str(title), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = lower ? 22 : 18, .fontId = 1}));
-			if (text != NULL && text[0]) CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = lower ? 14 : 12}));
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(lower ? 4 : 2)}}}) {}
-			for (int i = 0; i < count; ++i) {
-				int on = i == shown;
-				CLAY({.id = CLAY_IDI("dchoice", i), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(button_h)},
-					.padding = {14, 14, 0, 0}, .childAlignment = {lower ? CLAY_ALIGN_X_CENTER : CLAY_ALIGN_X_LEFT, CLAY_ALIGN_Y_CENTER}},
-					.backgroundColor = on ? accent : item, .cornerRadius = CLAY_CORNER_RADIUS(button_h / 2.0f)}) {
-					CLAY_TEXT(clay_str(labels[i]), CLAY_TEXT_CONFIG({.textColor = on ? on_accent : fg, .fontSize = lower ? 16 : compact ? 11 : 13,
-						.wrapMode = CLAY_TEXT_WRAP_NONE}));
-				}
-			}
-			if (hint != NULL && hint[0]) CLAY_TEXT(clay_str(hint), CLAY_TEXT_CONFIG({.textColor = notice[0] ? accent : dim, .fontSize = 10}));
-		}
-	}
-	Clay_RenderCommandArray commands = Clay_EndLayout();
-	clay_draw(commands, zb, zt);
-	for (int i = 0; i < count && i < (int)(sizeof(choice_box) / sizeof(choice_box[0])); ++i) {
-		Clay_ElementData data = Clay_GetElementData(CLAY_IDI("dchoice", i));
-		choice_box[i] = data.found ? data.boundingBox : (Clay_BoundingBox){0};
-		choice_box_count = i + 1;
-		if (!lower && cursor != NULL && data.found) hot_add(data.boundingBox.x, data.boundingBox.y, data.boundingBox.width, data.boundingBox.height, cursor, i);
-	}
-}
-
-/* The card on one picture's main screen. */
-static void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint)
-{
-	clay_choice_card(0, title, text, labels, count, *cursor, cursor, hint);
-}
-
-/* Which of the card's buttons a tap is on, or -1. */
-static int choice_hit(const touchPosition *touch)
-{
-	for (int i = 0; i < choice_box_count; ++i) {
-		Clay_BoundingBox b = choice_box[i];
-		if (touch->px >= b.x && touch->py >= b.y && touch->px < b.x + b.width && touch->py < b.y + b.height) return i;
-	}
-	return -1;
-}
 
 static int list_extra_focus;
 /* ---------- the library (game list) ----------
@@ -6417,8 +6202,6 @@ static void draw_slot_list(void)
 static int quit_choices(const char **labels, int *actions);
 static void leave_game(void);
 
-static void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint);
-
 static void draw_quit_confirm(void)
 {
 	if (ui_one_picture()) {   /* one picture: a Clay card over the scene */
@@ -6703,7 +6486,6 @@ static void slot_when(long long at, char *out, size_t size)
 	}
 }
 
-
 static void draw_slot_panel(void)
 {
 	if (ui_tall()) {   /* a phone upright: the Clay layout */
@@ -6756,7 +6538,6 @@ static OptTarget opt_targets[96];
 static int opt_target_count;
 static int opt_dragging, opt_drag_moved;
 static float opt_drag_y, opt_drag_x, opt_drag_start;
-
 
 /* The rows, in focus order (and which card each is in: 0 Reading, 1 Sound, 2 Look, 3 Back). */
 static int opt_rows(OptRow *out)
@@ -7082,7 +6863,6 @@ static void options_clay_input(u32 down, u32 repeat)
 		}
 	}
 }
-
 
 /* ---------- Saves, laid out with Clay ----------
    One description for a phone held upright (the lower screen) and a TV or the PC's window
@@ -12881,7 +12661,6 @@ int main(int argc, char **argv)
 				advance();
 			}
 		}
-
 
 		if (strcmp(notice, last_notice) != 0) {
 			snprintf(last_notice, sizeof(last_notice), "%s", notice);

@@ -4805,7 +4805,7 @@ static void draw_game_menu(void)
 static int option_rows(void);
 static int option_visible(void)
 {
-	int fit = (int)((lower_h() - 36.0f - TALL_LIFT - 8.0f - 34.0f + 5.0f) / 35.0f);   /* as LIST_EXTRA_Y */
+	int fit = (int)((lower_h() - 36.0f - TALL_LIFT - 8.0f - (lower_h() > 240.0f ? 80.0f : 34.0f) + 5.0f) / 35.0f);   /* as LIST_EXTRA_Y */
 	if (fit > option_rows()) fit = option_rows();
 	return fit < 6 ? 6 : fit;
 }
@@ -6272,9 +6272,11 @@ static float menu_header_y(float first_y)
 	return lower_h() > 240.0f && first_y - 36.0f > 6.0f ? first_y - 36.0f : 6.0f;
 }
 
+static float touch_list_top = 34.0f;   /* where a list's first button may start (below a heading) */
+
 static int touch_list_buttons(Button *out, const char *const *labels, int count, const char *extra)
 {
-	const float top = 34.0f, gap = 5.0f;
+	const float top = touch_list_top, gap = 5.0f;
 	float bottom = LIST_EXTRA_Y - 8.0f;
 	/* long menus in two columns, so the buttons stay big enough to tap; a tall screen (Reader)
 	   fits them in one, with room for their text */
@@ -6499,6 +6501,57 @@ static void draw_touch_scrollbar(int first, int visible, int total)
 	rect(BOTTOM_W - 12.0f, top, 3.0f, height, C2D_Color32(255, 255, 255, 40), Z_TEXT);
 	rect(BOTTOM_W - 12.0f, top + height * (float)first / (float)total, 3.0f,
 		height * (float)visible / (float)total, theme_accent(), Z_TEXT + 0.001f);
+}
+
+/* Options on a tall lower screen: a heading, then each row as a card, its name at the left and
+   its value at the right; volumes as a bar with - and + at its ends. Same buttons as the list
+   (touch_list_buttons), so taps work as before. */
+static int option_touch_labels(const char **labels);
+static void draw_option_cards(void)
+{
+	const char *labels[OPTION_ROWS], *names[OPTION_ROWS], *values[OPTION_ROWS];
+	Button buttons[OPTION_ROWS + 1];
+	int count = option_touch_labels(labels);
+	touch_list_top = 80.0f;
+	int total = touch_list_buttons(buttons, labels, count, "Back");
+	touch_list_top = 34.0f;
+	option_texts(names, values);
+	int first = option_first(), cursor = list_extra_focus ? count : panel_cursor - first;
+	float head = buttons[0].y - 64.0f;
+	if (head < 6.0f) head = 6.0f;
+	draw_line("Options", LIB_PAD, head, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+	draw_line(notice[0] != '\0' ? notice : "This game \xc2\xb7 saved as you change them", LIB_PAD, head + 32.0f, 0.4f,
+		notice[0] != '\0' ? theme_accent() : LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+	for (int i = 0; i < count; ++i) {
+		const Button *b = &buttons[i];
+		int row = first + i, selected = i == cursor;
+		round_rect(b->x, b->y, b->w, b->h, 12.0f, lighten(theme_item(), 14), Z_BOX);
+		if (selected) round_rect(b->x - 2.0f, b->y - 2.0f, b->w + 4.0f, b->h + 4.0f, 14.0f, theme_accent(), Z_BOX - 0.002f);
+		float mid = b->y + b->h / 2.0f;
+		draw_line(names[row], b->x + 14.0f, mid - 9.0f, 0.48f, theme_text(), Z_TEXT, b->w * 0.45f);
+		int *volume = volume_field(&display_options, option_id(row));
+		if (volume != NULL) {   /* - [=====     ] + */
+			float bx = b->x + b->w * 0.48f, bw = b->w * 0.52f - 14.0f;
+			draw_line("\xe2\x88\x92", bx, mid - 10.0f, 0.5f, LIB_DIM, Z_TEXT, 0.0f);
+			draw_line("+", bx + bw - 10.0f, mid - 10.0f, 0.5f, LIB_DIM, Z_TEXT, 0.0f);
+			float tx = bx + 18.0f, tw = bw - 36.0f, fill = tw * (float)*volume / 10.0f;
+			round_rect(tx, mid - 2.5f, tw, 5.0f, 2.5f, lighten(theme_item(), 40), Z_BOX + 0.005f);
+			if (fill > 0.0f) round_rect(tx, mid - 2.5f, fill, 5.0f, 2.5f, theme_accent(), Z_BOX + 0.006f);
+			round_rect(tx + fill - 6.0f, mid - 6.0f, 12.0f, 12.0f, 6.0f, theme_text(), Z_BOX + 0.007f);
+		} else {
+			float vs = 0.46f, prev = measure_scale;
+			measure_scale = vs;
+			float vw = measure_text(values[row], strlen(values[row]), NULL);
+			measure_scale = prev;
+			draw_line(values[row], b->x + b->w - 14.0f - vw, mid - 9.0f, vs, theme_accent(), Z_TEXT, 0.0f);
+		}
+	}
+	const Button *back = &buttons[count];
+	int on = cursor == count;
+	round_rect(back->x, back->y, back->w, back->h, 12.0f, on ? theme_accent() : lighten(theme_item(), 8), Z_BOX);
+	draw_centered("Back", back->x, back->y, back->w, back->h, 0.5f, on ? theme_dark_text() : theme_text(), Z_TEXT);
+	(void)total;
+	draw_touch_scrollbar(first, OPTION_VISIBLE, option_rows());
 }
 
 /* Bottom-screen buttons for the Options rows in view (same window as the top screen). */
@@ -9706,6 +9759,10 @@ static void draw_bottom(C3D_RenderTarget *target)
 		draw_guide();
 		return;
 	}
+	if (panel == PANEL_OPTIONS && (mode == MODE_TITLE || mode == MODE_PLAY) && lower_h() > 240.0f) {
+		draw_option_cards();
+		return;
+	}
 	if (panel == PANEL_OPTIONS && (mode == MODE_TITLE || mode == MODE_PLAY)) {
 		const char *labels[OPTION_ROWS];
 		int count = option_touch_labels(labels);
@@ -10253,7 +10310,9 @@ static void handle_panel_input(u32 down, u32 repeat)
 			const char *labels[OPTION_ROWS];
 			Button buttons[OPTION_ROWS + 1];
 			int count = option_touch_labels(labels);
+			if (lower_h() > 240.0f) touch_list_top = 80.0f;   /* as draw_option_cards */
 			int total = touch_list_buttons(buttons, labels, count, "Back");
+			touch_list_top = 34.0f;
 			int rows;
 			touchPosition touch;
 			int tapped = list_touch(down, button_pitch(buttons, count), &rows, &touch);

@@ -1788,6 +1788,8 @@ static int frame_same(void)
 	return same;
 }
 
+static Uint64 frame_last;   /* when the last frame ended, drawn or skipped */
+
 void C3D_FrameEnd(u8 flags)
 {
 	(void)flags;
@@ -1808,10 +1810,10 @@ void C3D_FrameEnd(u8 flags)
 			q->count = 0;
 		}
 		current_target = NULL;
-		static Uint64 idle_last;
 		Uint64 idle_now = SDL_GetTicks64();
-		if (idle_last != 0 && idle_now - idle_last < 16) SDL_Delay((Uint32)(16 - (idle_now - idle_last)));
-		idle_last = SDL_GetTicks64();
+		if (frame_last != 0 && idle_now - frame_last < 16) SDL_Delay((Uint32)(16 - (idle_now - frame_last)));
+		frame_last = SDL_GetTicks64();   /* the next drawn frame's time counts from here, not
+		                                    from the last drawn one (no "slow frame" per skip) */
 		return;
 	}
 	for (int i = 0; i < 2; ++i) {
@@ -1860,7 +1862,7 @@ void C3D_FrameEnd(u8 flags)
 	}
 	current_target = NULL;
 	/* Hold to 60 frames per second when the renderer has no vsync (e.g. off-screen tests). */
-	static Uint64 last;
+	Uint64 last = frame_last;
 	Uint64 now = SDL_GetTicks64();
 #ifdef VN_DEBUG
 	static int slow_logged;
@@ -1875,7 +1877,7 @@ void C3D_FrameEnd(u8 flags)
 	}
 #endif
 	if (last != 0 && now - last < 16) SDL_Delay((Uint32)(16 - (now - last)));
-	last = SDL_GetTicks64();
+	frame_last = SDL_GetTicks64();
 }
 
 /* ---------------------------------------------------------------- input */

@@ -22,7 +22,8 @@ import org.libsdl.app.SDLActivity;
  * Games can also be on a USB drive or SD card (Android TV boxes such as the Shield): in a
  * folder you choose once per drive in Android's folder picker (only that folder is shared with
  * the app), or in Android/data/io.github.davidgith1.threedvn/files/3dvn/games on the drive (no
- * permission needed). The engine lists them with the internal ones (VN_GAMES_DIRS); saves and
+ * permission needed), or, with All files access granted, in 3dvn/games at the drive's root. The
+ * engine lists them with the internal ones (VN_GAMES_DIRS); saves and
  * settings stay in the internal folder.
  */
 public class ThreeDvnActivity extends SDLActivity {
@@ -233,6 +234,18 @@ public class ThreeDvnActivity extends SDLActivity {
             File inApp = new File(appDirs[i], "3dvn/games");
             inApp.mkdirs();   // so it can be found when the drive is plugged into a computer
             if (inApp.isDirectory()) append(dirs, inApp);
+        }
+        // with All files access (optional; TV boxes): each drive's own 3dvn/games at its root,
+        // the folder a computer sees, with no folder picker needed
+        if (Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()) {
+            for (int i = 1; i < appDirs.length; ++i) {
+                if (appDirs[i] == null) continue;
+                String path = appDirs[i].getAbsolutePath();
+                int android = path.indexOf("/Android/");
+                if (android <= 0) continue;
+                File atRoot = new File(path.substring(0, android), "3dvn/games");
+                if (atRoot.isDirectory()) append(dirs, atRoot);
+            }
         }
         for (File appDir : appDirs) {
             File kirikiri = appDir != null ? new File(appDir, "kirikiri") : null;

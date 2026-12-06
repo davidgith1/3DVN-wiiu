@@ -3660,7 +3660,7 @@ static void advance(void)
 
 /* ---------- drawing ---------- */
 
-static const u32 COLOR_ACCENT = 0xFF5BACE0;  /* ABGR of (224,172,91) */
+static const u32 COLOR_ACCENT = 0xFFD9C34F;  /* ABGR of (79,195,217): Ocean slate cyan */
 
 static u32 rgb_color(unsigned rgb, u8 alpha)
 {
@@ -3674,28 +3674,54 @@ static u32 theme_accent(void)
 
 static u32 theme_panel(u8 alpha)
 {
-	return config.has_panel ? rgb_color(config.panel, alpha) : C2D_Color32(24, 40, 46, alpha);
+	return config.has_panel ? rgb_color(config.panel, alpha) : C2D_Color32(15, 26, 34, alpha);
 }
 
 /* Buttons and list rows on the bottom screen. */
 static u32 theme_item(void)
 {
-	return config.has_panel ? rgb_color(config.panel, 255) : C2D_Color32(40, 62, 66, 255);
+	return config.has_panel ? rgb_color(config.panel, 255) : C2D_Color32(30, 47, 58, 255);
 }
 
 static u32 theme_text(void)
 {
-	return config.has_text ? rgb_color(config.text, 255) : C2D_Color32(225, 232, 228, 255);
+	return config.has_text ? rgb_color(config.text, 255) : C2D_Color32(231, 241, 245, 255);
 }
 
 static u32 theme_dark_text(void)
 {
-	return C2D_Color32(10, 16, 18, 255);
+	return C2D_Color32(4, 35, 43, 255);
 }
 
 static void rect(float x, float y, float w, float h, u32 color, float z)
 {
 	C2D_DrawRectangle(x, y, z, w, h, color, color, color, color);
+}
+
+/* A rectangle with rounded corners (radius r; quarter circles of 4 triangles each). */
+static void round_rect(float x, float y, float w, float h, float r, u32 color, float z)
+{
+	if (r > w / 2.0f) r = w / 2.0f;
+	if (r > h / 2.0f) r = h / 2.0f;
+	if (r < 1.0f) {
+		rect(x, y, w, h, color, z);
+		return;
+	}
+	rect(x + r - 0.5f, y, w - 2.0f * r + 1.0f, h, color, z);   /* overlapping a little: no seams */
+	if (h > 2.0f * r) {
+		rect(x, y + r, r, h - 2.0f * r, color, z);
+		rect(x + w - r, y + r, r, h - 2.0f * r, color, z);
+	}
+	static const float cs[5] = {1.0f, 0.92388f, 0.70711f, 0.38268f, 0.0f};
+	const float cx[4] = {x + r, x + w - r, x + w - r, x + r}, cy[4] = {y + r, y + r, y + h - r, y + h - r};
+	const float sx[4] = {-1, 1, 1, -1}, sy[4] = {-1, -1, 1, 1};
+	for (int c = 0; c < 4; ++c) {
+		for (int k = 0; k < 4; ++k) {
+			C2D_DrawTriangle(cx[c], cy[c], color,
+				cx[c] + sx[c] * r * cs[k], cy[c] + sy[c] * r * cs[4 - k], color,
+				cx[c] + sx[c] * r * cs[k + 1], cy[c] + sy[c] * r * cs[3 - k], color, z);
+		}
+	}
 }
 
 static void cam_apply(float *x, float *y, float width, float height, float *scale)
@@ -3743,6 +3769,9 @@ static void draw_bg_layer(const char *name, float alpha, float z)
 
 static Picture *ui_image(int which)
 {
+	/* 3DVN's own buttons and rows look the same in every game (rounded, in the game's colours):
+	   a game's button images are not used for them */
+	if (which == IMG_ITEM || which == IMG_ITEM_SEL) return NULL;
 	return config.images[which][0] != '\0' ? get_picture("ui", config.images[which]) : NULL;
 }
 
@@ -3752,7 +3781,9 @@ static void draw_panel(int image, float x, float y, float w, float h, u32 color,
 	Picture *picture = ui_image(image);
 	if (picture != NULL) {
 		C2D_DrawImageAt(picture->image, x, y, z, NULL, w / (float)picture->width, h / (float)picture->height);
-	} else {
+	} else if (w < TOP_W - 1.0f || h < 200.0f) {   /* buttons, rows, boxes: rounded */
+		round_rect(x, y, w, h, h < 40.0f ? 8.0f : 12.0f, color, z);
+	} else {   /* a whole screen's backdrop */
 		rect(x, y, w, h, color, z);
 	}
 }
@@ -5156,6 +5187,38 @@ static int library_tall(void)
 	return lower_h() > 240.0f;
 }
 
+/* One screen in landscape (TV, PC desktop mode, PSP, Android landscape): the whole library
+   on the main screen, a row of covers under the chosen game, no lower-screen overlay. */
+static int library_wide(void)
+{
+#ifdef VN_SDL
+	return vn_single_screen() && !library_tall();
+#else
+	return 0;
+#endif
+}
+
+#define WIDE_HERO_H 132.0f
+#define WIDE_ROW_Y 158.0f
+#define WIDE_TILE_H 62.0f
+#define WIDE_TILE_W (WIDE_TILE_H * 3.0f / 4.0f)
+#define WIDE_PITCH (WIDE_TILE_W + 8.0f)
+#define WIDE_EXIT_W 52.0f
+#define WIDE_EXIT_H 16.0f
+static int wide_pick = -1;   /* the mouse / a tap: the tile (or -2, Exit) under it */
+
+static int wide_shown(void)
+{
+	return (int)((TOP_W - 2.0f * LIB_PAD + 8.0f) / WIDE_PITCH);
+}
+
+static int wide_first(void)
+{
+	int shown = wide_shown(), first = select_cursor - shown / 2;
+	if (first > game_count - shown) first = game_count - shown;
+	return first < 0 ? 0 : first;
+}
+
 static float library_tile_w(void)
 {
 	return (BOTTOM_W - 2.0f * LIB_PAD - (LIB_COLUMNS - 1) * LIB_GAP) / LIB_COLUMNS;
@@ -5229,6 +5292,7 @@ static void library_picture(int i, float x, float y, float w, float h, float z, 
 	unsigned hash = 0;
 	for (const char *c = game_names[i]; *c; ++c) hash = hash * 31u + (unsigned char)*c;
 	rect(x, y, w, h, tones[hash % 6], z);
+	if (!cover_first) return;   /* the big card: its title is written on it already */
 	char title[64], initials[4] = "";
 	library_title(i, title, sizeof(title));
 	int n = 0;
@@ -5237,8 +5301,11 @@ static void library_picture(int i, float x, float y, float w, float h, float z, 
 			initials[n++] = (char)(*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
 	}
 	initials[n] = '\0';
-	float scale = h > 60.0f ? 0.9f : 0.55f;
-	draw_line(initials, x + w / 2.0f - 9.0f * scale * (float)n, y + h / 2.0f - 15.0f * scale, scale,
+	float scale = h > 60.0f ? 0.9f : 0.55f, previous = measure_scale;
+	measure_scale = scale;
+	float text_w = measure_text(initials, strlen(initials), NULL);
+	measure_scale = previous;
+	draw_line(initials, x + (w - text_w) / 2.0f, y + h / 2.0f - 15.0f * scale, scale,
 		C2D_Color32(236, 237, 239, 200), z + 0.001f, w);
 }
 
@@ -5265,9 +5332,15 @@ static void draw_library_hero(float x, float y, float w, float h, float text_sca
 	}
 }
 
+static void draw_library_wide(void);
+
 /* The main screen while choosing: the chosen game, large. */
 static void draw_library_top(void)
 {
+	if (library_wide()) {
+		draw_library_wide();
+		return;
+	}
 	rect(0, 0, TOP_W, TOP_H, LIB_BG, Z_BG);
 	if (game_count == 0) {
 		draw_line("3DVN", 20, 20, 0.7f, LIB_ACCENT, Z_TEXT, 0.0f);
@@ -5334,9 +5407,98 @@ static void draw_library_bottom(void)
 	draw_line("Exit", LIB_PAD + 16, SELECT_EXIT_Y + 8, 0.5f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT, 0.0f);
 }
 
+/* A frame in the accent colour around a box. */
+static void library_frame(float x, float y, float w, float h, float t, float z)
+{
+	rect(x - t, y - t, w + 2 * t, t, LIB_ACCENT, z);
+	rect(x - t, y + h, w + 2 * t, t, LIB_ACCENT, z);
+	rect(x - t, y, t, h, LIB_ACCENT, z);
+	rect(x + w, y, t, h, LIB_ACCENT, z);
+}
+
+/* The wide library: the chosen game large, a row of covers, Exit. */
+static void draw_library_wide(void)
+{
+	rect(0, 0, TOP_W, TOP_H, LIB_BG, Z_BG);
+	if (game_count == 0) {
+		draw_line("Library", LIB_PAD, 12, 0.7f, LIB_TEXT, Z_TEXT, 0.0f);
+		draw_wrapped("No games yet. Add a folder with games from the menu, or put each game in "
+			"3dvn/games/NAME/.", LIB_PAD, 50, TOP_W - 2 * LIB_PAD, 0.45f, LIB_DIM, Z_TEXT);
+	} else {
+		int i = select_cursor < game_count ? select_cursor : 0;
+		draw_library_hero(0, 0, TOP_W, WIDE_HERO_H, 0.8f);
+		char title[64], label[96], count[32];
+		library_title(i, title, sizeof(title));
+		int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
+		snprintf(label, sizeof(label), "A  %s", resume ? "Continue" : "Play");
+		float pill_w = resume ? 92.0f : 64.0f;   /* on the card, at the right */
+		round_rect(TOP_W - LIB_PAD - pill_w, WIDE_HERO_H - 34.0f, pill_w, 24.0f, 12.0f,
+			list_extra_focus ? LIB_CARD : LIB_ACCENT, Z_TEXT - 0.01f);
+		draw_line(label, TOP_W - LIB_PAD - pill_w + 12.0f, WIDE_HERO_H - 30.0f, 0.45f,
+			list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT, pill_w - 16.0f);
+		draw_line(notice[0] != '\0' ? notice : "Library", LIB_PAD, WIDE_HERO_H + 6.0f, 0.5f, LIB_TEXT, Z_TEXT, TOP_W - 120.0f);
+		snprintf(count, sizeof(count), game_count == 1 ? "1 game" : "%d games", game_count);
+		draw_line(count, TOP_W - LIB_PAD - 50.0f, WIDE_HERO_H + 9.0f, 0.38f, LIB_DIM, Z_TEXT, 50.0f);
+		int first = wide_first(), shown = wide_shown();
+		for (int g = first; g < game_count && g < first + shown; ++g) {
+			float x = LIB_PAD + (float)(g - first) * WIDE_PITCH, y = WIDE_ROW_Y;
+			library_picture(g, x, y, WIDE_TILE_W, WIDE_TILE_H, Z_BOX, 1);
+			if (game_played_at[g] > 0) rect(x, y + WIDE_TILE_H - 2.0f, WIDE_TILE_W, 2.0f, LIB_ACCENT, Z_BOX + 0.01f);
+			if (g == select_cursor && !list_extra_focus) library_frame(x, y, WIDE_TILE_W, WIDE_TILE_H, 2.0f, Z_TEXT);
+			hot_add(x, y, WIDE_TILE_W, WIDE_TILE_H, &wide_pick, g);
+		}
+		if (first > 0) draw_line("<", 3, WIDE_ROW_Y + WIDE_TILE_H / 2.0f - 10.0f, 0.6f, LIB_DIM, Z_TEXT, 0.0f);
+		if (first + shown < game_count)
+			draw_line(">", TOP_W - 10.0f, WIDE_ROW_Y + WIDE_TILE_H / 2.0f - 10.0f, 0.6f, LIB_DIM, Z_TEXT, 0.0f);
+	}
+	float ex = TOP_W - LIB_PAD - WIDE_EXIT_W, ey = TOP_H - WIDE_EXIT_H - 4.0f;
+	round_rect(ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, 8.0f, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
+	draw_line("Exit", ex + 14.0f, ey + 1.0f, 0.36f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT, 0.0f);
+	hot_add(ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, &wide_pick, -2);
+	if (game_count > 0)
+		draw_line("Left / Right  choose      Down  Exit", LIB_PAD, ey + 1.0f, 0.34f, LIB_DIM, Z_TEXT, 0.0f);
+}
+
+/* The wide library's mouse / taps, before the keys are looked at: the tile or Exit under the
+   pointer becomes the selection (a click then chooses it, as A). */
+static u32 library_wide_pointer(u32 down)
+{
+	if (!library_wide()) return down;
+#ifdef __ANDROID__
+	float mx, my;
+	int moved, clicked;
+	if (vn_mouse_top(&mx, &my, &moved, &clicked) && clicked) {
+		for (int i = 0; i < hot_count; ++i) {
+			const HotRow *row = &hot_rows[i];
+			if (mx < row->x || my < row->y || mx >= row->x + row->w || my >= row->y + row->h) continue;
+			*row->cursor = row->index;
+			down |= KEY_A;
+			break;
+		}
+	}
+#endif
+	if (wide_pick != -1) {
+		if (wide_pick == -2) list_extra_focus = 1;
+		else { select_cursor = wide_pick; list_extra_focus = 0; }
+		wide_pick = -1;
+	}
+	return down;
+}
+
+/* Input on the wide library: left / right through the row, down to Exit. */
+static u32 library_wide_input(u32 down)
+{
+	if (list_extra_focus) return down;
+	if ((down & KEY_DRIGHT) && select_cursor + 1 < game_count) ++select_cursor;
+	if ((down & KEY_DLEFT) && select_cursor > 0) --select_cursor;
+	if (down & KEY_DDOWN) list_extra_focus = 1;
+	return down & ~(u32)(KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT);
+}
+
 /* Input on the tall library: the grid (D-pad / taps), the big button. Returns the keys left. */
 static u32 library_input(u32 down)
 {
+	if (library_wide()) return library_wide_input(down);
 	if (game_count == 0 || list_extra_focus) return down;
 	int col = select_cursor % LIB_COLUMNS;
 	if ((down & KEY_DRIGHT) && col < LIB_COLUMNS - 1 && select_cursor + 1 < game_count) ++select_cursor;
@@ -5698,12 +5860,7 @@ static void draw_choice_buttons(void)
 			selected ? theme_accent() : theme_item(), Z_BOX + 0.01f);
 		if (!selected) {
 			/* Light tint and outline so the buttons read as tappable in any theme. */
-			const u32 tint = C2D_Color32(255, 255, 255, 22), edge = C2D_Color32(255, 255, 255, 70);
-			rect(b->x, b->y, b->w, b->h, tint, Z_BOX + 0.015f);
-			rect(b->x, b->y, b->w, 1.0f, edge, Z_BOX + 0.016f);
-			rect(b->x, b->y + b->h - 1.0f, b->w, 1.0f, edge, Z_BOX + 0.016f);
-			rect(b->x, b->y, 1.0f, b->h, edge, Z_BOX + 0.016f);
-			rect(b->x + b->w - 1.0f, b->y, 1.0f, b->h, edge, Z_BOX + 0.016f);
+			round_rect(b->x, b->y, b->w, b->h, b->h < 40.0f ? 8.0f : 12.0f, C2D_Color32(255, 255, 255, 18), Z_BOX + 0.015f);
 		}
 		float scale = fminf(0.5f, b->h / 44.0f);
 		draw_line(b->label, b->x + 10.0f, b->y + (b->h - 30.0f * scale) / 2.0f, scale,
@@ -6087,12 +6244,7 @@ static void draw_touch_buttons(const char *header, const Button *buttons, int to
 		int selected = index == cursor;
 		draw_panel(selected ? IMG_ITEM_SEL : IMG_ITEM, b->x, b->y, b->w, b->h,
 			selected ? theme_accent() : theme_item(), Z_BOX);
-		if (!selected) {
-			const u32 tint = C2D_Color32(255, 255, 255, 22), edge = C2D_Color32(255, 255, 255, 70);
-			rect(b->x, b->y, b->w, b->h, tint, Z_BOX + 0.005f);
-			rect(b->x, b->y, b->w, 1.0f, edge, Z_BOX + 0.006f);
-			rect(b->x, b->y + b->h - 1.0f, b->w, 1.0f, edge, Z_BOX + 0.006f);
-		}
+		if (!selected) round_rect(b->x, b->y, b->w, b->h, b->h < 40.0f ? 8.0f : 12.0f, C2D_Color32(255, 255, 255, 14), Z_BOX + 0.005f);
 		float scale = lower_h() > 240.0f ? fminf(0.66f, b->h / 44.0f) : fminf(0.55f, b->h / 42.0f);
 		draw_line(b->label, b->x + 12.0f, b->y + (b->h - 30.0f * scale) / 2.0f, scale,
 			selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(), Z_TEXT, b->w - 24.0f);
@@ -10412,6 +10564,7 @@ int main(int argc, char **argv)
 			focus_panel = (int)panel;
 		}
 		if (mode == MODE_SELECT) {
+			down = library_wide_pointer(down);
 			if (list_extra_chosen(down)) {
 				start_requested = 1;   /* the Exit button */
 				down &= ~(u32)KEY_A;
@@ -10433,7 +10586,7 @@ int main(int argc, char **argv)
 			if (down & KEY_B) list_extra_focus = 1;
 			if (game_count == 0 && (down & (KEY_DUP | KEY_DDOWN))) list_extra_focus = 1;   /* Exit alone */
 #endif
-			if (game_count > 0 && library_tall()) {
+			if (game_count > 0 && (library_tall() || library_wide())) {
 				down = library_input(down);
 				if (list_extra_focus && (down & KEY_DUP)) {   /* from Exit back to the game it came from */
 					list_extra_focus = 0;
@@ -10548,6 +10701,10 @@ int main(int argc, char **argv)
 			menu_on_main = 1;
 		}
 #endif
+		if (mode == MODE_SELECT && library_wide()) {   /* the whole library is on the main screen */
+			lower_screen_shown = 0;
+			menu_on_main = 1;
+		}
 		vn_desktop_overlay(panel == PANEL_GUIDE && guide_on_main ? 2 : lower_screen_shown ? 1 : menu_on_main ? 3 : 0);
 #endif
 #ifdef __ANDROID__

@@ -11,6 +11,10 @@
     <!-- save sync with the game-sync server on the home network -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- optional, off until granted in the system settings (Android TV: Apps > 3DVN >
+         Permissions, or adb shell appops set ... MANAGE_EXTERNAL_STORAGE allow): lets 3DVN read
+         <drive>/3dvn/games directly, where Android's folder picker is not usable with a remote -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <application
         android:label="@string/app_name"

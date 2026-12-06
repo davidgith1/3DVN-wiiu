@@ -56,6 +56,7 @@ static int entry_count;
 static char *names;      /* storage for all entry names */
 static char root[320];
 static size_t root_len;
+static int in_root(const char *path);
 static int use_overrides;
 
 #define STREAM_BUFFER (64 * 1024)   /* stdio buffer for the archive and each file in it */
@@ -319,7 +320,7 @@ FILE *vn_fopen(const char *path, const char *mode)
 			setvbuf(f, NULL, _IOFBF, STREAM_BUFFER);
 			return f;
 		}
-		if (archive != NULL && !use_overrides && strncmp(path, root, root_len) == 0) {
+		if (archive != NULL && !use_overrides && in_root(path)) {
 			/* Inside an archived game and not in the archive: it does not exist. Skip the
 			   real file system, where a failed open is slow on consoles (the engine probes
 			   names, e.g. .png before .jpg). */
@@ -340,7 +341,7 @@ unsigned char *vn_read_whole(const char *path, size_t *size, int *handled)
 	}
 	Entry *e = find(path);
 	if (e == NULL) {
-		*handled = strncmp(path, root, root_len) == 0;   /* in the archived game: missing */
+		*handled = in_root(path);   /* in the archived game: missing */
 		return NULL;
 	}
 	*handled = 1;
@@ -396,12 +397,19 @@ int pack_peek_member(const char *archive_path, const char *member, char *out, si
 	return result;
 }
 
+/* The path is in the open game's folder (a whole folder name: "games/a" is not in "games/ab",
+   nor is "games/tsukihime.cover.jpg" next to "games/tsukihime"). */
+static int in_root(const char *path)
+{
+	return archive != NULL && strncmp(path, root, root_len) == 0 && (path[root_len] == '/' || path[root_len] == '\0');
+}
+
 int vn_exists(const char *path)
 {
 	struct stat info;
 	/* only the open game's own paths are looked up in its archive; others (saves, other
 	   games' folders) are ordinary files even while an archive is open */
-	int inside = archive != NULL && strncmp(path, root, root_len) == 0 && (path[root_len] == '/' || path[root_len] == '\0');
+	int inside = in_root(path);
 	if ((!inside || use_overrides) && stat(path, &info) == 0) return 1;
 	return inside && find(path) != NULL;
 }

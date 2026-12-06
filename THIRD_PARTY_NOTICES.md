@@ -6,8 +6,9 @@ licenses. No game content is included anywhere in this repository or its release
 
 ## In the engine (all builds)
 
-- **stb_image** and **stb_vorbis** (`source/stb_image.h`, `source/stb_vorbis.h`) by Sean Barrett
-  and contributors: public domain or MIT, at your choice (see the end of each file).
+- **stb_image**, **stb_image_write** and **stb_vorbis** (`source/stb_image.h`,
+  `source/stb_image_write.h`, `source/stb_vorbis.h`) by Sean Barrett and contributors: public
+  domain or MIT, at your choice (see the end of each file).
 
 - **Clay** (`third_party/clay/clay.h`, by Nic Barker, v0.14): the layout library for 3DVN's own
   screens. zlib license (`third_party/clay/LICENSE.md`).

@@ -16,7 +16,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
-#define STBI_ONLY_BMP   /* the library's scene thumbnails (written by 3DVN itself) */
+#define STBI_ONLY_BMP   /* the library's scene thumbnails as older versions wrote them */
 #define STBI_NO_STDIO
 #include "stb_image.h"
 
@@ -36,6 +36,7 @@
 #include "onscripter.h"
 #include "engine_saves.h"
 #include "onscripter_bridge.h"
+#include "thumb.h"
 #ifdef VN_ONSCRIPTER
 #include <sys/time.h>
 #endif
@@ -184,7 +185,7 @@ static int start_requested;    /* acts like START on the next frame */
 static char game_names[MAX_GAMES][64];
 static char game_titles[MAX_GAMES][64];   /* "title" from each game's game.3vc, or empty */
 /* The library: each game's resume save (when it was left, its last line) and a thumbnail of
-   its scene then (SAVES_DIR/<game>_resume.bmp, written with the resume save). */
+   its scene then (SAVES_DIR/<game>_resume.jpg, written with the resume save: source/thumb.c). */
 static long long game_played_at[MAX_GAMES];   /* 0: never played (no resume save) */
 static char game_last_line[MAX_GAMES][72];
 static signed char game_thumb_state[MAX_GAMES];   /* 0 not looked for, 1 loaded, -1 none */
@@ -1674,8 +1675,6 @@ static int onscripter_setting(const char *base, const char *name, const char *ke
 }
 
 /* ---------- the library: resume info and scene thumbnails ---------- */
-#define THUMB_W 480
-#define THUMB_H 270
 #define THUMBS_KEPT 12   /* thumbnails held as textures at once (the 3DS has little memory) */
 
 /* Each game's resume save header: when it was left and its last line (for the library). */
@@ -1753,17 +1752,21 @@ static Picture *library_thumb(int i)
 	if (i < 0 || i >= game_count) return NULL;
 	if (game_thumb_state[i] == 0) {
 		library_make_room(i);
-		char path[200];
-		snprintf(path, sizeof(path), SAVES_DIR "/%s_resume.bmp", game_names[i]);
-		game_thumb[i] = vn_exists(path) ? load_picture(path) : NULL;
+		static const char *extensions[] = {".jpg", ".bmp"};   /* .bmp: written by older versions */
+		game_thumb[i] = NULL;
+		for (int e = 0; e < 2 && game_thumb[i] == NULL; ++e) {
+			char path[200];
+			snprintf(path, sizeof(path), SAVES_DIR "/%s_resume%s", game_names[i], extensions[e]);
+			if (vn_exists(path)) game_thumb[i] = load_picture(path);
+		}
 		game_thumb_state[i] = game_thumb[i] != NULL ? 1 : -1;
 	}
 	return game_thumb[i];
 }
 
-/* With the resume save: a THUMB_W x THUMB_H picture of the scene's background (cropped to
-   16:9), as a plain 24-bit BMP next to the saves, so the library can show every game's last
-   scene without opening its files (packs included). */
+/* With the resume save: a THUMB_W x THUMB_H picture of the scene's background (its middle
+   16:9) as a JPEG next to the saves (source/thumb.c), so the library can show every game's
+   last scene without opening its files (packs included). */
 static void write_resume_thumb(void)
 {
 #ifndef __PSP__
@@ -1780,56 +1783,14 @@ static void write_resume_thumb(void)
 	int w, h, channels;
 	unsigned char *pixels = stbi_load_from_memory(data, (int)size, &w, &h, &channels, 3);
 	free(data);
-	if (pixels == NULL || w < 16 || h < 9) { stbi_image_free(pixels); return; }
-	/* the largest 16:9 part, from the middle */
-	int cw = w, ch = w * 9 / 16;
-	if (ch > h) { ch = h; cw = h * 16 / 9; }
-	int x0 = (w - cw) / 2, y0 = (h - ch) / 2;
-	unsigned char *out = malloc((size_t)THUMB_W * THUMB_H * 3);
-	if (out == NULL) { stbi_image_free(pixels); return; }
-	for (int y = 0; y < THUMB_H; ++y) {   /* box filter: the average of each output pixel's area */
-		int sy0 = y0 + y * ch / THUMB_H, sy1 = y0 + (y + 1) * ch / THUMB_H;
-		if (sy1 <= sy0) sy1 = sy0 + 1;
-		for (int x = 0; x < THUMB_W; ++x) {
-			int sx0 = x0 + x * cw / THUMB_W, sx1 = x0 + (x + 1) * cw / THUMB_W;
-			if (sx1 <= sx0) sx1 = sx0 + 1;
-			unsigned sum[3] = {0, 0, 0}, n = 0;
-			for (int sy = sy0; sy < sy1; sy += 1 + (sy1 - sy0) / 4)
-				for (int sx = sx0; sx < sx1; sx += 1 + (sx1 - sx0) / 4) {
-					const unsigned char *p = pixels + ((size_t)sy * w + sx) * 3;
-					sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2]; ++n;
-				}
-			unsigned char *o = out + ((size_t)y * THUMB_W + x) * 3;
-			o[0] = (unsigned char)(sum[0] / n); o[1] = (unsigned char)(sum[1] / n); o[2] = (unsigned char)(sum[2] / n);
-		}
+	if (pixels == NULL) return;
+	char path[200];
+	snprintf(path, sizeof(path), SAVES_DIR "/%s_resume.jpg", game_name);
+	if (thumb_write(path, pixels, w, h)) {
+		snprintf(path, sizeof(path), SAVES_DIR "/%s_resume.bmp", game_name);   /* the older versions' */
+		remove(path);
 	}
 	stbi_image_free(pixels);
-	char path[200], temp[210];
-	snprintf(path, sizeof(path), SAVES_DIR "/%s_resume.bmp", game_name);
-	snprintf(temp, sizeof(temp), "%s.tmp", path);
-	FILE *file = fopen(temp, "wb");
-	if (file != NULL) {
-		const unsigned row = THUMB_W * 3, image = row * THUMB_H, total = 54 + image;   /* rows of 576: 4-byte aligned */
-		unsigned char head[54] = {'B', 'M'};
-		head[2] = total & 255; head[3] = total >> 8 & 255; head[4] = total >> 16 & 255;
-		head[10] = 54; head[14] = 40;
-		head[18] = THUMB_W & 255; head[19] = THUMB_W >> 8; head[22] = THUMB_H & 255; head[23] = THUMB_H >> 8;
-		head[26] = 1; head[28] = 24;
-		head[34] = image & 255; head[35] = image >> 8 & 255; head[36] = image >> 16 & 255;
-		int ok = fwrite(head, 1, sizeof(head), file) == sizeof(head);
-		unsigned char line[THUMB_W * 3];
-		for (int y = THUMB_H - 1; ok && y >= 0; --y) {   /* bottom-up, BGR */
-			for (int x = 0; x < THUMB_W; ++x) {
-				const unsigned char *o = out + ((size_t)y * THUMB_W + x) * 3;
-				line[x * 3] = o[2]; line[x * 3 + 1] = o[1]; line[x * 3 + 2] = o[0];
-			}
-			ok = fwrite(line, 1, sizeof(line), file) == sizeof(line);
-		}
-		ok = fclose(file) == 0 && ok;
-		if (ok) { remove(path); ok = rename(temp, path) == 0; }
-		if (!ok) remove(temp);
-	}
-	free(out);
 #endif
 }
 

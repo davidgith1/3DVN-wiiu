@@ -509,7 +509,7 @@ static void draw_library_clay(int wide)
 		float pill_w = resume ? 92.0f : 64.0f, px = hero.x + hero.width - LIB_PAD - pill_w;
 		float py = hero.y + hero.height - 34.0f;
 		round_rect(px, py, pill_w, 24.0f, 12.0f, list_extra_focus ? lighten(LIB_CARD, 22) : LIB_ACCENT, Z_TEXT - 0.01f);
-		draw_centered(resume ? "A  Continue" : "A  Play", px, py, pill_w, 24.0f, 0.45f, list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
+		draw_centered(resume ? HINT("A  Continue") : HINT("A  Play"), px, py, pill_w, 24.0f, 0.45f, list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
 		play = (Clay_BoundingBox){px, py, pill_w, 24.0f};
 	}
 	ui_target(play, LIB_PLAY, NULL, UI_TAP | (wide ? UI_POINT : 0));

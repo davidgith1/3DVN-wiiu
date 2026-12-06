@@ -106,6 +106,10 @@ const char *vn_psp_confirm_button(void)
 	return psp_enter_cross ? "\xC3\x97" : "\xE2\x97\x8B";
 }
 
+#ifdef VN_DEBUG
+static void save_screenshot(const char *name);
+#endif
+
 /* A yes/no question in the PSP's own message dialog (the system draws it, in the system's
    language and with its confirm button), over the picture that is on screen. 1 yes, 0 no,
    -1 if the dialog could not be shown. Blocks until it is answered. */
@@ -154,7 +158,16 @@ int vn_psp_ask(const char *message)
 	}
 	unsigned char *draw = shown_abs == buffer0 ? buffer1 : buffer0;
 	int swaps = 0, done = 0;
+#ifdef VN_DEBUG
+	static int asked;
+	char shot[32];
+	snprintf(shot, sizeof(shot), "dialog-%d", ++asked);
+	vn_log("psp dialog %d shown", asked);   /* a test can answer it (and see it in shots/) */
+#endif
 	while (!done || (swaps & 1)) {
+#ifdef VN_DEBUG
+		if (swaps == 60) save_screenshot(shot);
+#endif
 		sceGuStart(GU_DIRECT, list);
 		sceGuCopyImage(gu_psm, 0, 0, 480, 272, width, saved, 0, 0, width,
 			(void *)((uintptr_t)draw & 0x0fffffffu));
@@ -1596,11 +1609,49 @@ static TextCache *render_text(int output, C2D_Font font, const char *str, int pi
 	return slot;
 }
 
+/* Sorted as pointers: moving the commands themselves (~2000 for the quick menu, 80-100 bytes
+   each) took 6 ms a frame on the PSP. */
 static int cmd_order(const void *a, const void *b)
 {
-	const DrawCmd *x = a, *y = b;
+	const DrawCmd *x = *(DrawCmd *const *)a, *y = *(DrawCmd *const *)b;
 	if (x->z != y->z) return x->z < y->z ? -1 : 1;
 	return x->seq < y->seq ? -1 : x->seq > y->seq;
+}
+
+/* Untextured triangles in a row (the rounded boxes: about a hundred each) go to the renderer
+   as one SDL_RenderGeometry call instead of one call each: on the PSP each call is a GPU
+   command list of its own and cost more than the triangles (the library and the quick menu
+   took 80-100 ms a frame). */
+static SDL_Vertex *batch;
+static int batch_count, batch_capacity;
+
+static void batch_flush(SDL_Renderer *r)
+{
+	if (batch_count > 0) SDL_RenderGeometry(r, NULL, batch, batch_count, NULL, 0);
+	batch_count = 0;
+}
+
+static void batch_add(SDL_Renderer *r, float x, float y, u32 k)
+{
+	if (batch_count == batch_capacity) {
+		int capacity = batch_capacity ? batch_capacity * 2 : 768;
+		SDL_Vertex *grown = realloc(batch, (size_t)capacity * sizeof(SDL_Vertex));
+		if (grown == NULL) {
+			batch_flush(r);
+			if (batch_capacity == 0) return;
+		} else {
+			batch = grown;
+			batch_capacity = capacity;
+		}
+	}
+	SDL_Vertex *v = &batch[batch_count++];
+	v->position.x = x;
+	v->position.y = y;
+	v->color.r = k & 255;
+	v->color.g = k >> 8 & 255;
+	v->color.b = k >> 16 & 255;
+	v->color.a = k >> 24 & 255;
+	v->tex_coord.x = v->tex_coord.y = 0.0f;
 }
 
 static void replay(C3D_RenderTarget *t)
@@ -1612,37 +1663,45 @@ static void replay(C3D_RenderTarget *t)
 	u32 c = t->clear;
 	SDL_SetRenderDrawColor(r, c & 255, c >> 8 & 255, c >> 16 & 255, c >> 24 & 255);
 	SDL_RenderClear(r);
-	qsort(q->items, (size_t)q->count, sizeof(DrawCmd), cmd_order);
+	static DrawCmd **order;
+	static int order_capacity;
+	if (q->count > order_capacity) {
+		DrawCmd **grown = realloc(order, (size_t)q->count * sizeof(*order));
+		if (grown == NULL) {
+			for (int i = 0; i < q->count; ++i) free(q->items[i].text);
+			q->count = 0;
+			return;
+		}
+		order = grown;
+		order_capacity = q->count;
+	}
+	for (int i = 0; i < q->count; ++i) order[i] = &q->items[i];
+	qsort(order, (size_t)q->count, sizeof(*order), cmd_order);
 	for (int i = 0; i < q->count; ++i) {
-		DrawCmd *cmd = &q->items[i];
+		DrawCmd *cmd = order[i];
+#ifdef __PSP__
+		/* rectangles join the triangles' batch: SDL's PSP renderer turns texturing back on
+		   after untextured geometry without noting it, so a filled rectangle after triangles
+		   was drawn with the last texture's corner (black: the quick menu's tiles, buttons) */
+		if (cmd->type == CMD_RECT) {
+			float x0 = cmd->x * s, y0 = cmd->y * s, x1 = (cmd->x + cmd->w) * s, y1 = (cmd->y + cmd->h) * s;
+			batch_add(r, x0, y0, cmd->color); batch_add(r, x1, y0, cmd->color); batch_add(r, x1, y1, cmd->color);
+			batch_add(r, x0, y0, cmd->color); batch_add(r, x1, y1, cmd->color); batch_add(r, x0, y1, cmd->color);
+			continue;
+		}
+#endif
+		if (cmd->type == CMD_TRIANGLE) {
+			batch_add(r, cmd->x * s, cmd->y * s, cmd->color);
+			batch_add(r, cmd->w * s, cmd->h * s, cmd->color1);
+			batch_add(r, cmd->src_x * s, cmd->src_y * s, cmd->color2);
+			continue;
+		}
+		batch_flush(r);
 		if (cmd->type == CMD_RECT) {
 			u32 k = cmd->color;
 			SDL_SetRenderDrawColor(r, k & 255, k >> 8 & 255, k >> 16 & 255, k >> 24 & 255);
 			SDL_FRect rect = {cmd->x * s, cmd->y * s, cmd->w * s, cmd->h * s};
 			SDL_RenderFillRectF(r, &rect);
-		} else if (cmd->type == CMD_TRIANGLE) {
-			/* a run of triangles (a rounded box is about a hundred) in one call: one draw for
-			   the run, not one each (on the Wii U each was a draw of its own) */
-			static SDL_Vertex *corners;
-			static int corners_size;
-			int run = 1;
-			while (i + run < q->count && q->items[i + run].type == CMD_TRIANGLE) ++run;
-			if (run * 3 > corners_size) {
-				SDL_Vertex *bigger = realloc(corners, sizeof(*corners) * (size_t)run * 3);
-				if (bigger == NULL) continue;
-				corners = bigger;
-				corners_size = run * 3;
-			}
-			for (int j = 0; j < run; ++j) {
-				const DrawCmd *tri = &q->items[i + j];
-				u32 k0 = tri->color, k1 = tri->color1, k2 = tri->color2;
-				SDL_Vertex *v = corners + j * 3;
-				v[0] = (SDL_Vertex){{tri->x * s, tri->y * s}, {k0 & 255, k0 >> 8 & 255, k0 >> 16 & 255, k0 >> 24 & 255}, {0, 0}};
-				v[1] = (SDL_Vertex){{tri->w * s, tri->h * s}, {k1 & 255, k1 >> 8 & 255, k1 >> 16 & 255, k1 >> 24 & 255}, {0, 0}};
-				v[2] = (SDL_Vertex){{tri->src_x * s, tri->src_y * s}, {k2 & 255, k2 >> 8 & 255, k2 >> 16 & 255, k2 >> 24 & 255}, {0, 0}};
-			}
-			SDL_RenderGeometry(r, NULL, corners, run * 3, NULL, 0);
-			i += run - 1;
 		} else if (cmd->type == CMD_IMAGE) {
 			SDL_Texture *texture = texture_for(cmd->tex, t->output);
 			if (texture == NULL) continue;
@@ -1730,6 +1789,7 @@ static void replay(C3D_RenderTarget *t)
 			free(cmd->text);
 		}
 	}
+	batch_flush(r);
 	q->count = 0;
 }
 
@@ -1812,11 +1872,20 @@ void vn_log(const char *format, ...)
 }
 
 /* FNV-1a over a frame's description: what is drawn (each command, texts by content), the
-   pictures' change counter and the layout of the screens and windows. */
-static uint64_t frame_hash_bytes(uint64_t h, const void *data, size_t size)
+   pictures' change counter and the layout of the screens and windows. A word at a time with a
+   32-bit multiply: byte by byte with a 64-bit one took ~15 ms a frame on the PSP (a 32-bit
+   CPU) for the quick menu's few thousand triangles, more than drawing them. Each step is
+   invertible, so a frame that differs in one word always hashes differently. */
+static uint32_t frame_hash_bytes(uint32_t h, const void *data, size_t size)
 {
 	const unsigned char *p = data;
-	for (size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+	size_t i = 0;
+	for (; i + 4 <= size; i += 4) {
+		uint32_t word;
+		memcpy(&word, p + i, 4);
+		h = (h ^ word) * 16777619u;
+	}
+	for (; i < size; ++i) h = (h ^ p[i]) * 16777619u;
 	return h;
 }
 
@@ -1825,9 +1894,9 @@ static int redraw_needed;   /* the screens may not show the last frame drawn any
 /* Whether this frame would look exactly like the last one drawn (and so need not be). */
 static int frame_same(void)
 {
-	static uint64_t last_hash;
+	static uint32_t last_hash;
 	static int frames_since_drawn;
-	uint64_t h = 0xcbf29ce484222325ull;
+	uint32_t h = 2166136261u;
 	for (int i = 0; i < 2; ++i) {
 		const DrawQueue *q = &queues[i];
 		h = frame_hash_bytes(h, &q->count, sizeof(q->count));
@@ -1867,12 +1936,60 @@ static int frame_same(void)
 }
 
 static void audio_idle_check(void);
-static Uint64 frame_last;   /* when the last frame ended, drawn or skipped */
+/* When the last frame ended, drawn or not: the 60 per second pace and the slow-frame check
+   count from it (counting from the last drawn frame made every second of an unchanged screen,
+   drawn once a second, look like one slow frame). */
+static Uint64 frame_last, frame_resumed;   /* frame_resumed: performance counter, after the pause */
+
+#ifdef VN_DEBUG
+/* Frame timing for boot.log, every 2 s while something is drawn: frames, frames drawn, and the
+   time per frame making the picture (game, layout, queue) and drawing it (replay, present).
+   drawn: 1 drawn, 0 unchanged (skipped), -1 drawn with a screenshot (left out: saving is slow). */
+static void frame_stats(int drawn, Uint64 start)
+{
+	static Uint64 window_start;
+	static unsigned loops, draws, work_max, draw_max, logged;
+	static Uint64 work_sum, draw_sum, skip_sum;
+	Uint64 freq = SDL_GetPerformanceFrequency(), end = SDL_GetPerformanceCounter();
+	unsigned work = frame_resumed != 0 ? (unsigned)((start - frame_resumed) * 1000000 / freq) : 0;
+	unsigned draw = (unsigned)((end - start) * 1000000 / freq);
+	if (window_start == 0) window_start = end;
+	++loops;
+	work_sum += work;
+	if (work > work_max && drawn >= 0) work_max = work;
+	if (drawn < 0) work_sum -= work;   /* a screenshot's frame (saving it is slow): not counted */
+	if (drawn == 0) skip_sum += draw;
+	if (drawn > 0) {
+		++draws;
+		draw_sum += draw;
+		if (draw > draw_max) draw_max = draw;
+	}
+	if ((end - window_start) * 1000 / freq < 2000) return;
+#ifdef __PSP__
+	const unsigned log_limit = 400;
+#else
+	const unsigned log_limit = 2000;
+#endif
+	if (draws > 1 && logged < log_limit) {
+		++logged;
+		boot_log("%u ms: fps %u/%u drawn; make %u/%u us, draw %u/%u us (avg/max), unchanged %u us (%s)",
+			(unsigned)SDL_GetTicks(), loops / 2, draws / 2, (unsigned)(work_sum / loops), work_max,
+			(unsigned)(draw_sum / draws), draw_max, loops > draws ? (unsigned)(skip_sum / (loops - draws)) : 0u, frame_note);
+	}
+	window_start = end;
+	loops = draws = work_max = draw_max = 0;
+	work_sum = draw_sum = skip_sum = 0;
+}
+#else
+#define frame_stats(drawn, start) ((void)0)
+#endif
 
 void C3D_FrameEnd(u8 flags)
 {
 	(void)flags;
 	audio_idle_check();
+	Uint64 frame_start = SDL_GetPerformanceCounter();
+	(void)frame_start;
 #if !defined(__WIIU__) && !defined(__PSP__)
 	/* every frame: turned back sideways, the lower screen must be 240 tall again (otherwise the
 	   menus over the scene showed the tall portrait screen squeezed) */
@@ -1890,10 +2007,11 @@ void C3D_FrameEnd(u8 flags)
 			q->count = 0;
 		}
 		current_target = NULL;
+		frame_stats(0, frame_start);
 		Uint64 idle_now = SDL_GetTicks64();
 		if (frame_last != 0 && idle_now - frame_last < 16) SDL_Delay((Uint32)(16 - (idle_now - frame_last)));
-		frame_last = SDL_GetTicks64();   /* the next drawn frame's time counts from here, not
-		                                    from the last drawn one (no "slow frame" per skip) */
+		frame_last = SDL_GetTicks64();   /* the slow-frame check below counts from here too */
+		frame_resumed = SDL_GetPerformanceCounter();
 		return;
 	}
 	for (int i = 0; i < 2; ++i) {
@@ -1940,13 +2058,14 @@ void C3D_FrameEnd(u8 flags)
 		shot_marker(o);
 #endif
 	}
+	int shot = pending_shot != NULL;
 #ifdef __WIIU__
 	for (int o = 0; o < output_count; ++o) {
 		SDL_RenderPresent(outputs[o].renderer);
 	}
 	if (pending_shot != NULL) wiiu_shot_part();
 #else
-	if (pending_shot != NULL) {
+	if (shot) {
 		save_screenshot(pending_shot);
 		pending_shot = NULL;
 	}
@@ -1955,9 +2074,10 @@ void C3D_FrameEnd(u8 flags)
 	}
 #endif
 	current_target = NULL;
+	frame_stats(shot ? -1 : 1, frame_start);
 	/* Hold to 60 frames per second when the renderer has no vsync (e.g. off-screen tests). */
-	Uint64 last = frame_last;
 	Uint64 now = SDL_GetTicks64();
+	Uint64 last = frame_last;
 #ifdef VN_DEBUG
 	static int slow_logged;
 #ifdef __PSP__
@@ -1965,13 +2085,14 @@ void C3D_FrameEnd(u8 flags)
 #else
 	const int slow_log_limit = 300;
 #endif
-	if (last != 0 && now - last > 50 && slow_logged < slow_log_limit) {   /* diagnosing hitches on console */
+	if (last != 0 && now - last > 50 && !shot && slow_logged < slow_log_limit) {   /* diagnosing hitches on console */
 		++slow_logged;
 		boot_log("%u ms: slow frame %u ms (%s)", (unsigned)now, (unsigned)(now - last), frame_note);
 	}
 #endif
 	if (last != 0 && now - last < 16) SDL_Delay((Uint32)(16 - (now - last)));
 	frame_last = SDL_GetTicks64();
+	frame_resumed = SDL_GetPerformanceCounter();
 }
 
 /* ---------------------------------------------------------------- input */

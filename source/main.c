@@ -5160,6 +5160,40 @@ static float phone_text_width(const char *text, float scale)
 	return width;
 }
 
+/* Where the phone is drawn across the scene (x0..x1, scene units), as draw_phone_at places it
+   in use: a phone upright shows only this part, larger (Reader). */
+static void phone_extent(float *x0, float *x1)
+{
+	const int *n = config.num;
+	Picture *skin = config.images[IMG_PHONE][0] != '\0' && n[NUM_PHONE_SCREEN_W] > 0 && n[NUM_PHONE_SCREEN_H] > 0
+		? get_picture("ui", config.images[IMG_PHONE]) : NULL;
+	if (skin != NULL) {
+		float k = (float)n[NUM_PHONE_SIZE] / (float)n[NUM_PHONE_SCREEN_H];
+		float centre = n[NUM_PHONE_X] > 0 ? (float)SCENE_X + (float)n[NUM_PHONE_X] : TOP_W / 2.0f;
+		*x0 = centre - ((float)n[NUM_PHONE_SCREEN_X] + (float)n[NUM_PHONE_SCREEN_W] / 2.0f) * k;
+		*x1 = *x0 + (float)skin->width * k;
+	} else {
+		*x0 = (TOP_W - 172.0f) / 2.0f;
+		*x1 = *x0 + 172.0f;
+	}
+	*x0 = fmaxf(*x0 - 4.0f, 0.0f);
+	*x1 = fminf(*x1 + 4.0f, TOP_W);
+}
+
+/* Hints on the phone's own screen: a controller's buttons; none in Reader (a phone upright),
+   where the page below has touch buttons and says what to tap */
+#define PHONE_HINT(text) (reader_active() ? "" : HINT(text))
+
+/* The mail being read can be answered: reply words, not answered yet */
+static int phone_can_reply(void)
+{
+	static char body[PHONE_BODY_MAX], plain[PHONE_BODY_MAX];
+	char words[PHONE_MAX_WORDS][GS_NAME_LEN];
+	phone_body(phone_reading, body, sizeof(body));
+	int word_count = phone_parse_body(body, plain, sizeof(plain), words);
+	return phone_field(phone_reading, 'v')[0] != '\0' && word_count > 0 && phone_field(phone_reading, 'a')[0] == '\0';
+}
+
 static void draw_phone_at(int blank);
 static void draw_phone(void)
 {
@@ -5434,7 +5468,7 @@ static void draw_phone_at(int blank)
 				hot_add(cx - size / 2, cy - size / 2, size, size, &phone_menu_cursor, i);
 			}
 		}
-		draw_line(HINT("A open   B close"), sx + 6, sy + sh - 13, 0.33f, dim, tz, sw - 12);
+		draw_line(PHONE_HINT("A open   B close"), sx + 6, sy + sh - 13, 0.33f, dim, tz, sw - 12);
 		return;
 	}
 
@@ -5450,7 +5484,7 @@ static void draw_phone_at(int blank)
 			float left = phone_ring_left / phone_ring_total;
 			rect(sx + 10, sy + 108, (sw - 20) * (left > 0 ? left : 0), 3, accent, tz);
 		}
-		const char *labels[2] = {HINT("A Answer"), HINT("B Ignore")};
+		const char *labels[2] = {reader_active() ? "Answer" : HINT("A Answer"), reader_active() ? "Ignore" : HINT("B Ignore")};
 		const u32 colors[2] = {C2D_Color32(40, 150, 80, 255), C2D_Color32(170, 50, 50, 255)};
 		for (int i = 0; i < 2; ++i) {
 			float bx = sx + 6 + (float)i * (sw / 2), bw = sw / 2 - 12, by = sy + sh - 44;
@@ -5471,7 +5505,7 @@ static void draw_phone_at(int blank)
 			draw_wrapped(phone_dmail[i], sx + 7, row_y, sw - 14, 0.36f, i == phone_choice ? text : dim, tz);
 			hot_add(sx + 3, row_y - 2, sw - 6, 28, &phone_choice, i);
 		}
-		draw_line(HINT("A send   B don't send"), sx + 6, sy + sh - 14, 0.34f, dim, tz, sw - 12);
+		draw_line(PHONE_HINT("A send   B don't send"), sx + 6, sy + sh - 14, 0.34f, dim, tz, sw - 12);
 		return;
 	}
 
@@ -5599,7 +5633,7 @@ static void draw_phone_at(int blank)
 				hot_add(cx, cy, cw, 13, &phone_word, i);
 				cx += cw + 4;
 			}
-			if (!word_chip) draw_line(HINT("Left/Right word  A reply"), sx + 5, sy + sh - 13, 0.31f, dim, tz,
+			if (!word_chip) draw_line(PHONE_HINT("Left/Right word  A reply"), sx + 5, sy + sh - 13, 0.31f, dim, tz,
 				sw - 10);
 		} else {
 			if (sent[0] != '\0') {
@@ -5607,7 +5641,7 @@ static void draw_phone_at(int blank)
 				snprintf(line, sizeof(line), "Replied: %s", sent);
 				draw_line(line, sx + 5, base + 1, 0.34f, unread, tz, sw - 10);
 			}
-			draw_line(HINT("B back"), sx + 5, sy + sh - 13, 0.31f, dim, tz, sw - 10);
+			draw_line(PHONE_HINT("B back"), sx + 5, sy + sh - 13, 0.31f, dim, tz, sw - 10);
 		}
 		return;
 	}
@@ -5653,7 +5687,7 @@ static void draw_phone_at(int blank)
 		hot_add(sx + 2, row_y - 1, sw - 4, 31, &phone_cursor, index);
 		row_y += 33;
 	}
-	draw_line(HINT("A read   B close"), sx + 6, sy + sh - 13, 0.33f, dim, tz, sw - 12);
+	draw_line(PHONE_HINT("A read   B close"), sx + 6, sy + sh - 13, 0.33f, dim, tz, sw - 12);
 }
 
 /* A notice when mail arrives, and the unread count while playing. */
@@ -6027,6 +6061,14 @@ static const Button strip_buttons[] = {
 
 /* The strip's buttons and what each does (0 Menu, 1 Log, 2 Hide, 3 Quit, 4 Auto, 5 Skip). */
 #define SKIP_ACTION 8   /* 5 is Guide: an index into the panels a strip button opens */
+#define PHONE_ACTION 9   /* Reader: the player looks at the phone (as D-pad right) */
+static int phone_page_buttons(Button *out, int *actions);
+static int phone_mail_count(void);
+/* the player may open the phone: once a mail came, or any time in a game with its own phone */
+static int phone_available(void)
+{
+	return phone_mail_count() > 0 || config.images[IMG_PHONE][0] != '\0';
+}
 static int reader_skip;   /* Reader: fast-forward on until a choice or this is tapped again */
 static int strip_set(Button *out, int *actions)
 {
@@ -6037,11 +6079,12 @@ static int strip_set(Button *out, int *actions)
 		}
 		return COUNT_OF(strip_buttons);
 	}
-	static const char *labels[] = {">> Skip", "Auto", "Log", "Guide", "Menu"};
-	static const int does[] = {SKIP_ACTION, AUTO_BUTTON, 1, 5, 0};
+	static const char *labels[] = {">> Skip", "Auto", "Log", "Guide", "Phone", "Menu"};
+	static const int does[] = {SKIP_ACTION, AUTO_BUTTON, 1, 5, PHONE_ACTION, 0};
 	int count = 0;
-	for (int i = 0; i < 5; ++i) {
+	for (int i = 0; i < 6; ++i) {
 		if (does[i] == 5 && guide_file[0] == '\0') continue;   /* a game without a guide */
+		if (does[i] == PHONE_ACTION && !phone_available()) continue;   /* no phone (yet) */
 		out[count] = (Button){0, 0, 0, 0, labels[i]};
 		actions[count++] = does[i];
 	}
@@ -9818,6 +9861,21 @@ static void draw_bottom(C3D_RenderTarget *target)
 		draw_line(video.skippable ? "A or touch: skip" : "Please wait", 14, 40, 0.45f, dim, Z_TEXT, 0.0f);
 		return;
 	}
+	if (waiting == PLAY_PHONE && reader_active()) {
+		Button buttons[6];
+		int actions[6];
+		int count = phone_page_buttons(buttons, actions);
+		for (int i = 0; i < count; ++i) {
+			draw_panel(IMG_ITEM, buttons[i].x, buttons[i].y, buttons[i].w, buttons[i].h, theme_item(), Z_TEXT - 0.01f);
+			float lw = phone_text_width(buttons[i].label, 0.5f);
+			draw_line(buttons[i].label, buttons[i].x + (buttons[i].w - fminf(lw, buttons[i].w - 8.0f)) / 2.0f,
+				buttons[i].y + buttons[i].h / 2.0f - 9.0f, 0.5f, theme_text(), Z_TEXT, buttons[i].w - 8.0f);
+		}
+		draw_line(phone_mode == PHONE_READ ? (phone_can_reply() ? "Tap a highlighted word to reply" : "")
+			: phone_mode == PHONE_LIST ? "Tap a mail to read it" : phone_mode == PHONE_MENU ? "Tap an icon"
+			: "", 14, 66, 0.42f, C2D_Color32(140, 156, 165, 255), Z_TEXT, BOTTOM_W - 28);
+		return;
+	}
 	if (waiting == PLAY_PHONE) {
 		draw_line("Phone", 14, 6, 0.55f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
 		draw_line(phone_mode == PHONE_CALL ? HINT("A answer   B ignore")
@@ -10588,6 +10646,45 @@ static void phone_input(u32 down, float dt)
 	}
 }
 
+/* The player looks at the phone (D-pad right, P, the Reader strip's Phone): its menu first
+   when the game has one. */
+static void player_open_phone(void)
+{
+	phone_via_menu = config.images[IMG_PHONE_MENU][0] && ui_image(IMG_PHONE_MENU) != NULL;
+	phone_open(phone_via_menu ? PHONE_MENU : PHONE_LIST, 0);
+}
+
+/* Reader (a phone upright), the phone in use: touch buttons on the page below it instead of a
+   controller's. Actions: 0 back (B), 1 close, 2 up, 3 down, 4 yes (A), 5 no (B). */
+static int phone_page_buttons(Button *out, int *actions)
+{
+	int count = 0;
+	if (phone_mode == PHONE_CALL) {
+		out[count] = (Button){0, 0, 0, 0, "Answer"}; actions[count++] = 4;
+		out[count] = (Button){0, 0, 0, 0, "Ignore"}; actions[count++] = 5;
+	} else if (phone_mode == PHONE_DMAIL) {
+		out[count] = (Button){0, 0, 0, 0, "Send"}; actions[count++] = 4;
+		out[count] = (Button){0, 0, 0, 0, "Don't send"}; actions[count++] = 5;
+	} else {
+		if (phone_mode == PHONE_READ) {
+			out[count] = (Button){0, 0, 0, 0, "Up"}; actions[count++] = 2;
+			out[count] = (Button){0, 0, 0, 0, "Down"}; actions[count++] = 3;
+		}
+		if (phone_mode != PHONE_MENU) {
+			out[count] = (Button){0, 0, 0, 0, "Back"}; actions[count++] = 0;
+		}
+		out[count] = (Button){0, 0, 0, 0, "Close"}; actions[count++] = 1;
+	}
+	const float y = 14.0f, w = (BOTTOM_W - 4.0f) / (float)count;
+	for (int i = 0; i < count; ++i) {
+		out[i].x = 4.0f + (float)i * w;
+		out[i].y = y;
+		out[i].w = w - 4.0f;
+		out[i].h = 40.0f;
+	}
+	return count;
+}
+
 static void handle_play_input(u32 down, u32 held, float dt)
 {
 	phone_clock += dt;
@@ -10600,6 +10697,25 @@ static void handle_play_input(u32 down, u32 held, float dt)
 	if (phone_toast_left > 0.0f) phone_toast_left -= dt;
 	if (phone_note_left > 0.0f) phone_note_left -= dt;
 	if (waiting == PLAY_PHONE) {
+		if (reader_active() && (down & KEY_TOUCH)) {
+			touchPosition touch;
+			hidTouchRead(&touch);
+			Button buttons[6];
+			int actions[6];
+			int count = phone_page_buttons(buttons, actions);
+			int hit = hit_button(buttons, count, &touch);
+			down &= ~(u32)KEY_TOUCH;
+			if (hit >= 0) {
+				static const u32 as_key[] = {KEY_B, 0, KEY_DUP, KEY_DDOWN, KEY_A, KEY_B};
+				if (actions[hit] == 1) {   /* close: put the phone away from any of its screens */
+					phone_close();
+					fast_forward = 0;
+					return;
+				}
+				if (actions[hit] == 4 && phone_mode == PHONE_CALL) phone_choice = 0;
+				down |= as_key[actions[hit]];
+			}
+		}
 		phone_input(down, dt);
 		fast_forward = 0;
 		return;
@@ -10624,11 +10740,9 @@ static void handle_play_input(u32 down, u32 held, float dt)
 	}
 #endif
 	/* the phone opens once a mail came, or any time in a game with its own phone (phone_img) */
-	if ((down & KEY_DRIGHT) && panel == PANEL_NONE && (phone_mail_count() > 0 || config.images[IMG_PHONE][0])
+	if ((down & KEY_DRIGHT) && panel == PANEL_NONE && phone_available()
 		&& (waiting == PLAY_TEXT || waiting == PLAY_MENU)) {
-		/* the player looks at the phone: its menu first when the game has one */
-		phone_via_menu = config.images[IMG_PHONE_MENU][0] && ui_image(IMG_PHONE_MENU) != NULL;
-		phone_open(phone_via_menu ? PHONE_MENU : PHONE_LIST, 0);
+		player_open_phone();
 		return;
 	}
 	if (waiting == PLAY_GALLERY) {
@@ -10726,6 +10840,10 @@ static void handle_play_input(u32 down, u32 held, float dt)
 		}
 		if (button == SKIP_ACTION) {
 			reader_skip = !reader_skip;
+			return;
+		}
+		if (button == PHONE_ACTION) {
+			if (waiting == PLAY_TEXT || waiting == PLAY_MENU) player_open_phone();
 			return;
 		}
 		if (button >= 0) {
@@ -10926,6 +11044,23 @@ int main(int argc, char **argv)
 		} else {
 			drawer_open = 0;
 			vn_take_edge_swipe();
+		}
+#endif
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+		{   /* a phone upright: a tap on the scene while the phone is in use chooses what is under
+			   it (an icon, a mail, a reply word); elsewhere it does nothing (not A on the selection) */
+			float tx, ty;
+			if (vn_take_top_tap(&tx, &ty) && mode == MODE_PLAY && waiting == PLAY_PHONE && (down & KEY_A)) {
+				int hit = 0;
+				for (int i = 0; i < hot_count; ++i) {
+					const HotRow *row = &hot_rows[i];
+					if (tx < row->x || ty < row->y || tx >= row->x + row->w || ty >= row->y + row->h) continue;
+					*row->cursor = row->index;
+					hit = 1;
+					break;
+				}
+				if (!hit) down &= ~(u32)KEY_A;
+			}
 		}
 #endif
 #if defined(VN_SDL) && !defined(__ANDROID__) && !defined(__WIIU__) && !defined(__PSP__)
@@ -11202,6 +11337,10 @@ int main(int argc, char **argv)
 				|| !strcmp(scene.bg, "black") || !strcmp(scene.bg, "white"))) {
 				/* black / white screens keep the last crop, so the layout does not jump */
 				if (crop1 <= crop0) crop0 = top_clip0, crop1 = top_clip1;
+			}
+			if (vn_phone_portrait() && layout == 1 && mode == MODE_PLAY && waiting == PLAY_PHONE) {
+				/* the phone in use: only it, as large as the screen allows above the page's buttons */
+				phone_extent(&crop0, &crop1);
 			}
 			top_clip0 = crop0;
 			top_clip1 = crop1;

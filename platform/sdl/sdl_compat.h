@@ -60,6 +60,9 @@ int vn_phone_portrait(void);
 int vn_take_edge_swipe(void);
 void vn_set_reader_layout(int on);
 void vn_set_top_crop(float x0, float x1);   /* Reader: show only this much of the scene's width */
+/* A phone upright: 1 once after a tap on the scene, with where it landed (scene units; the
+   tap is also A). The engine hit-tests the game's phone with it. */
+int vn_take_top_tap(float *x, float *y);
 int vn_bottom_height(void);
 /* Picture scaling (PC, Android): 0 smooth, 1 sharp pixels (whole-number enlargement with
    sharp pixels, then a small smooth step), 2 pixel perfect (the scene at the largest whole

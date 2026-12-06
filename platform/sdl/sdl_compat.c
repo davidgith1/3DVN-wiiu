@@ -237,10 +237,44 @@ static float snap_fit(float fit)
 	return k >= 1.0f ? k * art_density : fit;
 }
 
-/* Reader layout: the scene's scale for a phone this wide */
+/* Reader layout: the scene's scale for a phone this wide. Cropped to a narrow part (a game's
+   phone in use) it grows, but leaves the page below a quarter of the height for its buttons. */
 static float top_fit_for_width(int width)
 {
-	return snap_fit((float)width / top_shown_w());
+	float fit = (float)width / top_shown_w();
+	if (phone_portrait() && reader_layout == 1 && top_crop_x1 > top_crop_x0) {
+		Output *out = &outputs[targets[GFX_TOP].output];
+		int band_top, band_bottom;
+		usable_band(out, &band_top, &band_bottom);
+		float most = (float)(band_bottom - band_top) * 0.74f / (float)TOP_H;
+		if (most > 0.0f && fit > most) fit = most;
+	}
+	return snap_fit(fit);
+}
+
+/* A phone upright: where the last tap on the scene landed, in scene units (the crop allowed
+   for), for the engine to hit-test what is drawn there (the game's phone) */
+static float top_tap_x, top_tap_y;
+static int top_tap_pending;
+
+static void note_top_tap(int output, float x, float y)
+{
+	C3D_RenderTarget *t = &targets[GFX_TOP];
+	if (t->output != output || t->place.w <= 0 || t->place.h <= 0) return;
+	if (x < t->place.x || y < t->place.y || x >= t->place.x + t->place.w || y >= t->place.y + t->place.h) return;
+	float x0 = top_crop_x1 > top_crop_x0 ? top_crop_x0 : 0.0f;
+	top_tap_x = x0 + (x - (float)t->place.x) * top_shown_w() / (float)t->place.w;
+	top_tap_y = (y - (float)t->place.y) * (float)TOP_H / (float)t->place.h;
+	top_tap_pending = 1;
+}
+
+int vn_take_top_tap(float *x, float *y)
+{
+	if (!top_tap_pending) return 0;
+	top_tap_pending = 0;
+	*x = top_tap_x;
+	*y = top_tap_y;
+	return 1;
 }
 
 static void place_targets(void)
@@ -2266,7 +2300,10 @@ bool aptMainLoop(void)
 		if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
 			touch_held = to_bottom(output_of_window(e.button.windowID), (float)e.button.x, (float)e.button.y, &touch_pos);
 			touch_pressed_now = touch_held;
-			if (!touch_held && phone_portrait()) mouse_keys |= KEY_A;   /* a tap on the scene = next line */
+			if (!touch_held && phone_portrait()) {   /* a tap on the scene = next line (A) */
+				mouse_keys |= KEY_A;
+				note_top_tap(output_of_window(e.button.windowID), (float)e.button.x, (float)e.button.y);
+			}
 		} else if (e.type == SDL_MOUSEMOTION && touch_held) {
 			to_bottom(output_of_window(e.motion.windowID), (float)e.motion.x, (float)e.motion.y, &touch_pos);
 		} else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {

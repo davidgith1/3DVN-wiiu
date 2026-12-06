@@ -399,8 +399,11 @@ int pack_peek_member(const char *archive_path, const char *member, char *out, si
 int vn_exists(const char *path)
 {
 	struct stat info;
-	if ((archive == NULL || use_overrides) && stat(path, &info) == 0) return 1;
-	return find(path) != NULL;
+	/* only the open game's own paths are looked up in its archive; others (saves, other
+	   games' folders) are ordinary files even while an archive is open */
+	int inside = archive != NULL && strncmp(path, root, root_len) == 0 && (path[root_len] == '/' || path[root_len] == '\0');
+	if ((!inside || use_overrides) && stat(path, &info) == 0) return 1;
+	return inside && find(path) != NULL;
 }
 
 int vn_list(const char *dir, void (*found)(const char *name, void *ctx), void *ctx)

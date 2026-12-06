@@ -493,6 +493,9 @@ static void draw_top(C3D_RenderTarget *target)
 	if (reader_active() && (panel == PANEL_MENU || panel == PANEL_QUIT || panel == PANEL_OPTIONS)) {
 		return;   /* Reader: these are the buttons below the scene; the scene stays as it is */
 	}
+	if (lower_h() > 240.0f && (panel == PANEL_BACKLOG || panel == PANEL_GUIDE || panel == PANEL_QUIT)) {
+		return;   /* a phone upright: these are on the page below; the scene above stays as it is */
+	}
 	if (panel == PANEL_BACKLOG) {
 		draw_backlog();
 	} else if (panel == PANEL_QUIT) {
@@ -1524,7 +1527,10 @@ int main(int argc, char **argv)
 			if (vn_phone_portrait()) {
 				int listing = mode == MODE_SELECT || (mode == MODE_TITLE && panel != PANEL_SYNC)
 					|| (mode == MODE_PLAY && panel != PANEL_NONE && panel != PANEL_SYNC && panel != PANEL_GLOSSARY);
-				if (mode == MODE_PLAY && panel == PANEL_MENU && waiting != PLAY_GALLERY) layout = 1;   /* the quick menu: the scene stays above */
+				/* the quick menu, the backlog, the guide and the quit question: the scene stays above
+				   (the screen does not jump between reading and these) */
+				int over_scene = panel == PANEL_MENU || panel == PANEL_BACKLOG || panel == PANEL_GUIDE || panel == PANEL_QUIT;
+				if (mode == MODE_PLAY && over_scene && waiting != PLAY_GALLERY) layout = 1;
 				else if (listing && waiting != PLAY_GALLERY) layout = 2;
 				else if (reader_active() && mode == MODE_PLAY) layout = 1;
 			}

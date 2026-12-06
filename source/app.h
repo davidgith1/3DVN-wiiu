@@ -106,6 +106,9 @@ typedef enum { MODE_SELECT, MODE_TITLE, MODE_PLAY, MODE_ERROR } Mode;
 typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDINGS, TITLE_GUIDE, TITLE_SYNC,
 	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT,
 	TITLE_ONSCRIPTER, TITLE_ONSCRIPTER_IMPORT } TitleItem;
+typedef enum {
+	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY
+} Wait;
 /* A phone upright: the bottom buttons (Exit, Game list, Close, Back) lifted off the screen's
    bottom edge, nearer the thumb and the choices above them */
 #define TALL_LIFT (ui_tall() ? lower_h() * 0.07f : 0.0f)
@@ -225,8 +228,12 @@ extern signed char game_cover_state[MAX_GAMES];
 extern Picture *game_cover[MAX_GAMES];
 extern unsigned char game_is_kirikiri[MAX_GAMES];
 extern int kirikiri_game;
+extern int kirikiri_playing;
+extern char *kirikiri_system_save;
 extern unsigned char game_is_onscripter[MAX_GAMES];
 extern int onscripter_game;
+extern int onscripter_playing;
+extern int onscripter_globals[ONSCRIPTER_GLOBALS];
 extern char game_bases[MAX_GAMES][200];
 extern char games_dir[200];
 extern int game_count;
@@ -235,6 +242,7 @@ extern char game_name[64];
 extern GsProgram *program;
 extern Scene scene;
 extern Mode mode;
+extern Wait waiting;
 extern char message[GS_TEXT_LEN];
 extern char notice[96];
 #ifdef AUTOTEST
@@ -242,6 +250,7 @@ void test_log(const char *format, ...);
 #endif
 extern int select_cursor;
 extern int title_items[9], title_count, title_cursor;
+extern int extras_available, extras_mode;
 extern Panel panel;
 extern int panel_cursor;
 extern int backlog_view;
@@ -269,6 +278,8 @@ void status_text(char *out, size_t size);
 void clock_battery_text(char *out, size_t size);
 extern Ending endings[MAX_ENDINGS];
 extern int ending_count, ending_top;
+void endings_parse(const char *text);
+void endings_load(void);
 int ending_seen(const Ending *ending);
 float lower_h(void);
 int ui_two_screens(void);
@@ -281,6 +292,7 @@ extern int menu_items[LABEL_COUNT];
 extern int menu_count;
 extern int menu_cursor_item;
 extern Panel panel_return;
+extern int ui_hidden;
 extern int auto_mode;
 extern float auto_wait;
 extern C2D_Font font;
@@ -303,15 +315,7 @@ int save_slot(int slot);
 int load_slot(int slot);
 int resume_exists(void);
 void resume_checkpoint(int sync);
-void engine_save_dir(const char *engine, char *out, size_t size);
-void kirikiri_datapath(char *out, size_t size);
-void kirikiri_load_system_save(void);
-void launch_kirikiri(void);
-void onscripter_savedir(char *out, size_t size);
-void onscripter_load_globals(void);
-int onscripter_import(int copy, char *message, size_t message_size, int *slots);
-int onscripter_auto_import(char *message, size_t size);
-void launch_onscripter(void);
+void set_game_font(const char *name);
 void build_title_items(void);
 void begin_game(void);
 void start_extras(void);
@@ -384,6 +388,21 @@ extern float opt_scroll;
 void draw_options_clay(float width, float height, int wide);
 void options_clay_input(u32 down, u32 repeat);
 int option_touch_labels(const char **labels);
+
+/* engine_launch.c */
+void engine_save_dir(const char *engine, char *out, size_t size);
+void kirikiri_datapath(char *out, size_t size);
+void kirikiri_load_system_save(void);
+void start_kirikiri_menu(void);
+void launch_kirikiri(void);
+int kirikiri_wait(void);
+void onscripter_savedir(char *out, size_t size);
+void onscripter_load_globals(void);
+int onscripter_import(int copy, char *message, size_t message_size, int *slots);
+int onscripter_auto_import(char *message, size_t size);
+void start_onscripter_menu(void);
+void launch_onscripter(void);
+int onscripter_wait(void);
 
 /* draw.c */
 extern const u32 COLOR_ACCENT;

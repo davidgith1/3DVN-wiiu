@@ -139,6 +139,7 @@ typedef struct {
 	int used;
 	long long saved_at;
 	char preview[72];
+	char bg[128];   /* the scene's background then (its picture on the slot's card) */
 } SlotInfo;
 
 typedef struct {
@@ -2249,6 +2250,11 @@ static void refresh_slots(void)
 				slots[slot].saved_at = header.saved_at;
 				header.preview[sizeof(header.preview) - 1] = '\0';
 				snprintf(slots[slot].preview, sizeof(slots[slot].preview), "%s", header.preview);
+				char bg[256];
+				if (fseek(file, 38156, SEEK_SET) == 0 && fread(bg, sizeof(bg), 1, file) == 1) {   /* savefile.h */
+					bg[sizeof(bg) - 1] = '\0';
+					snprintf(slots[slot].bg, sizeof(slots[slot].bg), "%s", bg);
+				}
 			}
 			fclose(file);
 		}
@@ -5291,6 +5297,21 @@ static void library_when(long long at, char *out, size_t size)
 	else snprintf(out, size, "%lld months ago", days / 30);
 }
 
+/* A picture scaled to cover the box, its middle kept (the rest cropped). */
+static void draw_picture_cover(Picture *thumb, float x, float y, float w, float h, float z)
+{
+	float scale = w / (float)thumb->width;
+	if ((float)thumb->height * scale < h) scale = h / (float)thumb->height;
+	Tex3DS_SubTexture sub = thumb->sub;   /* crop to the box (texture coordinates: top > bottom) */
+	float shown_w = w / scale / (float)thumb->width, shown_h = h / scale / (float)thumb->height;
+	float u0 = thumb->sub.left, u1 = thumb->sub.right, v0 = thumb->sub.top, v1 = thumb->sub.bottom;
+	float du = (u1 - u0) * (1.0f - shown_w) / 2.0f, dv = (v1 - v0) * (1.0f - shown_h) / 2.0f;
+	sub.left = u0 + du; sub.right = u1 - du; sub.top = v0 + dv; sub.bottom = v1 - dv;
+	sub.width = (u16)(w / scale); sub.height = (u16)(h / scale);
+	C2D_Image image = { thumb->image.tex, &sub };
+	C2D_DrawImageAt(image, x, y, z, NULL, scale, scale);
+}
+
 /* A picture fitted to cover the box (its middle kept), or a colour tile with the initials.
    cover_first: the game's cover art before its last scene (the grid); else the scene first
    (the big card, where a cover is shown whole beside the title instead of cropped). */
@@ -5305,6 +5326,10 @@ static void library_picture(int i, float x, float y, float w, float h, float z, 
 		return;
 	}
 	if (thumb != NULL) {
+		draw_picture_cover(thumb, x, y, w, h, z);
+		return;
+	}
+	if (0) {
 		float scale = w / (float)thumb->width;
 		if ((float)thumb->height * scale < h) scale = h / (float)thumb->height;
 		Tex3DS_SubTexture sub = thumb->sub;   /* crop to the box (texture coordinates: top > bottom) */
@@ -6304,8 +6329,10 @@ static int title_touch_labels(const char **labels)
 /* Save slots shown on the lower screen: 6, or as many as fit a taller one (Reader). */
 static int slot_visible(void)
 {
-	int fit = (int)((LIST_EXTRA_Y - 8.0f - 34.0f + 5.0f) / 35.0f);   /* rows of 30 px and more */
-	return fit < 6 ? 6 : fit > SAVE_SLOTS ? SAVE_SLOTS : fit;
+	int fit = lower_h() > 240.0f ? (int)((LIST_EXTRA_Y - 8.0f - 70.0f + 5.0f) / 62.0f)   /* cards (a phone upright) */
+		: (int)((LIST_EXTRA_Y - 8.0f - 34.0f + 5.0f) / 35.0f);   /* rows of 30 px and more */
+	int least = lower_h() > 240.0f ? 4 : 6;
+	return fit < least ? least : fit > SAVE_SLOTS ? SAVE_SLOTS : fit;
 }
 #define SLOT_VISIBLE slot_visible()
 static int slot_top;   /* first save slot shown on the bottom screen; follows the cursor */
@@ -6350,6 +6377,9 @@ static int slot_panel_buttons(Button *out, const char **labels, int *slot_count)
 	}
 	int count = slot_touch_labels(labels);
 	touch_list_buttons(out, labels, count, "Back");
+	if (lower_h() > 240.0f) {   /* a phone upright: cards below the heading */
+		for (int i = 0; i < count; ++i) out[i] = (Button){LIB_PAD, 74.0f + (float)i * 62.0f, BOTTOM_W - 2.0f * LIB_PAD - 8.0f, 54.0f, labels[i]};
+	}
 	Button back = out[count];
 	float half = (back.w - 6.0f) / 2.0f;
 	out[count] = (Button){back.x, back.y, half, back.h, slot_delete_mode ? "Delete: tap a save" : "Delete"};
@@ -6366,12 +6396,85 @@ static const char *slot_panel_header(void)
 	return panel == PANEL_SAVE ? "Save to which slot?" : "Load which slot?";
 }
 
+/* "Today 14:02", "Yesterday 22:40", "3 Dec 22:40" */
+static void slot_when(long long at, char *out, size_t size)
+{
+	time_t saved = (time_t)at, now = VN_NOW();
+	struct tm then_parts, now_parts, *p = localtime(&saved);
+	if (p == NULL) { snprintf(out, size, "?"); return; }
+	then_parts = *p;
+	p = localtime(&now);
+	if (p == NULL) { snprintf(out, size, "?"); return; }
+	now_parts = *p;
+	char clock[8];
+	strftime(clock, sizeof(clock), "%H:%M", &then_parts);
+	long days = (long)((now - saved) / 86400);
+	if (then_parts.tm_yday == now_parts.tm_yday && then_parts.tm_year == now_parts.tm_year) snprintf(out, size, "Today %s", clock);
+	else if (days < 2 && (now_parts.tm_yday - then_parts.tm_yday == 1 || (now_parts.tm_yday == 0 && days < 2)))
+		snprintf(out, size, "Yesterday %s", clock);
+	else {
+		char date[16];
+		strftime(date, sizeof(date), "%d %b", &then_parts);
+		snprintf(out, size, "%s %s", date[0] == '0' ? date + 1 : date, clock);
+	}
+}
+
+/* A phone upright: each slot as a card, the scene's picture at its left. */
+static void draw_slot_cards(const Button *buttons, int slot_count, int total, int cursor)
+{
+	draw_line(panel == PANEL_SAVE ? "Save" : "Load", LIB_PAD, 14.0f, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+	const char *hint = slot_panel_header();
+	draw_line(notice[0] != '\0' ? notice : panel == PANEL_SAVE ? "Choose a slot to save in" : "Choose a save to load",
+		LIB_PAD, 46.0f, 0.42f, notice[0] != '\0' ? theme_accent() : LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+	(void)hint;
+	int first = slot_first();
+	for (int i = 0; i < slot_count; ++i) {
+		const Button *b = &buttons[i];
+		int slot = first + i, selected = i == cursor;
+		round_rect(b->x, b->y, b->w, b->h, 12.0f, lighten(theme_item(), 14), Z_BOX);
+		if (selected) {   /* an accent frame */
+			round_rect(b->x - 2.0f, b->y - 2.0f, b->w + 4.0f, b->h + 4.0f, 14.0f, theme_accent(), Z_BOX - 0.002f);
+		}
+		float th = b->h - 10.0f, tw = th * 16.0f / 9.0f, tx = b->x + 5.0f, ty = b->y + 5.0f;
+		Picture *scene_pic = slots[slot].used && slots[slot].bg[0] ? get_picture("bg", slots[slot].bg) : NULL;
+		if (scene_pic != NULL) {
+			draw_picture_cover(scene_pic, tx, ty, tw, th, Z_BOX + 0.005f);
+		} else {
+			round_rect(tx, ty, tw, th, 8.0f, theme_item(), Z_BOX + 0.005f);
+			if (!slots[slot].used) draw_centered("+", tx, ty, tw, th, 0.7f, LIB_DIM, Z_TEXT);
+		}
+		float text_x = tx + tw + 10.0f, text_w = b->x + b->w - text_x - 8.0f;
+		char title[64], when[32];
+		if (slots[slot].used) {
+			slot_when(slots[slot].saved_at, when, sizeof(when));
+			snprintf(title, sizeof(title), "Slot %d  \xc2\xb7  %s", slot + 1, when);
+			draw_line(title, text_x, b->y + 7.0f, 0.46f, theme_text(), Z_TEXT, text_w);
+			draw_line(slots[slot].preview, text_x, b->y + 27.0f, 0.38f, LIB_DIM, Z_TEXT, text_w);
+		} else {
+			snprintf(title, sizeof(title), "Slot %d", slot + 1);
+			draw_line(title, text_x, b->y + 7.0f, 0.46f, theme_text(), Z_TEXT, text_w);
+			draw_line(panel == PANEL_SAVE ? "Empty: save here" : "Empty", text_x, b->y + 27.0f, 0.38f, LIB_DIM, Z_TEXT, text_w);
+		}
+	}
+	for (int i = slot_count; i < total; ++i) {   /* Delete, Back */
+		const Button *b = &buttons[i];
+		int selected = i == cursor;
+		round_rect(b->x, b->y, b->w, b->h, 12.0f, selected ? theme_accent() : lighten(theme_item(), 8), Z_BOX);
+		draw_centered(b->label, b->x, b->y, b->w, b->h, 0.48f, selected ? theme_dark_text() : theme_text(), Z_TEXT);
+	}
+}
+
 static void draw_slot_panel(void)
 {
 	const char *labels[SAVE_SLOTS];
 	Button buttons[SAVE_SLOTS + 2];
 	int slot_count;
 	int total = slot_panel_buttons(buttons, labels, &slot_count);
+	if (lower_h() > 240.0f && slot_deleting < 0) {
+		draw_slot_cards(buttons, slot_count, total, list_extra_focus ? slot_count + 1 : panel_cursor - slot_first());
+		draw_touch_scrollbar(slot_first(), SLOT_VISIBLE, SAVE_SLOTS);
+		return;
+	}
 	draw_touch_buttons(slot_panel_header(), buttons, total,
 		slot_deleting >= 0 ? -1 : list_extra_focus ? slot_count + 1 : panel_cursor - slot_first());
 	if (slot_deleting < 0) draw_touch_scrollbar(slot_first(), SLOT_VISIBLE, SAVE_SLOTS);

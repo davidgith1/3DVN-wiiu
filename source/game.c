@@ -880,6 +880,11 @@ int load_slot(int slot)
 		play_audio_event(&resume, 1);
 	}
 	show_event();
+	if (event.type == GS_EV_SAY) {   /* the line read last: shown whole, not typed out again */
+		size_t total = 0;
+		for (const char *c = event.text; *c != '\0'; ++c) total += ((unsigned char)*c & 0xC0) != 0x80;
+		chars_shown = (float)total;
+	}
 	ui_hidden = 0;
 	if (slot == RESUME_SLOT) {
 		snprintf(notice, sizeof(notice), "Continued where you left off");

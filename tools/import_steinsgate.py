@@ -83,7 +83,7 @@ CUT_IN = 1144
 # flag 2410 off: the characters on screen step aside (kept); on again: whoever came meanwhile
 # goes and they are back (chapter 1: the intro's Mayuri gives way to the memory of her first
 # day at the lab, then returns, as in the playthrough)
-CHA_ASIDE_FLAG = 2410
+CHA_ASIDE_FLAGS = (2410, 2411)   # 2411: Daru gives way to the lab's homepage (SG01_03)
 # the names on the name plate: off-white as in the game (3DVN tints them with its accent colour,
 # orange, otherwise); measured from the playthrough
 NAME_COLOR = "#e4e1dd"
@@ -1001,13 +1001,14 @@ class Converter:
                 return []
             self.plate_on = on
             return ["phone plate on" if on else "phone plate off"]
-        if name in ("InstSetFlag", "InstResetFlag") and args and args[0] == CHA_ASIDE_FLAG:
+        if name in ("InstSetFlag", "InstResetFlag") and args and args[0] in CHA_ASIDE_FLAGS:
             out = ["hide * fade 0.3"] if self.shown else []
+            stash = self.__dict__.setdefault("cha_aside", {})
             if name == "InstResetFlag":
-                self.cha_aside = {slot: dict(self.cha[slot]) for slot in self.shown if slot in self.cha}
+                stash[args[0]] = {slot: dict(self.cha[slot]) for slot in self.shown if slot in self.cha}
                 self.shown = {}
                 return out
-            aside, self.cha_aside = getattr(self, "cha_aside", {}), {}
+            aside = stash.pop(args[0], {})
             self.shown = {}
             for slot, cha in aside.items():   # back with the next line
                 self.cha[slot] = cha

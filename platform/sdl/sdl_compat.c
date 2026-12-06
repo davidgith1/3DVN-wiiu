@@ -1788,9 +1788,12 @@ static int frame_same(void)
 	return same;
 }
 
+static void audio_idle_check(void);
+
 void C3D_FrameEnd(u8 flags)
 {
 	(void)flags;
+	audio_idle_check();
 #if !defined(__WIIU__) && !defined(__PSP__)
 	/* every frame: turned back sideways, the lower screen must be 240 tall again (otherwise the
 	   menus over the scene showed the tall portrait screen squeezed) */
@@ -2223,6 +2226,10 @@ int vn_single_screen(void)
    tap on a keyboard or remote, or a key sent by adb) is otherwise missed, as the keyboard's
    state is read once a frame. As the mapping in the key reading below (Esc aside). */
 static u32 key_taps;
+/* The sound device paused while nothing plays (audio_idle_check): no mixing of silence every
+   few milliseconds, which kept the CPU awake. Any sound queued resumes it at once. */
+static int audio_idle_paused;
+static Uint64 audio_silent_since;
 static int input_seen;   /* an input event since the last frame (a quick tap is over by then) */
 static u32 key_of_scancode(SDL_Scancode code)
 {
@@ -2417,6 +2424,7 @@ bool aptMainLoop(void)
 			SDL_Delay(50);
 		}
 		SDL_PauseAudioDevice(audio_device, 0);
+		audio_idle_paused = 0;
 		paused_ms += SDL_GetTicks64() - from;
 		vn_debug("HOME menu: paused %u ms", (unsigned)(SDL_GetTicks64() - from));
 	}
@@ -2647,7 +2655,15 @@ static void audio_callback(void *user, Uint8 *stream, int bytes)
 {
 	(void)user;
 	int frames = bytes / 4;
-	float *mix = calloc((size_t)frames * 2, sizeof(float));
+	static float *mix;   /* kept between calls (no allocation 50 times a second) */
+	static int mix_frames;
+	if (frames > mix_frames) {
+		float *bigger = realloc(mix, (size_t)frames * 2 * sizeof(float));
+		if (bigger == NULL) { memset(stream, 0, (size_t)bytes); return; }
+		mix = bigger;
+		mix_frames = frames;
+	}
+	memset(mix, 0, (size_t)frames * 2 * sizeof(float));
 	for (int c = 0; c < CHANNELS; ++c) {
 		Channel *ch = &channels[c];
 		double step = ch->rate > 0 ? ch->rate / output_rate : 1.0;
@@ -2682,7 +2698,6 @@ static void audio_callback(void *user, Uint8 *stream, int bytes)
 		float v = mix[i];
 		out[i] = (s16)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : v);
 	}
-	free(mix);
 }
 
 Result ndspInit(void)
@@ -2754,6 +2769,30 @@ void ndspChnWaveBufAdd(int channel, ndspWaveBuf *buf)
 	if (ch->tail != NULL) ch->tail->next = buf; else ch->head = buf;
 	ch->tail = buf;
 	SDL_UnlockAudioDevice(audio_device);
+	audio_silent_since = 0;
+	if (audio_idle_paused) {   /* a sound after a silence: the device runs again */
+		audio_idle_paused = 0;
+		SDL_PauseAudioDevice(audio_device, 0);
+	}
+}
+
+/* Once a frame: after three seconds with every channel empty, pause the device. */
+static void audio_idle_check(void)
+{
+	if (audio_device == 0 || audio_idle_paused) return;
+	int empty = 1;
+	SDL_LockAudioDevice(audio_device);
+	for (int c = 0; c < CHANNELS && empty; ++c) empty = channels[c].head == NULL;
+	SDL_UnlockAudioDevice(audio_device);
+	Uint64 now = SDL_GetTicks64();
+	if (!empty) {
+		audio_silent_since = 0;
+	} else if (audio_silent_since == 0) {
+		audio_silent_since = now;
+	} else if (now - audio_silent_since > 3000) {
+		audio_idle_paused = 1;
+		SDL_PauseAudioDevice(audio_device, 1);
+	}
 }
 
 bool ndspChnIsPlaying(int channel)

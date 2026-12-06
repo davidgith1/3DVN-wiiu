@@ -2,6 +2,7 @@
    the panels' input. The other parts are in the files app.h lists. */
 
 #include "app.h"
+#include "tween.h"
 
 /* The default 32 KB stack is too small for the script VM state. */
 u32 __stacksize__ = 256 * 1024;
@@ -493,7 +494,8 @@ static void draw_top(C3D_RenderTarget *target)
 	if (reader_active() && (panel == PANEL_MENU || panel == PANEL_QUIT || panel == PANEL_OPTIONS)) {
 		return;   /* Reader: these are the buttons below the scene; the scene stays as it is */
 	}
-	if (lower_h() > 240.0f && (panel == PANEL_BACKLOG || panel == PANEL_GUIDE || panel == PANEL_QUIT)) {
+	if (lower_h() > 240.0f && (panel == PANEL_BACKLOG || panel == PANEL_GUIDE || panel == PANEL_QUIT
+		|| panel == PANEL_SAVE || panel == PANEL_LOAD || panel == PANEL_OPTIONS || panel == PANEL_ENDINGS)) {
 		return;   /* a phone upright: these are on the page below; the scene above stays as it is */
 	}
 	if (panel == PANEL_BACKLOG) {
@@ -842,6 +844,7 @@ void open_panel(Panel which)
 	ui_hidden = 0;
 	if (which == PANEL_MENU) {
 		quick_focus = 2;   /* the quick menu: its first tile */
+		quick_menu_slide_in();
 		menu_count = 0;
 		static const int order[] = {LABEL_SAVE, LABEL_LOAD, LABEL_BACKLOG, LABEL_GLOSSARY,
 			LABEL_ENDINGS, LABEL_GUIDE, LABEL_SYNC, LABEL_OPTIONS, LABEL_QUIT};
@@ -1529,7 +1532,8 @@ int main(int argc, char **argv)
 					|| (mode == MODE_PLAY && panel != PANEL_NONE && panel != PANEL_SYNC && panel != PANEL_GLOSSARY);
 				/* the quick menu, the backlog, the guide and the quit question: the scene stays above
 				   (the screen does not jump between reading and these) */
-				int over_scene = panel == PANEL_MENU || panel == PANEL_BACKLOG || panel == PANEL_GUIDE || panel == PANEL_QUIT;
+				int over_scene = panel == PANEL_MENU || panel == PANEL_BACKLOG || panel == PANEL_GUIDE || panel == PANEL_QUIT
+					|| panel == PANEL_SAVE || panel == PANEL_LOAD || panel == PANEL_OPTIONS || panel == PANEL_ENDINGS;
 				if (mode == MODE_PLAY && over_scene && waiting != PLAY_GALLERY) layout = 1;
 				else if (listing && waiting != PLAY_GALLERY) layout = 2;
 				else if (reader_active() && mode == MODE_PLAY) layout = 1;
@@ -1569,6 +1573,21 @@ int main(int argc, char **argv)
 #ifdef VN_SDL
 		frame_mark = cache_clock;   /* see free_unused_pictures */
 #endif
+		/* a new screen (or panel) fades in over 150 ms instead of appearing at once; opening the
+		   quick menu from reading slides it in instead (quick_menu_slide_in) */
+		static int seen_mode = -1, seen_panel = -1;
+		static Tween fade_top, fade_bottom;
+		if ((int)mode != seen_mode || (int)panel != seen_panel) {
+			int sheet = panel == PANEL_MENU && seen_panel == PANEL_NONE && (int)mode == seen_mode;
+			if (seen_mode >= 0 && !sheet) {
+				/* a phone upright while playing: the scene above stays, only the page fades */
+				int scene_stays = lower_h() > 240.0f && mode == MODE_PLAY && (int)mode == seen_mode;
+				if (!scene_stays) tween_start(&fade_top, 1.0f, 0.0f, TWEEN_SHORT, EASE_DECELERATE, now_ms());
+				tween_start(&fade_bottom, 1.0f, 0.0f, TWEEN_SHORT, EASE_DECELERATE, now_ms());
+			}
+			seen_mode = (int)mode;
+			seen_panel = (int)panel;
+		}
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 #ifdef OFF_TV
 		if (off_tv) {
@@ -1590,6 +1609,8 @@ int main(int argc, char **argv)
 		}
 #endif
 		draw_top(top);
+		float fade = tween_value(&fade_top, now_ms());
+		if (fade > 0.0f) rect(0, 0, TOP_W, TOP_H, UI_BG_A((u8)(fade * 255.0f)), 0.99f);
 #ifdef EXIT_MENU
 		if (exit_open || exiting) {
 			draw_exit_top();
@@ -1600,6 +1621,8 @@ int main(int argc, char **argv)
 #else
 		draw_bottom(bottom);
 #endif
+		fade = tween_value(&fade_bottom, now_ms());
+		if (fade > 0.0f) rect(0, 0, BOTTOM_W, lower_h(), UI_BG_A((u8)(fade * 255.0f)), 0.99f);
 		C3D_FrameEnd(0);
 	}
 

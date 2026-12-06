@@ -2,6 +2,7 @@
    one picture) with its icons, and the quit question. */
 
 #include "app.h"
+#include "tween.h"
 
 void draw_game_menu(void)
 {
@@ -197,6 +198,14 @@ static void quick_item_from(Clay_ElementId id, int kind, int item, Clay_ElementI
 	quick_items[quick_count++] = it;
 }
 
+/* Opening slides the sheet in (up on a phone, from the right on one picture), easing to a stop. */
+static Tween quick_slide;
+
+void quick_menu_slide_in(void)
+{
+	tween_start(&quick_slide, 1.0f, 0.0f, TWEEN_MEDIUM, EASE_DECELERATE, now_ms());
+}
+
 /* Lays the quick menu out (and draws it when draw is set); fills quick_items. */
 static void quick_clay(int draw)
 {
@@ -338,6 +347,21 @@ static void quick_clay(int draw)
 	quick_item_from(CLAY_ID("qback"), QK_BACK, -1, (Clay_ElementId){0});
 	quick_item_from(CLAY_ID("qquit"), QK_QUIT, -1, (Clay_ElementId){0});
 	if (quick_focus >= quick_count) quick_focus = quick_count - 1;
+	/* sliding in: everything moved by what is left of the slide (boxes too, for taps) */
+	float slide = tween_value(&quick_slide, now_ms());
+	float sx = wide ? slide * QW_W : 0.0f, sy = wide ? 0.0f : slide * H * 0.6f;
+	if (slide > 0.0f) {
+		for (int32_t i = 0; i < commands.length; ++i) {
+			Clay_RenderCommand *c = Clay_RenderCommandArray_Get(&commands, i);
+			c->boundingBox.x += sx;
+			c->boundingBox.y += sy;
+		}
+		for (int i = 0; i < quick_count; ++i) {
+			quick_items[i].x += sx;
+			quick_items[i].y += sy;
+			quick_items[i].tx += sx;
+		}
+	}
 	if (!draw) return;
 	const float zb = wide ? Z_OVERLAY : Z_BOX, zt = wide ? Z_OVERLAY_TEXT : Z_TEXT;
 	if (wide) rect(0, 0, W - QW_W, H, UI_BG_A(110), Z_OVERLAY - 0.02f);   /* the scene, a little dimmed */
@@ -350,8 +374,8 @@ static void quick_clay(int draw)
 		if (wide) hot_add(it->x, it->y, it->w, it->h, &quick_focus, i);
 		if (it->kind == QK_TILE) {
 			Clay_ElementData icon = Clay_GetElementData(CLAY_IDI("qicon", i - 2));
-			if (icon.found) draw_menu_icon(menu_items[it->item], icon.boundingBox.x + icon.boundingBox.width / 2.0f,
-				icon.boundingBox.y + icon.boundingBox.height / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
+			if (icon.found) draw_menu_icon(menu_items[it->item], icon.boundingBox.x + sx + icon.boundingBox.width / 2.0f,
+				icon.boundingBox.y + sy + icon.boundingBox.height / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
 		} else if (it->kind == QK_QUIT) {
 			draw_menu_icon(LABEL_QUIT, it->x + it->w / 2.0f, it->y + it->h / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
 		} else if (it->kind == QK_SPEED || it->kind == QK_VOICE) {

@@ -363,6 +363,7 @@ extern C2D_Font game_font;
 extern Video video;
 extern C2D_TextBuf text_buf;
 u32 now_ms(void);
+void quick_menu_slide_in(void);   /* ui_quick_menu.c: the sheet slides in as the menu opens */
 #if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
 #ifdef VN_EXIT_MENU_TEST
 int vn_wiiu_can_exit_to_hbl(void);

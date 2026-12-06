@@ -12,9 +12,11 @@
 typedef enum { EASE_LINEAR, EASE_STANDARD, EASE_DECELERATE, EASE_ACCELERATE } Ease;
 
 /* Material's durations, in milliseconds. */
+#ifndef TWEEN_SHORT   /* (a build may slow them down to look at them: -DTWEEN_SHORT=1500 ...) */
 #define TWEEN_SHORT 150   /* fades, small changes */
 #define TWEEN_MEDIUM 250  /* sheets, screens sliding */
 #define TWEEN_LONG 350    /* large movements (a cover growing into a screen) */
+#endif
 
 typedef struct {
 	float from, to;

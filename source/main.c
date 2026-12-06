@@ -4708,23 +4708,6 @@ static void draw_play_icon(float x, float y, float size)
 	C2D_DrawTriangle(cx - h * 0.8f, cy - h, mark, cx - h * 0.8f, cy + h, mark, cx + h * 1.0f, cy, mark, Z_BOX + 0.02f);
 }
 
-/* The end of the first `width` of text at `scale`, at a space if there is one (a line break). */
-static size_t fit_prefix(const char *text, float width, float scale, int at_space)
-{
-	float previous = measure_scale;
-	measure_scale = scale;
-	size_t length = strlen(text);
-	while (length > 0 && measure_text(text, length, NULL) > width) {
-		do --length; while (length > 0 && ((unsigned char)text[length] & 0xC0) == 0x80);
-	}
-	measure_scale = previous;
-	if (at_space && length < strlen(text)) {
-		size_t space = length;
-		while (space > 0 && text[space] != ' ') --space;
-		if (space > length / 2) length = space;
-	}
-	return length;
-}
 
 
 static void draw_backlog_touch(void)
@@ -7824,7 +7807,6 @@ static int quick_menu_wide(void)
 
 static void draw_menu_icon(int item, float cx, float cy, u32 color, float z);
 static int backlog_slot(int age);
-static size_t fit_prefix(const char *text, float width, float scale, int at_space);
 
 static QuickItem quick_items[LABEL_COUNT + 8];
 static int quick_count;

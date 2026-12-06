@@ -10793,8 +10793,128 @@ static void sync_slot_cell(const SyncItem *item, char *out, size_t size)
 	else snprintf(out, size, "%d", item->slot + 1);
 }
 
+/* Sync Saves on one picture (TV, the PC's window, PSP), laid out with Clay: the step's text at
+   the left, its controls at the right (the address keypad, or Pull / Push / Newest / Auto sync /
+   Cancel beside the table of slots). The D-pad and A work as before (sync_cursor); the mouse
+   moves the cursor and clicks (hot_rows). */
+static void draw_sync_clay(void)
+{
+	const float W = TOP_W, H = TOP_H;
+	const Clay_Color fg = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT), card = CC(LIB_CARD),
+		warn = CC(C2D_Color32(255, 170, 140, 255));
+	rect(0, 0, W, H, LIB_BG, Z_SPRITE + 0.05f);
+	clay_setup(W, H);
+	if (!clay_ready) return;
+	static char address[96], subtitle[160], help[400], cells[8][4][32];
+	const char *labels[5];
+	char text[4][48];
+	int count = sync_step == SYNC_REVIEW ? sync_review_labels(labels, text) : 0;
+	if (sync_step == SYNC_REVIEW) labels[count] = "Cancel";
+	snprintf(address, sizeof(address), "%s_", sync_address);
+	int rows = 0;
+	if (sync_step == SYNC_REVIEW) {
+		snprintf(subtitle, sizeof(subtitle), "%.60s \xc2\xb7 %d slot(s) differ%s%.60s", esync_import >= 0 ? esync_source : sync_address,
+			sync_differ, esync_note[0] ? ". 3DVN: " : "", esync_note);
+		snprintf(help, sizeof(help), "%s", esync_import >= 0 ? "Import: these saves replace the same slots here (kept as .bak); "
+			"endings and read marks are merged."
+			: esync_engine() != NULL ? esync_engine()->review_help
+			: "Pull: the server's saves replace yours. Push: yours replace the server's. Endings and read lines "
+			"are merged either way. Replaced files are kept as .bak.");
+		for (int i = 0; i < sync_item_count && rows < 8; ++i, ++rows) {
+			sync_slot_cell(&sync_items[i], cells[rows][0], sizeof(cells[rows][0]));
+			format_time(sync_items[i].local_time, cells[rows][1], sizeof(cells[rows][1]));
+			format_time(sync_items[i].remote_time, cells[rows][2], sizeof(cells[rows][2]));
+			snprintf(cells[rows][3], sizeof(cells[rows][3]), "%s", sync_status_text(sync_items[i].status));
+		}
+	}
+	Clay_BeginLayout();
+	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .padding = CLAY_PADDING_ALL(LIB_PAD), .childGap = 14}}) {
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}, .childGap = 6, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+			CLAY_TEXT(CLAY_STRING("Sync saves"), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = 18, .fontId = 1}));
+			if (sync_step == SYNC_ADDRESS) {
+				CLAY_TEXT(CLAY_STRING("Server address"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11}));
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(28)}, .padding = {10, 10, 0, 0},
+					.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(9)}) {
+					CLAY_TEXT(clay_str(address), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = 15, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+				}
+				CLAY_TEXT(CLAY_STRING("The game-sync FTP server on your network (sync-server/README.md). The port is 2121 unless you changed it."),
+					CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11}));
+				if (sync_message[0]) CLAY_TEXT(clay_str(sync_message), CLAY_TEXT_CONFIG({.textColor = warn, .fontSize = 11}));
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+				CLAY_TEXT(CLAY_STRING("D-pad + A   Y delete   B back"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
+			} else if (sync_step == SYNC_REVIEW) {
+				CLAY_TEXT(clay_str(subtitle), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(6), .layoutDirection = CLAY_TOP_TO_BOTTOM},
+					.backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(10)}) {
+					static const char *heads[4] = {"Slot", "Here", "Server", ""};
+					for (int r = -1; r < rows; ++r) {
+						CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(13)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+							static const float widths[3] = {30, 62, 62};
+							for (int c = 0; c < 4; ++c) {
+								const char *cell = r < 0 ? (c == 2 && esync_import >= 0 ? "Import" : heads[c]) : cells[r][c];
+								Clay_Color color = r < 0 ? accent : sync_items[r].status == SYNC_SAME ? dim : fg;
+								CLAY({.layout = {.sizing = {c < 3 ? CLAY_SIZING_FIXED(widths[c]) : CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
+									CLAY_TEXT(clay_str(cell), CLAY_TEXT_CONFIG({.textColor = color, .fontSize = 9, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+								}
+							}
+						}
+					}
+					if (rows == 0) CLAY_TEXT(CLAY_STRING("No saves here or on the server yet."), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = 11}));
+				}
+				CLAY_TEXT(clay_str(help), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 9}));
+			} else {
+				CLAY_TEXT(clay_str(sync_message), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = 13}));
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+				if (sync_step == SYNC_DONE) CLAY_TEXT(CLAY_STRING("A / B close"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
+				else CLAY_TEXT(CLAY_STRING("B cancel (while connecting)"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
+			}
+		}
+		if (sync_step == SYNC_ADDRESS) {   /* the keypad: rows of four, Connect two wide */
+			CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(170), CLAY_SIZING_FIT(0)}, .childGap = 5, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+				.padding = {0, 0, 30, 0}}}) {
+				for (int row = 0; row * 4 < SYNC_KEYS; ++row) {
+					CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30)}, .childGap = 5}}) {
+						for (int k = row * 4; k < SYNC_KEYS && k < row * 4 + 4; ++k) {
+							int on = k == sync_cursor;
+							CLAY({.id = CLAY_IDI("skey", k), .layout = {.sizing = {k == 14 ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIXED(38.75f), CLAY_SIZING_GROW(0)},
+								.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+								.backgroundColor = on ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(9)}) {
+								CLAY_TEXT(clay_str(sync_keys[k]), CLAY_TEXT_CONFIG({.textColor = on ? on_accent : fg, .fontSize = k == 3 || k >= 12 ? 11 : 14,
+									.wrapMode = CLAY_TEXT_WRAP_NONE}));
+							}
+						}
+					}
+				}
+			}
+		} else if (sync_step == SYNC_REVIEW) {
+			CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(150), CLAY_SIZING_FIT(0)}, .childGap = 5, .layoutDirection = CLAY_TOP_TO_BOTTOM,
+				.padding = {0, 0, 30, 0}}}) {
+				for (int k = 0; k <= count; ++k) {
+					int on = k == sync_cursor;
+					CLAY({.id = CLAY_IDI("schoice", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(26)}, .padding = {10, 10, 0, 0},
+						.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+						.backgroundColor = on ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(13)}) {
+						CLAY_TEXT(clay_str(labels[k]), CLAY_TEXT_CONFIG({.textColor = on ? on_accent : fg, .fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+					}
+				}
+			}
+		}
+	}
+	Clay_RenderCommandArray commands = Clay_EndLayout();
+	clay_draw(commands, Z_OVERLAY, Z_OVERLAY_TEXT);
+	int targets = sync_step == SYNC_ADDRESS ? SYNC_KEYS : sync_step == SYNC_REVIEW ? count + 1 : 0;
+	for (int k = 0; k < targets; ++k) {
+		Clay_ElementData data = Clay_GetElementData(sync_step == SYNC_ADDRESS ? CLAY_IDI("skey", k) : CLAY_IDI("schoice", k));
+		if (data.found) hot_add(data.boundingBox.x, data.boundingBox.y, data.boundingBox.width, data.boundingBox.height, &sync_cursor, k);
+	}
+}
+
 static void draw_sync_top(void)
 {
+	if (options_clay_wide()) {   /* one picture: the Clay layout, keypad and all */
+		draw_sync_clay();
+		return;
+	}
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
 	draw_backdrop(IMG_MENU_BG, 235);
 	float x = SCENE_X + 24.0f;
@@ -12710,7 +12830,7 @@ int main(int argc, char **argv)
 		   scene are enough; the overlay only where its controls exist nowhere else */
 		if (!(mode == MODE_PLAY && touch_layout_active())) {
 			lower_screen_shown = mode == MODE_SELECT || panel == PANEL_GUIDE   /* the guide's text is there */
-				|| (panel == PANEL_SYNC && sync_step == SYNC_ADDRESS);   /* the keypad */
+				|| (panel == PANEL_SYNC && sync_step == SYNC_ADDRESS && !options_clay_wide());   /* the keypad (Clay: on the main screen) */
 		}
 #endif
 		int menu_on_main = 0;
@@ -12721,7 +12841,7 @@ int main(int argc, char **argv)
 		/* PC: the menus, slots, options, choices, backlog... are on the main screen and answer
 		   the mouse (hot_rows); the overlay only where its controls exist nowhere else (the
 		   game list, Sync Saves, the gallery) */
-		if (lower_screen_shown && !(mode == MODE_SELECT || (mode == MODE_ERROR && !options_clay_wide()) || panel == PANEL_SYNC
+		if (lower_screen_shown && !(mode == MODE_SELECT || (mode == MODE_ERROR && !options_clay_wide()) || (panel == PANEL_SYNC && !options_clay_wide())
 			|| waiting == PLAY_GALLERY || (mode == MODE_PLAY && touch_layout_active()))) {
 			lower_screen_shown = 0;
 			menu_on_main = 1;

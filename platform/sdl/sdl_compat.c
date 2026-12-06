@@ -789,7 +789,8 @@ typedef struct {
 	unsigned sharp_generation[2];
 } TexHandle;
 
-static unsigned sharp_generation = 1;   /* render-target contents lost (Android): made again */
+static unsigned sharp_generation = 1;
+static unsigned tex_changes;   /* bumped whenever a texture's pixels change */   /* render-target contents lost (Android): made again */
 
 static void drop_sharp(TexHandle *handle, int output)
 {
@@ -812,6 +813,7 @@ bool C3D_TexInit(C3D_Tex *tex, u16 width, u16 height, GPU_TEXCOLOR format)
 	tex->width = width;
 	tex->height = height;
 	tex->dirty = 1;
+	++tex_changes;   /* a picture changed: the next frame is drawn (frame_same) */
 	tex->linear_filter = 1;
 	return true;
 }
@@ -864,6 +866,7 @@ void C3D_TexUploadRGBA(C3D_Tex *tex, const unsigned char *pixels, int width, int
 			(size_t)(width < tex->width ? width : tex->width) * 4);
 	}
 	tex->dirty = 1;
+	++tex_changes;   /* a picture changed: the next frame is drawn (frame_same) */
 }
 
 void C3D_TexUploadHD(C3D_Tex *tex, const unsigned char *pixels, int width, int height,
@@ -883,6 +886,7 @@ void C3D_TexUploadHD(C3D_Tex *tex, const unsigned char *pixels, int width, int h
 	tex->density_x = (float)width / (float)logical_w;
 	tex->density_y = (float)height / (float)logical_h;
 	tex->dirty = 1;
+	++tex_changes;   /* a picture changed: the next frame is drawn (frame_same) */
 }
 
 int (*vn_texture_memory_hook)(void);
@@ -1733,6 +1737,57 @@ void vn_log(const char *format, ...)
 	boot_log("%u ms: %s", (unsigned)SDL_GetTicks(), line);
 }
 
+/* FNV-1a over a frame's description: what is drawn (each command, texts by content), the
+   pictures' change counter and the layout of the screens and windows. */
+static uint64_t frame_hash_bytes(uint64_t h, const void *data, size_t size)
+{
+	const unsigned char *p = data;
+	for (size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+	return h;
+}
+
+/* Whether this frame would look exactly like the last one drawn (and so need not be). */
+static int frame_same(void)
+{
+	static uint64_t last_hash;
+	static int frames_since_drawn;
+	uint64_t h = 0xcbf29ce484222325ull;
+	for (int i = 0; i < 2; ++i) {
+		const DrawQueue *q = &queues[i];
+		h = frame_hash_bytes(h, &q->count, sizeof(q->count));
+		for (int k = 0; k < q->count; ++k) {
+			DrawCmd cmd = q->items[k];   /* commands are zeroed when made: padding is stable */
+			cmd.seq = 0;
+			char *text = cmd.text;
+			cmd.text = NULL;
+			h = frame_hash_bytes(h, &cmd, sizeof(cmd));
+			if (text != NULL) h = frame_hash_bytes(h, text, strlen(text));
+		}
+		const C3D_RenderTarget *t = &targets[i];
+		h = frame_hash_bytes(h, &t->clear, sizeof(t->clear));
+		h = frame_hash_bytes(h, &t->place, sizeof(t->place));
+		h = frame_hash_bytes(h, &t->logical_w, sizeof(t->logical_w));
+		h = frame_hash_bytes(h, &t->logical_h, sizeof(t->logical_h));
+		h = frame_hash_bytes(h, &t->scale, sizeof(t->scale));
+		h = frame_hash_bytes(h, &t->texture, sizeof(t->texture));
+	}
+	for (int o = 0; o < output_count; ++o) {
+		h = frame_hash_bytes(h, &outputs[o].width, sizeof(outputs[o].width));
+		h = frame_hash_bytes(h, &outputs[o].height, sizeof(outputs[o].height));
+	}
+	h = frame_hash_bytes(h, &tex_changes, sizeof(tex_changes));
+	h = frame_hash_bytes(h, &sharp_generation, sizeof(sharp_generation));
+	h = frame_hash_bytes(h, &overlay_visible, sizeof(overlay_visible));
+	h = frame_hash_bytes(h, &top_crop_x0, sizeof(top_crop_x0));
+	h = frame_hash_bytes(h, &top_crop_x1, sizeof(top_crop_x1));
+	/* drawn anyway: a screenshot asked for, and once a second (a lost surface, a missed change) */
+	int same = h == last_hash && pending_shot == NULL && frames_since_drawn < 60;
+	if (same) ++frames_since_drawn;
+	else frames_since_drawn = 0;
+	last_hash = h;
+	return same;
+}
+
 void C3D_FrameEnd(u8 flags)
 {
 	(void)flags;
@@ -1743,6 +1798,22 @@ void C3D_FrameEnd(u8 flags)
 	place_targets();
 	fit_targets_to_places();
 #endif
+	/* Nothing changed since the last frame (same drawing, same pictures, same layout): skip
+	   the drawing and presenting, the costly part (a phone's GPU and battery, a 4K TV). The
+	   loop keeps its pace (timing in frames is unchanged); only the picture is not redone. */
+	if (frame_same()) {
+		for (int i = 0; i < 2; ++i) {
+			DrawQueue *q = &queues[i];
+			for (int k = 0; k < q->count; ++k) free(q->items[k].text);
+			q->count = 0;
+		}
+		current_target = NULL;
+		static Uint64 idle_last;
+		Uint64 idle_now = SDL_GetTicks64();
+		if (idle_last != 0 && idle_now - idle_last < 16) SDL_Delay((Uint32)(16 - (idle_now - idle_last)));
+		idle_last = SDL_GetTicks64();
+		return;
+	}
 	for (int i = 0; i < 2; ++i) {
 		replay(&targets[i]);
 	}

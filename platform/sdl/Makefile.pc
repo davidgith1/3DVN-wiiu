@@ -11,7 +11,7 @@ CFLAGS += -DVN_DEBUG
 endif
 SOURCES := $(wildcard source/*.c) platform/sdl/sdl_compat.c
 
-3dvn-pc: $(SOURCES) $(wildcard source/*.h) platform/sdl/sdl_compat.h
+3dvn-pc: $(SOURCES) $(wildcard source/*.h) platform/sdl/sdl_compat.h third_party/sdl_gamecontrollerdb/gamecontrollerdb.h
 	$(CC) $(CFLAGS) -o $@ $(SOURCES) $(LDLIBS)
 
 clean:

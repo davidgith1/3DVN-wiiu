@@ -29,11 +29,16 @@ licenses. No game content is included anywhere in this repository or its release
 ## PC build
 
 - **SDL2** and **SDL2_ttf**, from your system: zlib license.
+- **SDL_GameControllerDB** (<https://github.com/mdqinc/SDL_GameControllerDB>, community game
+  controller mappings, `third_party/sdl_gamecontrollerdb/gamecontrollerdb.txt` at commit 7593c5f,
+  compiled in by `tools/gen_gamecontrollerdb.py`; also in the Android app): zlib license,
+  Copyright (C) 1997-2025 Sam Lantinga (`third_party/sdl_gamecontrollerdb/LICENSE`).
 
 ## Android app
 
 - **SDL2** 2.32.10 and **SDL2_ttf** 2.24.0 (built into the APK): zlib license.
   Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>.
+- **SDL_GameControllerDB** (Android mappings, compiled in): zlib license, see the PC build.
 - **FreeType** (vendored by SDL2_ttf, built into the APK): FreeType License (FTL).
   Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org).
   All rights reserved.
@@ -147,7 +152,7 @@ Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licen
   altered: ported into the engine); 3. this notice may not be removed or altered from any
   source distribution. Provided "as is", without warranty of any kind.
 
-## zlib license (SDL2, SDL2_ttf, zlib, libctru, citro2d, citro3d, wut)
+## zlib license (SDL2, SDL2_ttf, SDL_GameControllerDB, zlib, libctru, citro2d, citro3d, wut)
 
     This software is provided 'as-is', without any express or implied warranty. In no event
     will the authors be held liable for any damages arising from the use of this software.

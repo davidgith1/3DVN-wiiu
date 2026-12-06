@@ -35,6 +35,7 @@
 #include "xp3.h"
 #include "onscripter.h"
 #include "engine_saves.h"
+#include "ui_style.h"   /* colours, spacing, radii of 3DVN's own screens */
 #include "onscripter_bridge.h"
 #ifdef VN_ONSCRIPTER
 #include <sys/time.h>
@@ -3693,17 +3694,7 @@ static void advance(void)
 
 /* ---------- drawing ---------- */
 
-/* The library's and the new screens' colours ("Ocean slate") and spacing */
-#define LIB_BG C2D_Color32(15, 26, 34, 255)   /* colours: "Ocean slate" */
-#define LIB_CARD C2D_Color32(24, 38, 48, 255)
-#define LIB_ACCENT C2D_Color32(79, 195, 217, 255)
-#define LIB_TEXT C2D_Color32(231, 241, 245, 255)
-#define LIB_DIM C2D_Color32(157, 178, 189, 255)
-#define LIB_ON_ACCENT C2D_Color32(4, 35, 43, 255)
-#define LIB_PAD 14.0f
-#define LIB_GAP 10.0f
-
-static const u32 COLOR_ACCENT = 0xFFD9C34F;  /* ABGR of (79,195,217): Ocean slate cyan */
+static const u32 COLOR_ACCENT = UI_ACCENT;  /* Ocean slate cyan (ui_style.h, as LIB_* there) */
 
 static u32 rgb_color(unsigned rgb, u8 alpha)
 {
@@ -3718,12 +3709,12 @@ static u32 game_accent(void)
 
 static u32 game_panel(u8 alpha)
 {
-	return config.has_panel ? rgb_color(config.panel, alpha) : C2D_Color32(15, 26, 34, alpha);
+	return config.has_panel ? rgb_color(config.panel, alpha) : UI_BG_A(alpha);
 }
 
 static u32 game_text(void)
 {
-	return config.has_text ? rgb_color(config.text, 255) : C2D_Color32(231, 241, 245, 255);
+	return config.has_text ? rgb_color(config.text, 255) : UI_TEXT;
 }
 
 /* 3DVN's own screens (menus, saves, options, backlog, guide, sync...): Ocean slate in every
@@ -3735,23 +3726,23 @@ static u32 theme_accent(void)
 
 static u32 theme_panel(u8 alpha)
 {
-	return C2D_Color32(15, 26, 34, alpha);
+	return UI_BG_A(alpha);
 }
 
 /* Buttons and list rows on the bottom screen. */
 static u32 theme_item(void)
 {
-	return C2D_Color32(30, 47, 58, 255);
+	return UI_ITEM;
 }
 
 static u32 theme_text(void)
 {
-	return C2D_Color32(231, 241, 245, 255);
+	return UI_TEXT;
 }
 
 static u32 theme_dark_text(void)
 {
-	return C2D_Color32(4, 35, 43, 255);
+	return UI_ON_ACCENT;
 }
 
 static void rect(float x, float y, float w, float h, u32 color, float z)
@@ -3856,7 +3847,7 @@ static void draw_panel(int image, float x, float y, float w, float h, u32 color,
 	if (picture != NULL) {
 		C2D_DrawImageAt(picture->image, x, y, z, NULL, w / (float)picture->width, h / (float)picture->height);
 	} else if (w < TOP_W - 1.0f || h < 200.0f) {   /* buttons, rows, boxes: rounded */
-		round_rect(x, y, w, h, h < 40.0f ? 8.0f : 12.0f, color, z);
+		round_rect(x, y, w, h, h < 40.0f ? UI_RADIUS_SMALL : UI_RADIUS, color, z);
 	} else {   /* a whole screen's backdrop */
 		rect(x, y, w, h, color, z);
 	}
@@ -4772,7 +4763,7 @@ static void draw_backlog_cards(void)
 		const BacklogEntry *entry = &backlog.entries[slot];
 		float y = LOG_TOP + row * LOG_ROW_H, h = LOG_ROW_H - 6.0f;
 		int voiced = log_voice[slot][0] != '\0';
-		round_rect(LIB_PAD, y, BOTTOM_W - 2 * LIB_PAD, h, 12.0f, lighten(theme_item(), age == 0 ? 22 : 12), Z_BOX);
+		round_rect(LIB_PAD, y, BOTTOM_W - 2 * LIB_PAD, h, UI_RADIUS, lighten(theme_item(), age == 0 ? 22 : 12), Z_BOX);
 		float text_x = LIB_PAD + 12.0f, text_w = BOTTOM_W - 2 * LIB_PAD - 24.0f - (voiced ? 36.0f : 0.0f);
 		float line_y = y + 6.0f;
 		if (entry->speaker[0]) {
@@ -4807,7 +4798,7 @@ static void draw_backlog_cards(void)
 		}
 	}
 	Button close = log_close_button();
-	round_rect(close.x, close.y, close.w, close.h, 14.0f, lighten(theme_item(), 8), Z_BOX);
+	round_rect(close.x, close.y, close.w, close.h, UI_RADIUS_CARD, lighten(theme_item(), 8), Z_BOX);
 	draw_centered(close.label, close.x, close.y, close.w, close.h, 0.5f, theme_text(), Z_TEXT);
 }
 
@@ -5463,7 +5454,7 @@ static void library_picture(int i, float x, float y, float w, float h, float z, 
 	Picture *thumb = cover_first ? (cover != NULL ? cover : scene_pic) : scene_pic;
 	if (!cover_first && thumb == NULL && cover != NULL) {   /* a cover in a wide box: whole, at the left */
 		float scale = h / (float)cover->height;
-		rect(x, y, w, h, C2D_Color32(24, 38, 48, 255), z);
+		rect(x, y, w, h, UI_CARD, z);
 		C2D_DrawImageAt(cover->image, x, y, z + 0.001f, NULL, scale, scale);
 		return;
 	}
@@ -5578,7 +5569,7 @@ static void draw_library_bottom(void)
 		int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
 		snprintf(label, sizeof(label), "%s  %s", resume ? "Continue" : "Play", title);
 		int on = !list_extra_focus;
-		round_rect(LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, 14.0f, on ? LIB_ACCENT : LIB_CARD, Z_BOX);
+		round_rect(LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, UI_RADIUS_CARD, on ? LIB_ACCENT : LIB_CARD, Z_BOX);
 		draw_centered(label, LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, 0.55f,
 			on ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
 		float tile_w = library_tile_w(), tile_h = tile_w * 4.0f / 3.0f, pitch = library_pitch();
@@ -5612,7 +5603,7 @@ static void draw_library_bottom(void)
 			rect(BOTTOM_W - 5.0f, LIB_GRID_Y + at, 3.0f, bar, C2D_Color32(90, 96, 106, 255), Z_TEXT);
 		}
 	}
-	round_rect(LIB_PAD, SELECT_EXIT_Y, BOTTOM_W - 2 * LIB_PAD, 34, 12.0f, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
+	round_rect(LIB_PAD, SELECT_EXIT_Y, BOTTOM_W - 2 * LIB_PAD, 34, UI_RADIUS, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
 	draw_centered("Exit", LIB_PAD, SELECT_EXIT_Y, BOTTOM_W - 2 * LIB_PAD, 34, 0.5f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
 }
 
@@ -5661,7 +5652,7 @@ static void draw_library_wide(void)
 			draw_line(">", TOP_W - 10.0f, WIDE_ROW_Y + WIDE_TILE_H / 2.0f - 10.0f, 0.6f, LIB_DIM, Z_TEXT, 0.0f);
 	}
 	float ex = TOP_W - LIB_PAD - WIDE_EXIT_W, ey = TOP_H - WIDE_EXIT_H - 4.0f;
-	round_rect(ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, 8.0f, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
+	round_rect(ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, UI_RADIUS_SMALL, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
 	draw_centered("Exit", ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, 0.36f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
 	hot_add(ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, &wide_pick, -2);
 	if (game_count > 0)
@@ -7492,8 +7483,8 @@ static void draw_quick_menu_wide(void)
 	if (quick_focus >= count) quick_focus = count - 1;
 	const float x0 = TOP_W - QW_W;
 	rect(0, 0, x0, TOP_H, C2D_Color32(6, 12, 16, 110), Z_OVERLAY - 0.02f);   /* the scene, a little dimmed */
-	rect(x0, 0, QW_W, TOP_H, C2D_Color32(21, 34, 44, 245), Z_OVERLAY - 0.01f);
-	rect(x0, 0, 1.0f, TOP_H, C2D_Color32(52, 70, 82, 255), Z_OVERLAY - 0.009f);
+	rect(x0, 0, QW_W, TOP_H, UI_SHEET_A(245), Z_OVERLAY - 0.01f);
+	rect(x0, 0, 1.0f, TOP_H, UI_HAIRLINE, Z_OVERLAY - 0.009f);
 	draw_heading("Paused", x0 + 12.0f, 8.0f, 0.55f, LIB_TEXT, Z_OVERLAY_TEXT, 0.0f);
 	char status[64];
 	status_text(status, sizeof(status));
@@ -7511,7 +7502,7 @@ static void draw_quick_menu_wide(void)
 		case QK_AUTO:
 		case QK_SKIP: {
 			int on = it->kind == QK_AUTO ? auto_mode : reader_skip;
-			u32 face = focused ? LIB_ACCENT : on ? C2D_Color32(31, 74, 86, 255) : LIB_CARD;
+			u32 face = focused ? LIB_ACCENT : on ? UI_ON_FILL : LIB_CARD;
 			round_rect(it->x, it->y, it->w, it->h, 13.0f, face, z);
 			char label[32];
 			snprintf(label, sizeof(label), "%s  %s", it->kind == QK_AUTO ? "Auto" : "Skip", on ? "on" : "off");
@@ -7532,9 +7523,9 @@ static void draw_quick_menu_wide(void)
 			int steps = it->kind == QK_SPEED ? 3 : 10;
 			draw_line(it->kind == QK_SPEED ? "Text speed" : "Voice", it->x, it->y, 0.32f, focused ? LIB_TEXT : LIB_DIM, zt, 80.0f);
 			float tx = it->x + 96.0f, tw = it->w - 104.0f, mid = it->y + it->h / 2.0f, fill = tw * (float)value / (float)steps;
-			round_rect(tx, mid - 2.0f, tw, 4.0f, 2.0f, C2D_Color32(52, 70, 82, 255), z);
+			round_rect(tx, mid - 2.0f, tw, 4.0f, 2.0f, UI_TRACK, z);
 			if (fill > 0.0f) round_rect(tx, mid - 2.0f, fill, 4.0f, 2.0f, LIB_ACCENT, z + 0.001f);
-			if (focused) round_rect(tx + fill - 7.0f, mid - 7.0f, 14.0f, 14.0f, 7.0f, C2D_Color32(79, 195, 217, 90), z + 0.002f);
+			if (focused) round_rect(tx + fill - 7.0f, mid - 7.0f, 14.0f, 14.0f, 7.0f, UI_ACCENT_HALO, z + 0.002f);
 			round_rect(tx + fill - 5.0f, mid - 5.0f, 10.0f, 10.0f, 5.0f, LIB_TEXT, z + 0.003f);
 			break;
 		}
@@ -7592,9 +7583,9 @@ static void quick_slider(const QuickItem *it, const char *label, int value, int 
 	draw_line(label, it->x, it->y + 2.0f, 0.42f, focused ? LIB_TEXT : LIB_DIM, Z_TEXT, 86.0f);
 	float tx = it->x + 96.0f, tw = it->w - 104.0f, mid = it->y + it->h / 2.0f;
 	float fill = tw * (float)value / (float)steps;
-	round_rect(tx, mid - 2.5f, tw, 5.0f, 2.5f, C2D_Color32(52, 70, 82, 255), Z_BOX + 0.005f);
+	round_rect(tx, mid - 2.5f, tw, 5.0f, 2.5f, UI_TRACK, Z_BOX + 0.005f);
 	if (fill > 0.0f) round_rect(tx, mid - 2.5f, fill, 5.0f, 2.5f, LIB_ACCENT, Z_BOX + 0.006f);
-	if (focused) round_rect(tx + fill - 9.0f, mid - 9.0f, 18.0f, 18.0f, 9.0f, C2D_Color32(79, 195, 217, 90), Z_BOX + 0.007f);
+	if (focused) round_rect(tx + fill - 9.0f, mid - 9.0f, 18.0f, 18.0f, 9.0f, UI_ACCENT_HALO, Z_BOX + 0.007f);
 	round_rect(tx + fill - 6.0f, mid - 6.0f, 12.0f, 12.0f, 6.0f, LIB_TEXT, Z_BOX + 0.008f);
 }
 
@@ -7615,7 +7606,7 @@ static void draw_quick_menu(int cursor)
 		float card_h = sheet_top - 18.0f - 10.0f;
 		if (card_h > 96.0f) card_h = 96.0f;
 		float cy = sheet_top - 12.0f - card_h;
-		round_rect(LIB_PAD, cy, BOTTOM_W - 2 * LIB_PAD, card_h, 14.0f, LIB_CARD, Z_BOX);
+		round_rect(LIB_PAD, cy, BOTTOM_W - 2 * LIB_PAD, card_h, UI_RADIUS_CARD, LIB_CARD, Z_BOX);
 		float ty = cy + 10.0f, tw = BOTTOM_W - 2 * LIB_PAD - 24.0f;
 		if (entry->speaker[0]) {
 			draw_line(entry->speaker, LIB_PAD + 12.0f, ty, 0.4f, LIB_ACCENT, Z_TEXT, tw);
@@ -7641,8 +7632,8 @@ static void draw_quick_menu(int cursor)
 		}
 	}
 	/* the sheet */
-	round_rect(0, sheet_top, BOTTOM_W, lower_h() - sheet_top + 30.0f, 20.0f, C2D_Color32(21, 34, 44, 255), Z_BOX - 0.01f);
-	round_rect(BOTTOM_W / 2.0f - 18.0f, sheet_top + 7.0f, 36.0f, 4.0f, 2.0f, C2D_Color32(70, 90, 104, 255), Z_BOX);
+	round_rect(0, sheet_top, BOTTOM_W, lower_h() - sheet_top + 30.0f, UI_RADIUS_SHEET, UI_SHEET, Z_BOX - 0.01f);
+	round_rect(BOTTOM_W / 2.0f - 18.0f, sheet_top + 7.0f, 36.0f, 4.0f, 2.0f, UI_HANDLE, Z_BOX);
 	draw_heading("Paused", LIB_PAD, sheet_top + 16.0f, 0.62f, LIB_TEXT, Z_TEXT, 0.0f);
 	char status[64];
 	status_text(status, sizeof(status));
@@ -7659,10 +7650,10 @@ static void draw_quick_menu(int cursor)
 		case QK_SKIP: {
 			int on = it->kind == QK_AUTO ? auto_mode : reader_skip;
 			if (focused) round_rect(it->x - 2, it->y - 2, it->w + 4, it->h + 4, 14.0f, LIB_TEXT, Z_BOX - 0.002f);
-			round_rect(it->x, it->y, it->w, it->h, 12.0f, on ? C2D_Color32(31, 74, 86, 255) : LIB_CARD, Z_BOX);
+			round_rect(it->x, it->y, it->w, it->h, UI_RADIUS, on ? UI_ON_FILL : LIB_CARD, Z_BOX);
 			if (on) {   /* a thin accent line inside: on */
 				round_rect(it->x + 1, it->y + 1, it->w - 2, it->h - 2, 11.0f, LIB_ACCENT, Z_BOX + 0.001f);
-				round_rect(it->x + 2, it->y + 2, it->w - 4, it->h - 4, 10.0f, C2D_Color32(31, 74, 86, 255), Z_BOX + 0.002f);
+				round_rect(it->x + 2, it->y + 2, it->w - 4, it->h - 4, 10.0f, UI_ON_FILL, Z_BOX + 0.002f);
 			}
 			char label[32];
 			snprintf(label, sizeof(label), "%s  %s", it->kind == QK_AUTO ? "Auto" : "Skip", on ? "on" : "off");
@@ -7671,7 +7662,7 @@ static void draw_quick_menu(int cursor)
 		}
 		case QK_TILE: {
 			u32 face = focused ? LIB_ACCENT : LIB_CARD, ink = focused ? LIB_ON_ACCENT : LIB_TEXT;
-			round_rect(it->x, it->y, it->w, it->h, 12.0f, face, Z_BOX);
+			round_rect(it->x, it->y, it->w, it->h, UI_RADIUS, face, Z_BOX);
 			int label = menu_items[it->item];
 			draw_menu_icon(label, it->x + it->w / 2.0f, it->y + 19.0f, ink, Z_TEXT);
 			draw_centered(quick_tile_label(label), it->x, it->y + 30.0f, it->w, 22.0f, 0.36f, ink, Z_TEXT);
@@ -7685,11 +7676,11 @@ static void draw_quick_menu(int cursor)
 			break;
 		case QK_BACK:
 			if (focused) round_rect(it->x - 2, it->y - 2, it->w + 4, it->h + 4, 24.0f, LIB_TEXT, Z_BOX - 0.002f);
-			round_rect(it->x, it->y, it->w, it->h, 22.0f, LIB_ACCENT, Z_BOX);
+			round_rect(it->x, it->y, it->w, it->h, UI_RADIUS_PILL, LIB_ACCENT, Z_BOX);
 			draw_centered("Back to the story", it->x, it->y, it->w, it->h, 0.5f, LIB_ON_ACCENT, Z_TEXT);
 			break;
 		case QK_QUIT:
-			round_rect(it->x, it->y, it->w, it->h, 22.0f, focused ? LIB_ACCENT : LIB_CARD, Z_BOX);
+			round_rect(it->x, it->y, it->w, it->h, UI_RADIUS_PILL, focused ? LIB_ACCENT : LIB_CARD, Z_BOX);
 			draw_menu_icon(LABEL_QUIT, it->x + it->w / 2.0f, it->y + it->h / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
 			break;
 		}
@@ -10923,8 +10914,8 @@ static void draw_bottom(C3D_RenderTarget *target)
 		int strip_count = strip_set(strip, strip_actions);
 		if (reader_active()) {   /* the reading bar: icon and label, an accent pill for what is on */
 			float top = strip_y();
-			rect(0, top, BOTTOM_W, lower_h() - top, C2D_Color32(21, 34, 44, 255), Z_BOX - 0.01f);
-			rect(0, top, BOTTOM_W, 1.0f, C2D_Color32(52, 70, 82, 255), Z_BOX - 0.005f);
+			rect(0, top, BOTTOM_W, lower_h() - top, UI_SHEET, Z_BOX - 0.01f);
+			rect(0, top, BOTTOM_W, 1.0f, UI_HAIRLINE, Z_BOX - 0.005f);
 		}
 		for (int index = 0; index < strip_count; ++index) {
 			int on = (strip_actions[index] == AUTO_BUTTON && auto_mode)

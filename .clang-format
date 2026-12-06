@@ -1,0 +1,48 @@
+# 3DVN's C style, for new code and for formatting a selection in an editor. The existing files
+# are not run through it: it only roughly matches them, and a reformat would bury the history.
+Language: Cpp
+BasedOnStyle: LLVM
+# tabs for indentation and continuation, shown 8 wide
+UseTab: ForContinuationAndIndentation
+IndentWidth: 8
+TabWidth: 8
+ContinuationIndentWidth: 8
+ColumnLimit: 120
+# braces: on the same line for control statements and types, on their own line for functions
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+  AfterControlStatement: Never
+  AfterStruct: false
+  AfterEnum: false
+  AfterUnion: false
+  BeforeElse: false
+  BeforeWhile: false
+IndentCaseLabels: false
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AlwaysBreakAfterReturnType: None
+PointerAlignment: Right
+AlignAfterOpenBracket: DontAlign
+AlignOperands: DontAlign
+AlignConsecutiveMacros: None
+AlignEscapedNewlines: DontAlign
+BinPackArguments: true
+AllowAllArgumentsOnNextLine: false
+AllowAllParametersOfDeclarationOnNextLine: false
+BinPackParameters: true
+BreakBeforeBinaryOperators: NonAssignment
+BreakBeforeTernaryOperators: true
+# comments: three spaces before a trailing /* */, left as written otherwise
+SpacesBeforeTrailingComments: 3
+AlignTrailingComments: false
+ReflowComments: false
+SortIncludes: Never
+IndentPPDirectives: None
+MaxEmptyLinesToKeep: 1
+KeepEmptyLinesAtTheStartOfBlocks: false
+SpaceAfterCStyleCast: false
+Cpp11BracedListStyle: true

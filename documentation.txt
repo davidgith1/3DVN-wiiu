@@ -53,6 +53,9 @@ DEVKITPRO and DEVKITARM environment variables set.
 
 Copy 3dvn.3dsx to sd:/3ds/ and launch it from the Homebrew Launcher.
 
+Code style: .clang-format at the top describes it (tabs, 8 wide); use it on new or
+changed lines only (e.g. clang-format --lines), not on whole existing files.
+
 
 ------------------------------------------------------------------------------
 3. INSTALLING AND RUNNING A GAME

@@ -163,9 +163,19 @@ typedef enum {
 } Wait;
 
 static float lower_h(void);
+/* The layout 3DVN's own screens are drawn for (ui_layout):
+   UI_TWO_SCREENS  two screens, the lower one 240 tall: 3DS, Wii U, the PC's two windows, and
+                   a phone upright while it reads in ADV or NVL
+   UI_PHONE_TALL   a tall lower screen: a phone upright showing a list, a menu or the Reader page
+   UI_ONE_PICTURE  one picture: a TV, the PC's window, PSP, a phone held sideways */
+typedef enum { UI_TWO_SCREENS, UI_PHONE_TALL, UI_ONE_PICTURE } UiLayout;
+static UiLayout ui_layout(void);
+static int ui_two_screens(void);
+static int ui_tall(void);
+static int ui_one_picture(void);
 /* A phone upright: the bottom buttons (Exit, Game list, Close, Back) lifted off the screen's
    bottom edge, nearer the thumb and the choices above them */
-#define TALL_LIFT (lower_h() > 240.0f ? lower_h() * 0.07f : 0.0f)
+#define TALL_LIFT (ui_tall() ? lower_h() * 0.07f : 0.0f)
 #define SELECT_EXIT_Y (lower_h() - 40.0f - TALL_LIFT)   /* the game list's Exit button */
 /* Android: a TV remote has only the D-pad, A and Back, and START never quits there, so the
    D-pad also stops on every list's bottom button (VN_DPAD_EXTRA_BUTTON, as on the PSP): the
@@ -812,6 +822,18 @@ static float lower_h(void)
 	return 240.0f;
 #endif
 }
+
+static UiLayout ui_layout(void)
+{
+	if (lower_h() > 240.0f) return UI_PHONE_TALL;
+#if defined(VN_SDL) && !defined(__WIIU__)
+	if (vn_single_screen()) return UI_ONE_PICTURE;
+#endif
+	return UI_TWO_SCREENS;
+}
+static int ui_two_screens(void) { return ui_layout() == UI_TWO_SCREENS; }
+static int ui_tall(void) { return ui_layout() == UI_PHONE_TALL; }
+static int ui_one_picture(void) { return ui_layout() == UI_ONE_PICTURE; }
 #define GUIDE_TOP (guide_on_main ? 30.0f : 48.0f)   /* below the heading */
 #define GUIDE_BOTTOM (guide_on_main ? TOP_H - 28.0f : lower_h() - 56.0f)   /* above the hint and Back */
 #define GUIDE_LINE_H (LINE_UNITS_MAIN * GUIDE_SCALE)
@@ -4619,12 +4641,11 @@ static void draw_backdrop(int image, u8 tint_alpha)
 	}
 }
 
-static int options_clay_wide(void);
 static void draw_backlog_clay(void);
 
 static void draw_backlog(void)
 {
-	if (options_clay_wide()) {   /* one picture (TV, the PC's window): the Clay layout */
+	if (ui_one_picture()) {   /* one picture (TV, the PC's window): the Clay layout */
 		draw_backlog_clay();
 		return;
 	}
@@ -4669,14 +4690,14 @@ static void draw_backlog(void)
 #define LOG_ROWS log_rows()
 #define LOG_ROW_H log_row_h()
 #define LOG_TOP log_top()
-static float log_row_h(void) { return lower_h() > 240.0f ? 62.0f : 36.0f; }   /* a phone upright: two lines */
-static float log_top(void) { return lower_h() > 240.0f ? 70.0f : 24.0f; }
+static float log_row_h(void) { return ui_tall() ? 62.0f : 36.0f; }   /* a phone upright: two lines */
+static float log_top(void) { return ui_tall() ? 70.0f : 24.0f; }
 static int log_drag, log_drag_moved;   /* touch drag state */
 static float log_drag_y, log_drag_x, log_drag_start;
 
 static int log_rows(void)   /* 5 on a 240-tall screen, more on a taller one (Reader) */
 {
-	float bottom = lower_h() > 240.0f ? lower_h() - 64.0f : lower_h() - 36.0f;
+	float bottom = ui_tall() ? lower_h() - 64.0f : lower_h() - 36.0f;
 	int fit = (int)((bottom - LOG_TOP) / LOG_ROW_H);
 	return fit < 5 ? 5 : fit;
 }
@@ -4684,7 +4705,7 @@ static int hit_button(const Button *buttons, int count, const touchPosition *tou
 /* The Close button beside the hint along the bottom edge. */
 static Button log_close_button(void)
 {
-	if (lower_h() > 240.0f) return (Button){LIB_PAD, lower_h() - 54.0f, BOTTOM_W - 2.0f * LIB_PAD, 40.0f, "Back to the story"};
+	if (ui_tall()) return (Button){LIB_PAD, lower_h() - 54.0f, BOTTOM_W - 2.0f * LIB_PAD, 40.0f, "Back to the story"};
 	return (Button){BOTTOM_W - 86.0f, lower_h() - 32.0f, 72.0f, 28.0f, "Close"};
 }
 
@@ -4712,7 +4733,7 @@ static void draw_play_icon(float x, float y, float size)
 
 static void draw_backlog_touch(void)
 {
-	if (lower_h() > 240.0f) {   /* a phone upright: the Clay layout */
+	if (ui_tall()) {   /* a phone upright: the Clay layout */
 		draw_backlog_clay();
 		return;
 	}
@@ -4847,7 +4868,7 @@ static void draw_game_menu(void)
 static int option_rows(void);
 static int option_visible(void)
 {
-	int fit = (int)((lower_h() - 36.0f - TALL_LIFT - 8.0f - (lower_h() > 240.0f ? 80.0f : 34.0f) + 5.0f) / 35.0f);   /* as LIST_EXTRA_Y */
+	int fit = (int)((lower_h() - 36.0f - TALL_LIFT - 8.0f - (ui_tall() ? 80.0f : 34.0f) + 5.0f) / 35.0f);   /* as LIST_EXTRA_Y */
 	if (fit > option_rows()) fit = option_rows();
 	return fit < 6 ? 6 : fit;
 }
@@ -4921,12 +4942,11 @@ static void option_texts(const char **labels, const char **values)
 	}
 }
 
-static int options_clay_wide(void);
 static void draw_options_clay(float width, float height, int wide);
 
 static void draw_options(void)
 {
-	if (options_clay_wide()) {   /* one picture (TV, the PC's window): the Clay layout, two columns */
+	if (ui_one_picture()) {   /* one picture (TV, the PC's window): the Clay layout, two columns */
 		draw_options_clay(TOP_W, TOP_H, 1);
 		return;
 	}
@@ -5098,11 +5118,10 @@ static void draw_gallery(void)
 }
 
 static void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint);
-static int options_clay_wide(void);
 
 static void draw_title_menu(void)
 {
-	if (options_clay_wide()) {   /* one picture: the game's menu picture, a Clay card over it */
+	if (ui_one_picture()) {   /* one picture: the game's menu picture, a Clay card over it */
 		draw_backdrop(IMG_MENU_BG, 255);
 		const char *labels[9];
 		for (int index = 0; index < title_count; ++index) labels[index] = title_item_label(title_items[index]);
@@ -5417,21 +5436,8 @@ static int list_extra_focus;
    lower screens keep the plain list; the main screen shows the chosen game there too. */
 #define LIB_COLUMNS 3
 
-static int library_tall(void)
-{
-	return lower_h() > 240.0f;
-}
-
-/* One screen in landscape (TV, PC desktop mode, PSP, Android landscape): the whole library
-   on the main screen, a row of covers under the chosen game, no lower-screen overlay. */
-static int library_wide(void)
-{
-#ifdef VN_SDL
-	return vn_single_screen() && !library_tall();
-#else
-	return 0;
-#endif
-}
+/* One picture (TV, PC desktop mode, PSP, Android landscape): the whole library on the main
+   screen, a row of covers under the chosen game, no lower-screen overlay. */
 
 static int wide_pick = -1;   /* the mouse / a tap: the tile (or -2 Exit, -3 Play) under it */
 
@@ -5554,14 +5560,12 @@ static void draw_library_hero(float x, float y, float w, float h, float text_sca
 }
 
 static void draw_library_wide(void);
-static int quick_menu_active(void);
-static int quick_menu_wide(void);
 static void draw_quick_menu_wide(void);
 
 /* The main screen while choosing: the chosen game, large. */
 static void draw_library_top(void)
 {
-	if (library_wide()) {
+	if (ui_one_picture()) {
 		draw_library_wide();
 		return;
 	}
@@ -5784,7 +5788,7 @@ static void draw_library_wide(void)
    pointer becomes the selection (a click then chooses it, as A). */
 static u32 library_wide_pointer(u32 down)
 {
-	if (!library_wide()) return down;
+	if (!ui_one_picture()) return down;
 #ifdef __ANDROID__
 	float mx, my;
 	int moved, clicked;
@@ -5820,7 +5824,7 @@ static u32 library_wide_input(u32 down)
 /* Input on the tall library: the grid (D-pad / taps), the big button. Returns the keys left. */
 static u32 library_input(u32 down)
 {
-	if (library_wide()) return library_wide_input(down);
+	if (ui_one_picture()) return library_wide_input(down);
 	if (game_count == 0 || list_extra_focus) return down;
 	int col = select_cursor % LIB_COLUMNS;
 	if ((down & KEY_DRIGHT) && col < LIB_COLUMNS - 1 && select_cursor + 1 < game_count) ++select_cursor;
@@ -5865,7 +5869,7 @@ static void draw_top(C3D_RenderTarget *target)
 		draw_library_top();
 		return;
 	}
-	if (mode == MODE_ERROR && options_clay_wide()) {   /* one picture: a Clay card, Back to the list */
+	if (mode == MODE_ERROR && ui_one_picture()) {   /* one picture: a Clay card, Back to the list */
 		static int error_cursor;
 		const char *back[1] = {extras_mode ? "Back to the title" : "Back to the game list"};
 		error_cursor = 0;
@@ -5924,8 +5928,8 @@ static void draw_top(C3D_RenderTarget *target)
 	} else if (panel == PANEL_SAVE || panel == PANEL_LOAD) {
 		draw_slot_list();
 	} else if (panel == PANEL_MENU) {
-		if (quick_menu_wide()) draw_quick_menu_wide();   /* one picture: a panel at the right */
-		else if (!quick_menu_active()) draw_game_menu();   /* a phone upright: the menu is the sheet below */
+		if (ui_one_picture()) draw_quick_menu_wide();   /* one picture: a panel at the right */
+		else if (!ui_tall()) draw_game_menu();   /* a phone upright: the menu is the sheet below */
 	} else if (panel == PANEL_GLOSSARY) {
 		draw_glossary();
 	} else if (panel == PANEL_OPTIONS) {
@@ -6391,7 +6395,7 @@ static void draw_saves_clay(float width, float height, int wide);
 
 static void draw_slot_list(void)
 {
-	if (options_clay_wide()) {   /* one picture (TV, the PC's window): the Clay layout */
+	if (ui_one_picture()) {   /* one picture (TV, the PC's window): the Clay layout */
 		draw_saves_clay(TOP_W, TOP_H, 1);
 		return;
 	}
@@ -6414,11 +6418,10 @@ static int quit_choices(const char **labels, int *actions);
 static void leave_game(void);
 
 static void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint);
-static int options_clay_wide(void);
 
 static void draw_quit_confirm(void)
 {
-	if (options_clay_wide()) {   /* one picture: a Clay card over the scene */
+	if (ui_one_picture()) {   /* one picture: a Clay card over the scene */
 		const char *labels[4];
 		int actions[4];
 		int count = quit_choices(labels, actions);
@@ -6551,7 +6554,7 @@ static float tall_block_bottom(float top, float needed, float bottom_limit)
 /* The heading of a tall menu: right above its first choice (the top on short screens). */
 static float menu_header_y(float first_y)
 {
-	return lower_h() > 240.0f && first_y - 36.0f > 6.0f ? first_y - 36.0f : 6.0f;
+	return ui_tall() && first_y - 36.0f > 6.0f ? first_y - 36.0f : 6.0f;
 }
 
 static float touch_list_top = 34.0f;   /* where a list's first button may start (below a heading) */
@@ -6564,7 +6567,7 @@ static int touch_list_buttons(Button *out, const char *const *labels, int count,
 	   fits them in one, with room for their text */
 	int columns = count > 6 && (bottom - top - gap * (float)(count - 1)) / (float)count < 28.0f ? 2 : 1;
 	int rows = (count + columns - 1) / columns;
-	int tall = lower_h() > 240.0f;   /* a phone upright: bigger buttons, near the thumb */
+	int tall = ui_tall();   /* a phone upright: bigger buttons, near the thumb */
 	if (tall) bottom = tall_block_bottom(top, (float)rows * 52.0f + gap * (float)(rows - 1), bottom);
 	float h = rows > 0 ? fminf(tall ? 52.0f : 34.0f, (bottom - top - gap * (float)(rows - 1)) / (float)rows) : 0.0f;
 	float w = (BOTTOM_W - 40.0f - gap * (float)(columns - 1)) / (float)columns;
@@ -6596,7 +6599,7 @@ static void draw_touch_buttons(const char *header, const Button *buttons, int to
 		int selected = index == cursor;
 		draw_panel(selected ? IMG_ITEM_SEL : IMG_ITEM, b->x, b->y, b->w, b->h,
 			selected ? theme_accent() : lighten(theme_item(), 14), Z_BOX);
-		float scale = lower_h() > 240.0f ? fminf(0.66f, b->h / 44.0f) : fminf(0.55f, b->h / 42.0f);
+		float scale = ui_tall() ? fminf(0.66f, b->h / 44.0f) : fminf(0.55f, b->h / 42.0f);
 		draw_centered(b->label, b->x, b->y, b->w, b->h, scale,
 			selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(), Z_TEXT);
 	}
@@ -6613,9 +6616,9 @@ static int title_touch_labels(const char **labels)
 /* Save slots shown on the lower screen: 6, or as many as fit a taller one (Reader). */
 static int slot_visible(void)
 {
-	int fit = lower_h() > 240.0f ? (int)((LIST_EXTRA_Y - 8.0f - 70.0f + 5.0f) / 62.0f)   /* cards (a phone upright) */
+	int fit = ui_tall() ? (int)((LIST_EXTRA_Y - 8.0f - 70.0f + 5.0f) / 62.0f)   /* cards (a phone upright) */
 		: (int)((LIST_EXTRA_Y - 8.0f - 34.0f + 5.0f) / 35.0f);   /* rows of 30 px and more */
-	int least = lower_h() > 240.0f ? 4 : 6;
+	int least = ui_tall() ? 4 : 6;
 	return fit < least ? least : fit > SAVE_SLOTS ? SAVE_SLOTS : fit;
 }
 #define SLOT_VISIBLE slot_visible()
@@ -6703,7 +6706,7 @@ static void slot_when(long long at, char *out, size_t size)
 
 static void draw_slot_panel(void)
 {
-	if (lower_h() > 240.0f) {   /* a phone upright: the Clay layout */
+	if (ui_tall()) {   /* a phone upright: the Clay layout */
 		draw_saves_clay(BOTTOM_W, lower_h(), 0);
 		return;
 	}
@@ -6930,25 +6933,7 @@ static void opt_add_target(Clay_ElementId id, int row, int value, float dy)
 	opt_targets[opt_target_count++] = (OptTarget){data.boundingBox, row, value};
 }
 
-static int options_clay_wide(void)
-{
-#if defined(VN_SDL) && !defined(__WIIU__)
-	return vn_single_screen() && lower_h() <= 240.0f;
-#else
-	return 0;
-#endif
-}
-
-/* Options with Clay: on a tall lower screen, or the main screen of a one-picture layout. */
-static int options_clay_active(void)
-{
-#if defined(VN_SDL) && !defined(__WIIU__)
-	return lower_h() > 240.0f || vn_single_screen();
-#else
-	return 0;
-#endif
-}
-
+/* Options laid out with Clay: on a tall lower screen, or the main screen of one picture. */
 static void draw_options_clay(float width, float height, int wide)
 {
 	OptRow rows[16];
@@ -7127,8 +7112,6 @@ static void confirm_slot(void);
 static void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
 
 static int saves_tabs(void) { return mode == MODE_PLAY; }   /* the title screen only loads */
-
-static int saves_clay_active(void) { return options_clay_active(); }
 
 /* A save's picture in a box: the saved scene's background, or a + for an empty slot. */
 static void saves_picture(const SlotInfo *info, float x, float y, float w, float h, float z)
@@ -7666,11 +7649,6 @@ static void choose_quit(int action)
    "Paused", the game and playtime; the menu's items as a grid of tiles with icons; a wide
    "Back to the story" button. */
 
-static int quick_menu_active(void)
-{
-	return lower_h() > 240.0f;
-}
-
 static void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
 static int menu_touch_labels(const char **labels);
 
@@ -7732,11 +7710,6 @@ static void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
 static int endings_fit = 8;   /* rows the screen shows (set when drawn) */
 static int endings_pick = -1;   /* the mouse over Back */
 static Clay_BoundingBox endings_back_box;
-
-static int endings_clay_active(void)
-{
-	return options_clay_active();
-}
 
 static void endings_layout_chrome(float W, float H, int wide, int seen)
 {
@@ -7905,11 +7878,6 @@ static int log_pick = -1;   /* the mouse over a line (one picture) */
 static int log_entry_age[LOG_SHOWN], log_entry_count;
 static Clay_BoundingBox log_entry_box[LOG_SHOWN], log_back_box;
 
-static int backlog_clay_active(void)
-{
-	return options_clay_active();
-}
-
 static void log_play_voice(int age)
 {
 	if (age < 0 || age >= backlog.count) return;
@@ -7952,7 +7920,7 @@ static void log_layout_chrome(float W, float H, int wide)
 
 static void draw_backlog_clay(void)
 {
-	const int wide = options_clay_wide();
+	const int wide = ui_one_picture();
 	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
 	const float zb = wide ? Z_OVERLAY : Z_BOX, zt = wide ? Z_OVERLAY_TEXT : Z_TEXT;
 	const uint16_t f_text = wide ? 13 : 14, f_who = wide ? 11 : 12;
@@ -8118,14 +8086,6 @@ static const char *quick_tile_label(int label)
 /* One picture in landscape (TV, the PC's window, PSP): the quick menu is a panel at the right
    of the main screen, the scene left of it. */
 #define QW_W 250.0f
-static int quick_menu_wide(void)
-{
-#ifdef VN_SDL
-	return vn_single_screen() && !quick_menu_active();
-#else
-	return 0;
-#endif
-}
 
 static void draw_menu_icon(int item, float cx, float cy, u32 color, float z);
 static int backlog_slot(int age);
@@ -8149,7 +8109,7 @@ static void quick_item_from(Clay_ElementId id, int kind, int item, Clay_ElementI
 /* Lays the quick menu out (and draws it when draw is set); fills quick_items. */
 static void quick_clay(int draw)
 {
-	const int wide = quick_menu_wide();
+	const int wide = ui_one_picture();
 	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
 	const Clay_Color sheet = CC(UI_SHEET), card = CC(LIB_CARD), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT),
 		on_accent = CC(LIB_ON_ACCENT), on_fill = CC(UI_ON_FILL), track = CC(UI_TRACK), handle = CC(UI_HANDLE);
@@ -8475,7 +8435,7 @@ static void draw_endings_clay(int wide);
 
 static void draw_endings_top(void)
 {
-	if (options_clay_wide()) {   /* one picture: the Clay checklist */
+	if (ui_one_picture()) {   /* one picture: the Clay checklist */
 		draw_endings_clay(1);
 		return;
 	}
@@ -8488,7 +8448,7 @@ static void draw_guide_clay(void);
 
 static void draw_guide(void)
 {
-	if (options_clay_active() || guide_on_main) {   /* a phone upright, one picture: the Clay layout */
+	if (!ui_two_screens() || guide_on_main) {   /* a phone upright, one picture: the Clay layout */
 		draw_guide_clay();
 		return;
 	}
@@ -8581,7 +8541,7 @@ static void guide_input(u32 down, u32 repeat)
 	if (repeat & KEY_DRIGHT) { guide_scroll += page; guide_velocity = 0.0f; }
 	if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
-		if (options_clay_active() ? touch.px >= guide_back_box.x && touch.py >= guide_back_box.y
+		if (!ui_two_screens() ? touch.px >= guide_back_box.x && touch.py >= guide_back_box.y
 				&& touch.px < guide_back_box.x + guide_back_box.width && touch.py < guide_back_box.y + guide_back_box.height
 			: touch.py >= GUIDE_BOTTOM && touch.px >= BOTTOM_W - 90) {
 			close_guide();
@@ -8612,13 +8572,12 @@ static void guide_input(u32 down, u32 repeat)
 static int ending_drag;
 static float ending_drag_y;
 
-static int endings_clay_active(void);
 static int endings_fit, endings_pick;
 static Clay_BoundingBox endings_back_box;
 
 static void endings_input(u32 down, u32 repeat)
 {
-	int clay = endings_clay_active();
+	int clay = !ui_two_screens();
 	int shown = clay ? endings_fit : ENDING_ROWS;
 	int last_top = ending_count > shown ? ending_count - shown : 0;
 	touchPosition touch;
@@ -11024,7 +10983,7 @@ static void draw_sync_clay(void)
 
 static void draw_sync_top(void)
 {
-	if (options_clay_wide()) {   /* one picture: the Clay layout, keypad and all */
+	if (ui_one_picture()) {   /* one picture: the Clay layout, keypad and all */
 		draw_sync_clay();
 		return;
 	}
@@ -11583,19 +11542,19 @@ static void autosync_finish(void)
 
 static float select_pitch(void)
 {
-	return lower_h() > 240.0f ? 52.0f : 28.0f;
+	return ui_tall() ? 52.0f : 28.0f;
 }
 
 static int select_rows(void)
 {
-	if (lower_h() <= 240.0f) return 6;
+	if (!ui_tall()) return 6;
 	int fit = (int)((SELECT_EXIT_Y - 8.0f - 34.0f) / select_pitch());
 	return fit < 1 ? 1 : fit;
 }
 
 static float select_top(void)
 {
-	if (lower_h() <= 240.0f) return 30.0f;
+	if (!ui_tall()) return 30.0f;
 	int shown = game_count < SELECT_ROWS ? game_count : SELECT_ROWS;
 	float needed = (float)shown * select_pitch();
 	return tall_block_bottom(34.0f, needed, SELECT_EXIT_Y - 8.0f) - needed;   /* the heading just above */
@@ -11609,7 +11568,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
 	const u32 white = C2D_Color32(235, 235, 235, 255);
 
-	if (mode == MODE_SELECT && library_tall()) {
+	if (mode == MODE_SELECT && ui_tall()) {
 		draw_library_bottom();
 		return;
 	}
@@ -11650,7 +11609,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		return;
 	}
 	if (panel == PANEL_ENDINGS && (mode == MODE_TITLE || mode == MODE_PLAY)) {
-		if (lower_h() > 240.0f) draw_endings_clay(0);   /* a phone upright: the Clay checklist */
+		if (ui_tall()) draw_endings_clay(0);   /* a phone upright: the Clay checklist */
 		else draw_endings_list(0.0f, BOTTOM_W, 1);
 		return;
 	}
@@ -11662,7 +11621,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		draw_guide();
 		return;
 	}
-	if (panel == PANEL_OPTIONS && (mode == MODE_TITLE || mode == MODE_PLAY) && lower_h() > 240.0f) {
+	if (panel == PANEL_OPTIONS && (mode == MODE_TITLE || mode == MODE_PLAY) && ui_tall()) {
 		draw_options_clay(BOTTOM_W, lower_h(), 0);
 		return;
 	}
@@ -11679,7 +11638,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		const char *labels[4];
 		int actions[4];
 		int count = quit_choices(labels, actions);
-		if (lower_h() > 240.0f) {   /* a phone upright: the card, as on one picture */
+		if (ui_tall()) {   /* a phone upright: the card, as on one picture */
 			labels[count] = "No, keep playing";
 			clay_choice_card(1, "Quit?", "Unsaved progress will be lost.", labels, count + 1,
 				list_extra_focus ? count : panel_cursor, NULL, NULL);
@@ -11730,7 +11689,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		return;
 	}
 
-	if (panel == PANEL_MENU && quick_menu_active()) {
+	if (panel == PANEL_MENU && ui_tall()) {
 		draw_quick_menu(menu_cursor_item);
 		return;
 	}
@@ -12151,7 +12110,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 {
 	switch (panel) {
 	case PANEL_MENU: {
-		if (quick_menu_active() || quick_menu_wide()) {
+		if (!ui_two_screens()) {
 			quick_menu_input(down, repeat);
 			break;
 		}
@@ -12223,7 +12182,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 		break;
 	}
 	case PANEL_OPTIONS: {
-		if (options_clay_active()) {
+		if (!ui_two_screens()) {
 			options_clay_input(down, repeat);
 			break;
 		}
@@ -12251,7 +12210,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 			const char *labels[OPTION_ROWS];
 			Button buttons[OPTION_ROWS + 1];
 			int count = option_touch_labels(labels);
-			if (lower_h() > 240.0f) touch_list_top = 80.0f;   /* below a heading */
+			if (ui_tall()) touch_list_top = 80.0f;   /* below a heading */
 			int total = touch_list_buttons(buttons, labels, count, "Back");
 			touch_list_top = 34.0f;
 			int rows;
@@ -12289,7 +12248,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 		if (repeat & KEY_DLEFT) {
 			scroll_backlog(5);
 		}
-		if (backlog_clay_active()) backlog_clay_input(down, hidKeysHeld());
+		if (!ui_two_screens()) backlog_clay_input(down, hidKeysHeld());
 		else backlog_touch_input(down, hidKeysHeld());
 		if (down & (KEY_B | KEY_L)) {
 			close_panel();
@@ -12298,7 +12257,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 	}
 	case PANEL_SAVE:
 	case PANEL_LOAD: {
-		if (saves_clay_active()) {   /* a phone upright, one picture: the Clay layout */
+		if (!ui_two_screens()) {   /* a phone upright, one picture: the Clay layout */
 			saves_clay_input(down, repeat);
 			break;
 		}
@@ -12386,7 +12345,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 			touchPosition touch;
 			hidTouchRead(&touch);
 			Button buttons[6];
-			int hit = lower_h() > 240.0f ? choice_hit(&touch)   /* the card (a phone upright) */
+			int hit = ui_tall() ? choice_hit(&touch)   /* the card (a phone upright) */
 				: hit_button(buttons, touch_list_buttons(buttons, labels, count, "No, keep playing"), &touch);
 			if (hit >= 0 && hit < count) {
 				panel_cursor = hit;
@@ -12844,7 +12803,7 @@ int main(int argc, char **argv)
 			if (down & KEY_TOUCH) {
 				touchPosition touch;
 				hidTouchRead(&touch);
-				if (library_tall() || library_wide() ? lib_in(lib_exit_box, (float)touch.px, (float)touch.py)
+				if (!ui_two_screens() ? lib_in(lib_exit_box, (float)touch.px, (float)touch.py)
 					: touch.py >= SELECT_EXIT_Y && touch.py < SELECT_EXIT_Y + 34.0f) {
 					start_requested = 1;   /* the Exit button */
 					down &= ~(u32)KEY_TOUCH;
@@ -12856,7 +12815,7 @@ int main(int argc, char **argv)
 			if (down & KEY_B) list_extra_focus = 1;
 			if (game_count == 0 && (down & (KEY_DUP | KEY_DDOWN))) list_extra_focus = 1;   /* Exit alone */
 #endif
-			if (game_count > 0 && (library_tall() || library_wide())) {
+			if (game_count > 0 && !ui_two_screens()) {
 				down = library_input(down);
 				if (list_extra_focus && (down & KEY_DUP)) {   /* from Exit back to the game it came from */
 					list_extra_focus = 0;
@@ -12886,7 +12845,7 @@ int main(int argc, char **argv)
 				}
 			}
 		} else if (mode == MODE_ERROR) {
-			if (down & (options_clay_wide() ? KEY_B | KEY_A : KEY_B)) {   /* one picture: its one button is A */
+			if (down & (ui_one_picture() ? KEY_B | KEY_A : KEY_B)) {   /* one picture: its one button is A */
 				if (extras_mode) {
 					return_to_title();
 				} else {
@@ -12950,7 +12909,7 @@ int main(int argc, char **argv)
 		   scene are enough; the overlay only where its controls exist nowhere else */
 		if (!(mode == MODE_PLAY && touch_layout_active())) {
 			lower_screen_shown = mode == MODE_SELECT || panel == PANEL_GUIDE   /* the guide's text is there */
-				|| (panel == PANEL_SYNC && sync_step == SYNC_ADDRESS && !options_clay_wide());   /* the keypad (Clay: on the main screen) */
+				|| (panel == PANEL_SYNC && sync_step == SYNC_ADDRESS && !ui_one_picture());   /* the keypad (Clay: on the main screen) */
 		}
 #endif
 		int menu_on_main = 0;
@@ -12961,7 +12920,7 @@ int main(int argc, char **argv)
 		/* PC: the menus, slots, options, choices, backlog... are on the main screen and answer
 		   the mouse (hot_rows); the overlay only where its controls exist nowhere else (the
 		   game list, Sync Saves, the gallery) */
-		if (lower_screen_shown && !(mode == MODE_SELECT || (mode == MODE_ERROR && !options_clay_wide()) || (panel == PANEL_SYNC && !options_clay_wide())
+		if (lower_screen_shown && !(mode == MODE_SELECT || (mode == MODE_ERROR && !ui_one_picture()) || (panel == PANEL_SYNC && !ui_one_picture())
 			|| waiting == PLAY_GALLERY || (mode == MODE_PLAY && touch_layout_active()))) {
 			lower_screen_shown = 0;
 			menu_on_main = 1;
@@ -12974,7 +12933,7 @@ int main(int argc, char **argv)
 			menu_on_main = 1;
 		}
 #endif
-		if (mode == MODE_SELECT && library_wide()) {   /* the whole library is on the main screen */
+		if (mode == MODE_SELECT && ui_one_picture()) {   /* the whole library is on the main screen */
 			lower_screen_shown = 0;
 			menu_on_main = 1;
 		}

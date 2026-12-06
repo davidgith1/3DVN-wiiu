@@ -197,6 +197,7 @@ extern Picture *game_cover[MAX_GAMES];
 extern unsigned char game_is_kirikiri[MAX_GAMES];
 extern unsigned char game_is_onscripter[MAX_GAMES];
 extern char game_bases[MAX_GAMES][200];
+extern char games_dir[200];
 extern int game_count;
 extern char game_dir[160];
 extern char game_name[64];
@@ -281,6 +282,16 @@ void leave_game(void);
 void open_panel(Panel which);
 void close_panel(void);
 void choose_menu_item(int index);
+
+/* ui_guide.c */
+extern char guide_file[256];
+extern int guide_drag, guide_drag_moved;
+extern int guide_on_main;
+void guide_find(void);
+int guide_load(void);
+void draw_guide(void);
+void draw_guide_top(void);
+void guide_input(u32 down, u32 repeat);
 
 /* ui_library.c */
 void write_resume_thumb(void);

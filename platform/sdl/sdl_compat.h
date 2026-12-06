@@ -208,6 +208,8 @@ void C3D_FrameEnd(u8 flags);
 bool C2D_DrawImageAt(C2D_Image image, float x, float y, float depth, const C2D_ImageTint *tint,
 	float scale_x, float scale_y);
 bool C2D_DrawRectangle(float x, float y, float z, float w, float h, u32 c0, u32 c1, u32 c2, u32 c3);
+/* Logical units per pixel of the screen being drawn (soft edges one pixel wide). */
+float vn_logical_per_pixel(void);
 bool C2D_DrawTriangle(float x0, float y0, u32 c0, float x1, float y1, u32 c1, float x2, float y2, u32 c2, float z);
 
 /* ---------- text ---------- */

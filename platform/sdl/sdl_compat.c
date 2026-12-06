@@ -1271,6 +1271,7 @@ typedef struct {
 	unsigned seq;
 	float x, y, w, h;          /* logical units */
 	u32 color;
+	u32 color1, color2;        /* triangle: its second and third corners' colours */
 	/* image */
 	C3D_Tex *tex;
 	float src_x, src_y, src_w, src_h;
@@ -1309,6 +1310,12 @@ static DrawCmd *push_cmd(void)
 
 void C2D_TargetClear(C3D_RenderTarget *target, u32 color) { target->clear = color; }
 void C2D_SceneBegin(C3D_RenderTarget *target) { current_target = target; }
+
+/* Logical units per pixel of the screen being drawn (a soft edge one pixel wide). */
+float vn_logical_per_pixel(void)
+{
+	return current_target != NULL && current_target->scale > 0.0f ? 1.0f / current_target->scale : 1.0f;
+}
 bool C3D_FrameBegin(u8 flags) { (void)flags; return true; }
 
 bool C2D_DrawImageAt(C2D_Image image, float x, float y, float depth, const C2D_ImageTint *tint,
@@ -1348,13 +1355,14 @@ bool C2D_DrawRectangle(float x, float y, float z, float w, float h, u32 c0, u32 
 /* One colour (c0) only; the corners are kept in x,y / w,h / src_x,src_y. */
 bool C2D_DrawTriangle(float x0, float y0, u32 c0, float x1, float y1, u32 c1, float x2, float y2, u32 c2, float z)
 {
-	(void)c1; (void)c2;
 	DrawCmd *cmd = push_cmd();
 	if (cmd == NULL) return false;
 	cmd->type = CMD_TRIANGLE;
 	cmd->z = z;
 	cmd->x = x0; cmd->y = y0; cmd->w = x1; cmd->h = y1; cmd->src_x = x2; cmd->src_y = y2;
 	cmd->color = c0;
+	cmd->color1 = c1;   /* blended across the triangle (soft edges: fringe anti-aliasing) */
+	cmd->color2 = c2;
 	return true;
 }
 
@@ -1609,12 +1617,11 @@ static void replay(C3D_RenderTarget *t)
 			SDL_FRect rect = {cmd->x * s, cmd->y * s, cmd->w * s, cmd->h * s};
 			SDL_RenderFillRectF(r, &rect);
 		} else if (cmd->type == CMD_TRIANGLE) {
-			u32 k = cmd->color;
-			SDL_Color color = {k & 255, k >> 8 & 255, k >> 16 & 255, k >> 24 & 255};
+			u32 k0 = cmd->color, k1 = cmd->color1, k2 = cmd->color2;
 			SDL_Vertex corners[3] = {
-				{{cmd->x * s, cmd->y * s}, color, {0, 0}},
-				{{cmd->w * s, cmd->h * s}, color, {0, 0}},
-				{{cmd->src_x * s, cmd->src_y * s}, color, {0, 0}},
+				{{cmd->x * s, cmd->y * s}, {k0 & 255, k0 >> 8 & 255, k0 >> 16 & 255, k0 >> 24 & 255}, {0, 0}},
+				{{cmd->w * s, cmd->h * s}, {k1 & 255, k1 >> 8 & 255, k1 >> 16 & 255, k1 >> 24 & 255}, {0, 0}},
+				{{cmd->src_x * s, cmd->src_y * s}, {k2 & 255, k2 >> 8 & 255, k2 >> 16 & 255, k2 >> 24 & 255}, {0, 0}},
 			};
 			SDL_RenderGeometry(r, NULL, corners, 3, NULL, 0);
 		} else if (cmd->type == CMD_IMAGE) {

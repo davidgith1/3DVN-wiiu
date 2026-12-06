@@ -87,15 +87,42 @@ void round_rect(float x, float y, float w, float h, float r, u32 color, float z)
 		rect(x, y + r - overlap, r, h - 2.0f * r + 2.0f * overlap, color, z);
 		rect(x + w - r, y + r - overlap, r, h - 2.0f * r + 2.0f * overlap, color, z);
 	}
-	static const float cs[5] = {1.0f, 0.92388f, 0.70711f, 0.38268f, 0.0f};
+	/* the corners as fans of 8 triangles, and round the whole outline a band one screen pixel
+	   wide that fades from the colour to transparent (fringe anti-aliasing, as NanoVG does):
+	   smooth edges at any scale without textures or shaders */
+#ifdef VN_SDL
+	const float f = vn_logical_per_pixel();
+#else
+	const float f = 1.0f;
+#endif
+	const u32 clear = color & 0x00FFFFFFu;
+	static const float cs[9] = {1.0f, 0.98079f, 0.92388f, 0.83147f, 0.70711f, 0.55557f, 0.38268f, 0.19509f, 0.0f};
 	const float cx[4] = {x + r, x + w - r, x + w - r, x + r}, cy[4] = {y + r, y + r, y + h - r, y + h - r};
 	const float sx[4] = {-1, 1, 1, -1}, sy[4] = {-1, -1, 1, 1};
+	const float ro = r + f;
 	for (int c = 0; c < 4; ++c) {
-		for (int k = 0; k < 4; ++k) {
-			C2D_DrawTriangle(cx[c], cy[c], color,
-				cx[c] + sx[c] * r * cs[k], cy[c] + sy[c] * r * cs[4 - k], color,
-				cx[c] + sx[c] * r * cs[k + 1], cy[c] + sy[c] * r * cs[3 - k], color, z);
+		for (int k = 0; k < 8; ++k) {
+			float ax = sx[c] * cs[k], ay = sy[c] * cs[8 - k], bx = sx[c] * cs[k + 1], by = sy[c] * cs[7 - k];
+			C2D_DrawTriangle(cx[c], cy[c], color, cx[c] + ax * r, cy[c] + ay * r, color, cx[c] + bx * r, cy[c] + by * r, color, z);
+			C2D_DrawTriangle(cx[c] + ax * r, cy[c] + ay * r, color, cx[c] + ax * ro, cy[c] + ay * ro, clear,
+				cx[c] + bx * ro, cy[c] + by * ro, clear, z);
+			C2D_DrawTriangle(cx[c] + ax * r, cy[c] + ay * r, color, cx[c] + bx * ro, cy[c] + by * ro, clear,
+				cx[c] + bx * r, cy[c] + by * r, color, z);
 		}
+	}
+	/* the straight edges' bands */
+	const float x0 = x + r, x1 = x + w - r, y0 = y + r, y1 = y + h - r;
+	if (x1 > x0) {
+		C2D_DrawTriangle(x0, y, color, x1, y, color, x1, y - f, clear, z);
+		C2D_DrawTriangle(x0, y, color, x1, y - f, clear, x0, y - f, clear, z);
+		C2D_DrawTriangle(x0, y + h, color, x1, y + h, color, x1, y + h + f, clear, z);
+		C2D_DrawTriangle(x0, y + h, color, x1, y + h + f, clear, x0, y + h + f, clear, z);
+	}
+	if (y1 > y0) {
+		C2D_DrawTriangle(x, y0, color, x, y1, color, x - f, y1, clear, z);
+		C2D_DrawTriangle(x, y0, color, x - f, y1, clear, x - f, y0, clear, z);
+		C2D_DrawTriangle(x + w, y0, color, x + w, y1, color, x + w + f, y1, clear, z);
+		C2D_DrawTriangle(x + w, y0, color, x + w + f, y1, clear, x + w + f, y0, clear, z);
 	}
 }
 

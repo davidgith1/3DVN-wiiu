@@ -122,7 +122,7 @@ static void choose_title_item(void)
 void handle_title_input(u32 down, u32 repeat)
 {
 	if (down & KEY_B) {
-		if (title_items[0] == TITLE_WAIT || title_items[0] == TITLE_HERE) {
+		if (title_items[0] == TITLE_WAIT || title_items[0] == TITLE_HERE || title_items[0] == TITLE_SERVER) {
 			build_title_items();   /* back from Continue's question */
 			return;
 		}

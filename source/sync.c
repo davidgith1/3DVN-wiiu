@@ -35,6 +35,13 @@ int sync_configured(void)
 	return autosync_enabled && sync_address[0] != '\0';
 }
 
+/* A server is set up (auto sync on or not): Continue asks it for its resume. */
+int sync_server_set(void)
+{
+	sync_load_config();
+	return sync_address[0] != '\0';
+}
+
 static void sync_config_path(char *path, size_t size)
 {
 	snprintf(path, size, SETTINGS_DIR "/sync.cfg");
@@ -1218,6 +1225,25 @@ static unsigned char *continue_remote;   /* the server's resume, while the playe
 static size_t continue_remote_size;
 static unsigned char *continue_thumb;    /* and its picture for the library (or NULL) */
 static size_t continue_thumb_size;
+static int continue_from_list;   /* opened from the game list: nothing anywhere = the title menu */
+
+/* A save's time for the question: "today 21:03", "yesterday 08:15", "3 Dec 21:03". */
+static void format_when(long long when, char *out, size_t size)
+{
+	time_t t = (time_t)when, now = time(NULL);
+	struct tm then_parts, now_parts;
+	struct tm *p = localtime(&t);
+	if (p == NULL) { snprintf(out, size, "-"); return; }
+	then_parts = *p;
+	p = localtime(&now);
+	if (p == NULL) { strftime(out, size, "%d %b %H:%M", &then_parts); return; }
+	now_parts = *p;
+	long days = (long)(now_parts.tm_year - then_parts.tm_year) * 366 + (now_parts.tm_yday - then_parts.tm_yday);
+	if (days == 0) strftime(out, size, "today %H:%M", &then_parts);
+	else if (days == 1) strftime(out, size, "yesterday %H:%M", &then_parts);
+	else strftime(out, size, "%e %b %H:%M", &then_parts);
+	if (out[0] == ' ') memmove(out, out + 1, strlen(out));
+}
 
 static void resume_check_worker(void *arg)
 {
@@ -1278,9 +1304,20 @@ void continue_server(void)
 	continue_local();
 }
 
+void continue_start_from_list(void)
+{
+	continue_from_list = 1;
+	continue_start();
+}
+
 void continue_start(void)
 {
-	if (!sync_configured() || resume_check != NULL) {
+	if (!sync_server_set() || resume_check != NULL) {
+		if (continue_from_list && !resume_exists()) {
+			continue_from_list = 0;
+			return;   /* the title menu, as opened */
+		}
+		continue_from_list = 0;
 		continue_local();
 		return;
 	}
@@ -1309,6 +1346,16 @@ void continue_start(void)
 	title_count = 1;
 	title_items[0] = TITLE_WAIT;
 	title_cursor = 0;
+	if (resume_exists()) {   /* no need to wait for the server (it may be off: 8 s) */
+		char path[200], when[32];
+		save_path(RESUME_SLOT, path, sizeof(path));
+		size_t size = 0;
+		unsigned char *local = read_local(path, &size);
+		format_when(save_data_time(local, size), when, sizeof(when));
+		free(local);
+		snprintf(continue_here_label, sizeof(continue_here_label), "Continue here (%s)", when);
+		title_items[title_count++] = TITLE_HERE;
+	}
 }
 
 /* Each frame: when the server's answer is in, continue or ask. */
@@ -1320,6 +1367,8 @@ void continue_poll(void)
 	resume_thread = NULL;
 	ResumeCheck *job = resume_check;
 	resume_check = NULL;
+	int from_list = continue_from_list;
+	continue_from_list = 0;
 	int waiting_here = mode == MODE_TITLE && title_items[0] == TITLE_WAIT;
 	if (!waiting_here) {   /* the player went back meanwhile */
 		free(job->remote);
@@ -1335,22 +1384,28 @@ void continue_poll(void)
 	long long there = save_data_time(job->remote, job->remote_size);
 	continue_thumb = job->thumb;   /* kept only while the server's resume may be taken */
 	continue_thumb_size = job->thumb_size;
+	char when[32];
 	if (job->remote == NULL || there == 0) {            /* none there (or no server) */
 		free(job->remote);
-		continue_local();
-	} else if (local == NULL || here == 0) {            /* only there: take it */
+		if (from_list && (local == NULL || here == 0)) build_title_items();   /* nothing anywhere */
+		else continue_local();
+	} else if (local == NULL || here == 0) {            /* only there: continue from it, or start */
+		format_when(there, when, sizeof(when));
+		snprintf(continue_server_label, sizeof(continue_server_label), "Continue from the server (%s)", when);
 		continue_remote = job->remote;
 		continue_remote_size = job->remote_size;
-		continue_server();
+		title_count = 0;
+		title_items[title_count++] = TITLE_SERVER;
+		title_items[title_count++] = TITLE_START;
+		title_cursor = 0;
 	} else if (here == there || (local_size == job->remote_size && !memcmp(local, job->remote, local_size))) {
 		free(job->remote);
 		continue_local();
 	} else {                                            /* both, different: ask */
-		char when[32];
-		format_time(here, when, sizeof(when));
+		format_when(here, when, sizeof(when));
 		snprintf(continue_here_label, sizeof(continue_here_label), "Continue here (%s)", when);
-		format_time(there, when, sizeof(when));
-		snprintf(continue_server_label, sizeof(continue_server_label), "Continue from server (%s)", when);
+		format_when(there, when, sizeof(when));
+		snprintf(continue_server_label, sizeof(continue_server_label), "Continue from the server (%s)", when);
 		continue_remote = job->remote;
 		continue_remote_size = job->remote_size;
 		title_count = 0;

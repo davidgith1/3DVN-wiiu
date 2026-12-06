@@ -1046,7 +1046,10 @@ int main(int argc, char **argv)
 					int i = select_cursor;
 					int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
 					start_game(game_names[i]);
-					if (resume && mode == MODE_TITLE && resume_exists()) continue_start();   /* straight back in */
+					/* straight back in; with a server set up, it is asked first, and a different
+					   resume there is offered next to this one, with the times of both */
+					if (mode == MODE_TITLE && !game_is_kirikiri[i] && !game_is_onscripter[i]
+						&& ((resume && resume_exists()) || sync_server_set())) continue_start_from_list();
 				}
 			} else if (game_count > 0) {
 				list_nav(&select_cursor, game_count, down);

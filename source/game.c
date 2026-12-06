@@ -1215,8 +1215,8 @@ void build_title_items(void)
 		title_cursor = 0;
 		return;
 	}
-	/* Continue: a resume here, or one perhaps on the server (auto sync) */
-	if (resume_exists() || sync_configured()) title_items[title_count++] = TITLE_CONTINUE;
+	/* Continue: a resume here, or one perhaps on the server */
+	if (resume_exists() || sync_server_set()) title_items[title_count++] = TITLE_CONTINUE;
 	title_items[title_count++] = TITLE_START;
 	title_items[title_count++] = TITLE_LOAD;
 	title_items[title_count++] = TITLE_OPTIONS;

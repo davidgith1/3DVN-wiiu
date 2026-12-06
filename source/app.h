@@ -788,6 +788,8 @@ void draw_sync_bottom(void);
 void continue_local(void);
 void continue_server(void);
 void continue_start(void);
+void continue_start_from_list(void);
+int sync_server_set(void);
 void continue_poll(void);
 void autosync_request(void);
 void autosync_poll(void);

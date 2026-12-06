@@ -16,6 +16,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
 #define STBI_ONLY_JPEG
+#define STBI_ONLY_BMP   /* the library's scene thumbnails (written by 3DVN itself) */
 #define STBI_NO_STDIO
 #include "stb_image.h"
 
@@ -181,6 +182,12 @@ static float select_top(void), select_pitch(void);
 static int start_requested;    /* acts like START on the next frame */
 static char game_names[MAX_GAMES][64];
 static char game_titles[MAX_GAMES][64];   /* "title" from each game's game.3vc, or empty */
+/* The library: each game's resume save (when it was left, its last line) and a thumbnail of
+   its scene then (SAVES_DIR/<game>_resume.bmp, written with the resume save). */
+static long long game_played_at[MAX_GAMES];   /* 0: never played (no resume save) */
+static char game_last_line[MAX_GAMES][72];
+static signed char game_thumb_state[MAX_GAMES];   /* 0 not looked for, 1 loaded, -1 none */
+static Picture *game_thumb[MAX_GAMES];
 /* KiriKiri games (PC): a folder with a KiriKiri game, played in the KiriKiri engine (a
    separate program, see kirikiri.h). 3DVN shows its menu for it: play, endings, guide.
    games/<name>.kirikiri.txt (optional) has lines "title ...", "args ..." (engine options,
@@ -1661,6 +1668,142 @@ static int onscripter_setting(const char *base, const char *name, const char *ke
 	return engine_setting(base, name, ".onscripter.txt", key, out, size);
 }
 
+/* ---------- the library: resume info and scene thumbnails ---------- */
+#define THUMB_W 480
+#define THUMB_H 270
+#define THUMBS_KEPT 12   /* thumbnails held as textures at once (the 3DS has little memory) */
+
+/* Each game's resume save header: when it was left and its last line (for the library). */
+static void library_scan(void)
+{
+	for (int i = 0; i < MAX_GAMES; ++i) {
+		if (game_thumb[i] != NULL) free_picture(game_thumb[i]);
+		game_thumb[i] = NULL;
+		game_thumb_state[i] = 0;
+		game_played_at[i] = 0;
+		game_last_line[i][0] = '\0';
+	}
+	for (int i = 0; i < game_count; ++i) {
+		char path[200];
+		snprintf(path, sizeof(path), SAVES_DIR "/%s_resume" SAVE_EXT, game_names[i]);
+		FILE *file = fopen(path, "rb");
+		if (file == NULL) continue;
+		unsigned char header[SAVE_HEADER_SIZE];
+		if (fread(header, 1, sizeof(header), file) == sizeof(header)) {
+			unsigned magic = header[0] | header[1] << 8 | header[2] << 16 | (unsigned)header[3] << 24;
+			if (magic == SAVE_MAGIC) {
+				long long at = 0;
+				for (int b = 7; b >= 0; --b) at = at << 8 | header[8 + b];
+				game_played_at[i] = at > 0 ? at : 1;
+				memcpy(game_last_line[i], header + 16, sizeof(game_last_line[0]) - 1);
+				game_last_line[i][sizeof(game_last_line[0]) - 1] = '\0';
+			}
+		}
+		fclose(file);
+	}
+	int latest = -1;   /* the list opens on the game played last */
+	for (int i = 0; i < game_count; ++i) {
+		if (game_played_at[i] > 0 && (latest < 0 || game_played_at[i] > game_played_at[latest])) latest = i;
+	}
+	if (latest >= 0) select_cursor = latest;
+}
+
+/* Game i's scene thumbnail, loaded the first time it is asked for; NULL if it has none. */
+static Picture *library_thumb(int i)
+{
+	if (i < 0 || i >= game_count) return NULL;
+	if (game_thumb_state[i] == 0) {
+		int kept = 0;
+		for (int k = 0; k < game_count; ++k) kept += game_thumb_state[k] == 1;
+		if (kept >= THUMBS_KEPT) {   /* make room: let the others load again when they are shown */
+			for (int k = 0; k < game_count; ++k) {
+				if (k != i && game_thumb_state[k] == 1) {
+					free_picture(game_thumb[k]);
+					game_thumb[k] = NULL;
+					game_thumb_state[k] = 0;
+				}
+			}
+		}
+		char path[200];
+		snprintf(path, sizeof(path), SAVES_DIR "/%s_resume.bmp", game_names[i]);
+		game_thumb[i] = vn_exists(path) ? load_picture(path) : NULL;
+		game_thumb_state[i] = game_thumb[i] != NULL ? 1 : -1;
+	}
+	return game_thumb[i];
+}
+
+/* With the resume save: a THUMB_W x THUMB_H picture of the scene's background (cropped to
+   16:9), as a plain 24-bit BMP next to the saves, so the library can show every game's last
+   scene without opening its files (packs included). */
+static void write_resume_thumb(void)
+{
+#ifndef __PSP__
+	if (scene.bg[0] == '\0' || !strcmp(scene.bg, "black") || !strcmp(scene.bg, "white")) return;
+	static const char *extensions[] = {".png", ".jpg", ""};
+	unsigned char *data = NULL;
+	size_t size = 0;
+	for (int e = 0; e < 3 && data == NULL; ++e) {
+		char path[400];
+		snprintf(path, sizeof(path), "%s/bg/%s%s", game_dir, scene.bg, extensions[e]);
+		data = read_file(path, &size);
+	}
+	if (data == NULL) return;
+	int w, h, channels;
+	unsigned char *pixels = stbi_load_from_memory(data, (int)size, &w, &h, &channels, 3);
+	free(data);
+	if (pixels == NULL || w < 16 || h < 9) { stbi_image_free(pixels); return; }
+	/* the largest 16:9 part, from the middle */
+	int cw = w, ch = w * 9 / 16;
+	if (ch > h) { ch = h; cw = h * 16 / 9; }
+	int x0 = (w - cw) / 2, y0 = (h - ch) / 2;
+	unsigned char *out = malloc((size_t)THUMB_W * THUMB_H * 3);
+	if (out == NULL) { stbi_image_free(pixels); return; }
+	for (int y = 0; y < THUMB_H; ++y) {   /* box filter: the average of each output pixel's area */
+		int sy0 = y0 + y * ch / THUMB_H, sy1 = y0 + (y + 1) * ch / THUMB_H;
+		if (sy1 <= sy0) sy1 = sy0 + 1;
+		for (int x = 0; x < THUMB_W; ++x) {
+			int sx0 = x0 + x * cw / THUMB_W, sx1 = x0 + (x + 1) * cw / THUMB_W;
+			if (sx1 <= sx0) sx1 = sx0 + 1;
+			unsigned sum[3] = {0, 0, 0}, n = 0;
+			for (int sy = sy0; sy < sy1; sy += 1 + (sy1 - sy0) / 4)
+				for (int sx = sx0; sx < sx1; sx += 1 + (sx1 - sx0) / 4) {
+					const unsigned char *p = pixels + ((size_t)sy * w + sx) * 3;
+					sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2]; ++n;
+				}
+			unsigned char *o = out + ((size_t)y * THUMB_W + x) * 3;
+			o[0] = (unsigned char)(sum[0] / n); o[1] = (unsigned char)(sum[1] / n); o[2] = (unsigned char)(sum[2] / n);
+		}
+	}
+	stbi_image_free(pixels);
+	char path[200], temp[210];
+	snprintf(path, sizeof(path), SAVES_DIR "/%s_resume.bmp", game_name);
+	snprintf(temp, sizeof(temp), "%s.tmp", path);
+	FILE *file = fopen(temp, "wb");
+	if (file != NULL) {
+		const unsigned row = THUMB_W * 3, image = row * THUMB_H, total = 54 + image;   /* rows of 576: 4-byte aligned */
+		unsigned char head[54] = {'B', 'M'};
+		head[2] = total & 255; head[3] = total >> 8 & 255; head[4] = total >> 16 & 255;
+		head[10] = 54; head[14] = 40;
+		head[18] = THUMB_W & 255; head[19] = THUMB_W >> 8; head[22] = THUMB_H & 255; head[23] = THUMB_H >> 8;
+		head[26] = 1; head[28] = 24;
+		head[34] = image & 255; head[35] = image >> 8 & 255; head[36] = image >> 16 & 255;
+		int ok = fwrite(head, 1, sizeof(head), file) == sizeof(head);
+		unsigned char line[THUMB_W * 3];
+		for (int y = THUMB_H - 1; ok && y >= 0; --y) {   /* bottom-up, BGR */
+			for (int x = 0; x < THUMB_W; ++x) {
+				const unsigned char *o = out + ((size_t)y * THUMB_W + x) * 3;
+				line[x * 3] = o[2]; line[x * 3 + 1] = o[1]; line[x * 3 + 2] = o[0];
+			}
+			ok = fwrite(line, 1, sizeof(line), file) == sizeof(line);
+		}
+		ok = fclose(file) == 0 && ok;
+		if (ok) { remove(path); ok = rename(temp, path) == 0; }
+		if (!ok) remove(temp);
+	}
+	free(out);
+#endif
+}
+
 static void scan_games(void)
 {
 	game_count = 0;
@@ -1722,6 +1865,7 @@ static void scan_games(void)
 			line = next;
 		}
 	}
+	library_scan();
 }
 
 /* Adds the games in one folder; a name already listed (from an earlier folder) is skipped. */
@@ -2142,6 +2286,7 @@ static int write_save(int slot)
 		return 0;
 	}
 	read_save();
+	if (slot == RESUME_SLOT) write_resume_thumb();
 	return 1;
 }
 
@@ -4958,6 +5103,237 @@ static void draw_exit_bottom(C3D_RenderTarget *target)
 static void draw_drawer(void);
 #endif
 
+static int list_extra_focus;
+/* ---------- the library (game list) ----------
+   Tall lower screen (Android portrait, VN_PORTRAIT on PC): a Continue / Play button and a grid
+   of games; the main screen shows the chosen game's last scene, title and last line. Shorter
+   lower screens keep the plain list; the main screen shows the chosen game there too. */
+#define LIB_BG C2D_Color32(17, 19, 22, 255)
+#define LIB_CARD C2D_Color32(28, 31, 36, 255)
+#define LIB_ACCENT C2D_Color32(242, 180, 90, 255)
+#define LIB_TEXT C2D_Color32(236, 237, 239, 255)
+#define LIB_DIM C2D_Color32(174, 180, 190, 255)
+#define LIB_ON_ACCENT C2D_Color32(26, 19, 6, 255)
+#define LIB_PAD 14.0f
+#define LIB_GAP 10.0f
+#define LIB_COLUMNS 3
+#define LIB_HERO_Y 44.0f
+#define LIB_HERO_H ((BOTTOM_W - 2.0f * LIB_PAD) * 9.0f / 16.0f)
+#define LIB_PLAY_Y (LIB_HERO_Y + LIB_HERO_H + 10.0f)
+#define LIB_PLAY_H 44.0f
+#define LIB_GRID_Y (LIB_PLAY_Y + LIB_PLAY_H + 16.0f)
+
+static int library_tall(void)
+{
+	return lower_h() > 240.0f;
+}
+
+static float library_tile_w(void)
+{
+	return (BOTTOM_W - 2.0f * LIB_PAD - (LIB_COLUMNS - 1) * LIB_GAP) / LIB_COLUMNS;
+}
+
+static float library_pitch(void)
+{
+	return library_tile_w() * 9.0f / 16.0f + 22.0f + LIB_GAP;   /* picture, title, gap */
+}
+
+static int library_rows_shown(void)
+{
+	int rows = (int)((SELECT_EXIT_Y - 8.0f - LIB_GRID_Y) / library_pitch());
+	return rows < 1 ? 1 : rows;
+}
+
+static int library_first_row(void)
+{
+	int row = select_cursor / LIB_COLUMNS, shown = library_rows_shown();
+	return row >= shown ? row - shown + 1 : 0;
+}
+
+/* The game's name for the library: its title without the engine note. */
+static void library_title(int i, char *out, size_t size)
+{
+	snprintf(out, size, "%s", game_titles[i][0] ? game_titles[i] : game_names[i]);
+	char *note = strstr(out, " (KiriKiri)");
+	if (note == NULL) note = strstr(out, " (ONScripter)");
+	if (note != NULL) *note = '\0';
+}
+
+/* "today", "yesterday", "3 days ago" ... */
+static void library_when(long long at, char *out, size_t size)
+{
+	long long days = ((long long)VN_NOW() - at) / 86400;
+	if (days <= 0) snprintf(out, size, "today");
+	else if (days == 1) snprintf(out, size, "yesterday");
+	else if (days < 60) snprintf(out, size, "%lld days ago", days);
+	else snprintf(out, size, "%lld months ago", days / 30);
+}
+
+/* A picture fitted to cover the box (its middle kept), or a colour tile with the initials. */
+static void library_picture(int i, float x, float y, float w, float h, float z)
+{
+	Picture *thumb = library_thumb(i);
+	if (thumb != NULL) {
+		float scale = w / (float)thumb->width;
+		if ((float)thumb->height * scale < h) scale = h / (float)thumb->height;
+		Tex3DS_SubTexture sub = thumb->sub;   /* crop to the box (texture coordinates: top > bottom) */
+		float shown_w = w / scale / (float)thumb->width, shown_h = h / scale / (float)thumb->height;
+		float u0 = thumb->sub.left, u1 = thumb->sub.right, v0 = thumb->sub.top, v1 = thumb->sub.bottom;
+		float du = (u1 - u0) * (1.0f - shown_w) / 2.0f, dv = (v1 - v0) * (1.0f - shown_h) / 2.0f;
+		sub.left = u0 + du; sub.right = u1 - du; sub.top = v0 + dv; sub.bottom = v1 - dv;
+		sub.width = (u16)(w / scale); sub.height = (u16)(h / scale);
+		C2D_Image image = { thumb->image.tex, &sub };
+		C2D_DrawImageAt(image, x, y, z, NULL, scale, scale);
+		return;
+	}
+	const u32 tones[] = {
+		C2D_Color32(59, 74, 94, 255), C2D_Color32(74, 58, 82, 255), C2D_Color32(47, 74, 74, 255),
+		C2D_Color32(82, 56, 59, 255), C2D_Color32(62, 69, 53, 255), C2D_Color32(75, 66, 54, 255) };
+	unsigned hash = 0;
+	for (const char *c = game_names[i]; *c; ++c) hash = hash * 31u + (unsigned char)*c;
+	rect(x, y, w, h, tones[hash % 6], z);
+	char title[64], initials[4] = "";
+	library_title(i, title, sizeof(title));
+	int n = 0;
+	for (const char *c = title; *c && n < 2; ++c) {
+		if ((c == title || c[-1] == ' ' || c[-1] == '-') && ((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9')))
+			initials[n++] = (char)(*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
+	}
+	initials[n] = '\0';
+	float scale = h > 60.0f ? 0.9f : 0.55f;
+	draw_line(initials, x + w / 2.0f - 9.0f * scale * (float)n, y + h / 2.0f - 15.0f * scale, scale,
+		C2D_Color32(236, 237, 239, 200), z + 0.001f, w);
+}
+
+/* The chosen game in a box: its last scene, and over the bottom its title, when it was
+   played and the last line read (the main screen; the top of the tall lower screen). */
+static void draw_library_hero(float x, float y, float w, float h, float text_scale)
+{
+	int i = select_cursor < game_count ? select_cursor : 0;
+	library_picture(i, x, y, w, h, Z_BG + 0.01f);
+	float band = 86.0f * text_scale, pad = 16.0f * text_scale;
+	rect(x, y + h - band, w, band, C2D_Color32(14, 16, 19, 215), Z_BOX);
+	char title[64], line[96], when[32];
+	library_title(i, title, sizeof(title));
+	draw_line(title, x + pad, y + h - band + 6.0f * text_scale, 0.8f * text_scale, LIB_TEXT, Z_TEXT, w - 2 * pad);
+	if (game_played_at[i] > 0) {
+		library_when(game_played_at[i], when, sizeof(when));
+		snprintf(line, sizeof(line), "Played %s", when);
+		draw_line(line, x + pad, y + h - band + 40.0f * text_scale, 0.45f * text_scale, LIB_ACCENT, Z_TEXT, w - 2 * pad);
+		draw_line(game_last_line[i], x + pad, y + h - band + 60.0f * text_scale, 0.4f * text_scale, LIB_DIM, Z_TEXT, w - 2 * pad);
+	} else {
+		draw_line(game_is_kirikiri[i] ? "Not started \xc2\xb7 runs in KiriKiri"
+			: game_is_onscripter[i] ? "Not started \xc2\xb7 runs in ONScripter" : "Not started yet",
+			x + pad, y + h - band + 40.0f * text_scale, 0.45f * text_scale, LIB_DIM, Z_TEXT, w - 2 * pad);
+	}
+}
+
+/* The main screen while choosing: the chosen game, large. */
+static void draw_library_top(void)
+{
+	rect(0, 0, TOP_W, TOP_H, LIB_BG, Z_BG);
+	if (game_count == 0) {
+		draw_line("3DVN", 20, 20, 0.7f, LIB_ACCENT, Z_TEXT, 0.0f);
+		return;
+	}
+	draw_library_hero(0, 0, TOP_W, TOP_H, 1.0f);
+	draw_line("3DVN", 16, 10, 0.45f, C2D_Color32(236, 237, 239, 170), Z_TEXT, 0.0f);
+}
+
+/* The lower screen (tall): heading, the big button, the grid of games, Exit. */
+static void draw_library_bottom(void)
+{
+	rect(0, 0, BOTTOM_W, lower_h(), LIB_BG, Z_BG);
+	char count[32];
+	snprintf(count, sizeof(count), game_count == 1 ? "1 game" : "%d games", game_count);
+	draw_line(notice[0] != '\0' ? notice : "Library", LIB_PAD, 10, 0.7f, LIB_TEXT, Z_TEXT, BOTTOM_W - 110.0f);
+	draw_line(count, BOTTOM_W - LIB_PAD - 70.0f, 18, 0.42f, LIB_DIM, Z_TEXT, 70.0f);
+	if (game_count == 0) {
+		draw_wrapped("No games yet. Add a folder with games from the menu, or put each game in "
+			"3dvn/games/NAME/.", LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, 0.45f, LIB_DIM, Z_TEXT);
+	} else {
+		int i = select_cursor < game_count ? select_cursor : 0;
+		draw_library_hero(LIB_PAD, LIB_HERO_Y, BOTTOM_W - 2 * LIB_PAD, LIB_HERO_H, 0.72f);
+		char title[64], label[96];
+		library_title(i, title, sizeof(title));
+		int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
+		snprintf(label, sizeof(label), "%s  %s", resume ? "Continue" : "Play", title);
+		int on = !list_extra_focus;
+		rect(LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, on ? LIB_ACCENT : LIB_CARD, Z_BOX);
+		draw_line(label, LIB_PAD + 16, LIB_PLAY_Y + LIB_PLAY_H / 2.0f - 9.0f, 0.55f,
+			on ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT, BOTTOM_W - 2 * LIB_PAD - 32);
+		float tile_w = library_tile_w(), tile_h = tile_w * 9.0f / 16.0f, pitch = library_pitch();
+		int first = library_first_row() * LIB_COLUMNS, last = first + library_rows_shown() * LIB_COLUMNS;
+		for (int g = first; g < game_count && g < last; ++g) {
+			int col = g % LIB_COLUMNS, row = (g - first) / LIB_COLUMNS;
+			float x = LIB_PAD + (float)col * (tile_w + LIB_GAP), y = LIB_GRID_Y + (float)row * pitch;
+			library_picture(g, x, y, tile_w, tile_h, Z_BOX);
+			if (game_is_kirikiri[g] || game_is_onscripter[g]) {
+				const char *engine = game_is_kirikiri[g] ? "KiriKiri" : "ONS";
+				rect(x + 3, y + 3, game_is_kirikiri[g] ? 38.0f : 24.0f, 11, C2D_Color32(0, 0, 0, 150), Z_BOX + 0.01f);
+				draw_line(engine, x + 5, y + 3, 0.3f, LIB_TEXT, Z_TEXT, 0.0f);
+			}
+			if (game_played_at[g] > 0) rect(x, y + tile_h - 2.5f, tile_w, 2.5f, LIB_ACCENT, Z_BOX + 0.01f);
+			if (g == select_cursor && !list_extra_focus) {   /* the chosen one: an amber frame */
+				const float t = 2.5f;
+				rect(x - t, y - t, tile_w + 2 * t, t, LIB_ACCENT, Z_TEXT);
+				rect(x - t, y + tile_h, tile_w + 2 * t, t, LIB_ACCENT, Z_TEXT);
+				rect(x - t, y, t, tile_h, LIB_ACCENT, Z_TEXT);
+				rect(x + tile_w, y, t, tile_h, LIB_ACCENT, Z_TEXT);
+			}
+			char name[64];
+			library_title(g, name, sizeof(name));
+			draw_line(name, x, y + tile_h + 5.0f, 0.38f, g == select_cursor ? LIB_TEXT : LIB_DIM, Z_TEXT, tile_w);
+		}
+		int rows_total = (game_count + LIB_COLUMNS - 1) / LIB_COLUMNS;
+		if (rows_total > library_rows_shown()) {   /* more below / above: a thin bar at the side */
+			float track = (float)library_rows_shown() * pitch;
+			float bar = track * (float)library_rows_shown() / (float)rows_total;
+			float at = track * (float)library_first_row() / (float)rows_total;
+			rect(BOTTOM_W - 5.0f, LIB_GRID_Y + at, 3.0f, bar, C2D_Color32(90, 96, 106, 255), Z_TEXT);
+		}
+	}
+	rect(LIB_PAD, SELECT_EXIT_Y, BOTTOM_W - 2 * LIB_PAD, 34, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
+	draw_line("Exit", LIB_PAD + 16, SELECT_EXIT_Y + 8, 0.5f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT, 0.0f);
+}
+
+/* Input on the tall library: the grid (D-pad / taps), the big button. Returns the keys left. */
+static u32 library_input(u32 down)
+{
+	if (game_count == 0 || list_extra_focus) return down;
+	int col = select_cursor % LIB_COLUMNS;
+	if ((down & KEY_DRIGHT) && col < LIB_COLUMNS - 1 && select_cursor + 1 < game_count) ++select_cursor;
+	if ((down & KEY_DLEFT) && col > 0) --select_cursor;
+	if (down & KEY_DUP) {
+		if (select_cursor >= LIB_COLUMNS) select_cursor -= LIB_COLUMNS;
+	}
+	if (down & KEY_DDOWN) {
+		if (select_cursor + LIB_COLUMNS < game_count) select_cursor += LIB_COLUMNS;
+		else if (select_cursor / LIB_COLUMNS < (game_count - 1) / LIB_COLUMNS) select_cursor = game_count - 1;
+		else list_extra_focus = 1;   /* past the last row: Exit */
+	}
+	down &= ~(u32)(KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT);
+	if (down & KEY_TOUCH) {
+		touchPosition touch;
+		hidTouchRead(&touch);
+		float tx = (float)touch.px, ty = (float)touch.py;
+		if (ty >= LIB_HERO_Y && ty < LIB_PLAY_Y + LIB_PLAY_H) {
+			down |= KEY_A;   /* the big button: the chosen game */
+		} else if (ty >= LIB_GRID_Y && ty < SELECT_EXIT_Y - 4.0f) {
+			float tile_w = library_tile_w();
+			int col_hit = (int)((tx - LIB_PAD) / (tile_w + LIB_GAP));
+			int row_hit = (int)((ty - LIB_GRID_Y) / library_pitch());
+			int index = (library_first_row() + row_hit) * LIB_COLUMNS + col_hit;
+			if (tx >= LIB_PAD && col_hit >= 0 && col_hit < LIB_COLUMNS && index < game_count) {
+				if (index == select_cursor) down |= KEY_A;   /* a second tap plays it */
+				select_cursor = index;
+			}
+		}
+		down &= ~(u32)KEY_TOUCH;
+	}
+	return down;
+}
+
 static void draw_top(C3D_RenderTarget *target)
 {
 	++frame_counter;
@@ -4966,9 +5342,13 @@ static void draw_top(C3D_RenderTarget *target)
 	C2D_SceneBegin(target);
 	C2D_TextBufClear(text_buf);
 
-	if (mode == MODE_SELECT || mode == MODE_ERROR) {
+	if (mode == MODE_SELECT) {
+		draw_library_top();
+		return;
+	}
+	if (mode == MODE_ERROR) {
 		draw_line("3DVN", 20, 20, 0.7f, COLOR_ACCENT, Z_TEXT, 0.0f);
-		if (mode == MODE_ERROR) {
+		{
 			draw_wrapped(message, 20, 70, TOP_W - 40, 0.5f, C2D_Color32(255, 140, 120, 255), Z_TEXT);
 		}
 		return;
@@ -8828,6 +9208,10 @@ static void draw_bottom(C3D_RenderTarget *target)
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
 	const u32 white = C2D_Color32(235, 235, 235, 255);
 
+	if (mode == MODE_SELECT && library_tall()) {
+		draw_library_bottom();
+		return;
+	}
 	if (mode == MODE_SELECT) {
 		const float pitch = select_pitch(), top = select_top();
 		const float row_scale = pitch > 28.0f ? 0.6f : 0.45f;
@@ -9985,7 +10369,19 @@ int main(int argc, char **argv)
 			if (down & KEY_B) list_extra_focus = 1;
 			if (game_count == 0 && (down & (KEY_DUP | KEY_DDOWN))) list_extra_focus = 1;   /* Exit alone */
 #endif
-			if (game_count > 0) {
+			if (game_count > 0 && library_tall()) {
+				down = library_input(down);
+				if (list_extra_focus && (down & KEY_DUP)) {   /* from Exit back to the game it came from */
+					list_extra_focus = 0;
+					down &= ~(u32)KEY_DUP;
+				}
+				if (down & KEY_A) {
+					int i = select_cursor;
+					int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
+					start_game(game_names[i]);
+					if (resume && mode == MODE_TITLE && resume_exists()) continue_start();   /* straight back in */
+				}
+			} else if (game_count > 0) {
 				list_nav(&select_cursor, game_count, down);
 				if (down & KEY_TOUCH) {
 					touchPosition touch;

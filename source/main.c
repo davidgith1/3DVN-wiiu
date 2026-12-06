@@ -5231,7 +5231,7 @@ static float library_pitch(void)
 
 static int library_rows_shown(void)
 {
-	int rows = (int)((SELECT_EXIT_Y - 8.0f - LIB_GRID_Y) / library_pitch());
+	int rows = (int)((SELECT_EXIT_Y - 8.0f - LIB_GRID_Y + LIB_GAP) / library_pitch());   /* no gap after the last */
 	return rows < 1 ? 1 : rows;
 }
 

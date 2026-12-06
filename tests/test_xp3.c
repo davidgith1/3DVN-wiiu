@@ -1,6 +1,5 @@
 /* KiriKiri XP3 archives read in place (source/xp3.c):
-     cc -O1 -Isource -o build/test_xp3 tests/test_xp3.c source/xp3.c source/kirikiri_save.c -lm
-     build/test_xp3 [GAME_FOLDER [LOOSE_SCENARIO_FOLDER]]
+     make -C tests test_xp3;  build/tests/test_xp3 [GAME_FOLDER [LOOSE_SCENARIO_FOLDER]]
    Always: a small archive built in (written next to the program and read back): a file in a
    zlib-compressed segment, encrypted as G-Senjou's Steam release is (sys.tpm: bytes from offset 5
    XORed with (adler32 >> 12) & 0xff), and a stored plain one; the index zlib-compressed.
@@ -17,6 +16,8 @@
 #include <string.h>
 #include "kirikiri_save.h"
 #include "xp3.h"
+#include "greatest.h"
+#include "test_common.h"
 
 /* written by a Python script with zlib and tools/xp3.py's xor_tail (and read back by tools/xp3.py) */
 static const unsigned char fixture[] = {
@@ -43,34 +44,32 @@ static const unsigned char fixture[] = {
 	0x76, 0x07, 0x00, 0x9d, 0xd3, 0x1c, 0xf4,
 };
 
-static int failures;
-#define CHECK(cond) do { if (!(cond)) { printf("FAILED line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
+static const char *program;
 
-static void builtin_archive(const char *program)
+/* a small archive built in, written next to the program and read back */
+TEST builtin_archive(void)
 {
 	char path[600];
 	snprintf(path, sizeof(path), "%s.xp3", program);
 	FILE *file = fopen(path, "wb");
-	CHECK(file != NULL);
-	if (file == NULL) return;
+	ASSERT(file != NULL);
 	fwrite(fixture, 1, sizeof(fixture), file);
 	fclose(file);
 	Xp3Archive *archive = xp3_open(path);
-	CHECK(archive != NULL);
-	if (archive == NULL) return;
-	CHECK(xp3_count(archive) == 2);
+	ASSERT(archive != NULL);
+	ASSERT(xp3_count(archive) == 2);
 	int ks = xp3_find(archive, "SCENARIO/A.KS"), txt = xp3_find(archive, "b.txt");
-	CHECK(ks == 0 && txt == 1 && xp3_find(archive, "a.ks") < 0);
-	CHECK(!strcmp(xp3_name(archive, 0), "scenario/a.ks"));
+	ASSERT(ks == 0 && txt == 1 && xp3_find(archive, "a.ks") < 0);
+	ASSERT(!strcmp(xp3_name(archive, 0), "scenario/a.ks"));
 	size_t size = 0;
 	unsigned char *data = xp3_read(archive, ks, &size);
 	char *text = data != NULL ? kirikiri_decode_save(data, size) : NULL;   /* UTF-16LE with a BOM */
-	CHECK(size == 232);
-	CHECK(text != NULL && strstr(text, "[nm t=\"Kyousuke\"]\"Hello...?\"[np]\nIt's only late October") != NULL);
+	ASSERT(size == 232);
+	ASSERT(text != NULL && strstr(text, "[nm t=\"Kyousuke\"]\"Hello...?\"[np]\nIt's only late October") != NULL);
 	free(text);
 	free(data);
 	data = xp3_read(archive, txt, &size);
-	CHECK(data != NULL && size == 19 && !memcmp(data, "plain text, stored\n", 19));
+	ASSERT(data != NULL && size == 19 && !memcmp(data, "plain text, stored\n", 19));
 	free(data);
 	xp3_close(archive);
 	/* a damaged file fails its checksum: NULL, not wrong data */
@@ -81,21 +80,23 @@ static void builtin_archive(const char *program)
 	fwrite(broken, 1, sizeof(broken), file);
 	fclose(file);
 	archive = xp3_open(path);
-	CHECK(archive != NULL);
+	ASSERT(archive != NULL);
 	data = xp3_read(archive, xp3_find(archive, "scenario/a.ks"), &size);
-	CHECK(data == NULL);
+	ASSERT(data == NULL);
 	free(data);
 	xp3_close(archive);
 	remove(path);
 	/* not an archive */
-	CHECK(xp3_open(program) == NULL);
+	ASSERT(xp3_open(program) == NULL);
+	PASS();
 }
 
-static void game(const char *dir, const char *loose)
+/* an installed game: data.xp3 and patches, optionally against an unpacked copy's scenario */
+TEST game(const char *dir, const char *loose)
 {
 	Xp3Archive *archives[16];
 	int count = xp3_game_archives(dir, archives, 16), files = 0, bad = 0, scenarios = 0, same = 0;
-	CHECK(count > 0);
+	ASSERT(count > 0);
 	for (int a = 0; a < count; ++a) {
 		for (int i = 0; i < xp3_count(archives[a]); ++i) {
 			const char *name = xp3_name(archives[a], i);
@@ -111,7 +112,7 @@ static void game(const char *dir, const char *loose)
 		}
 	}
 	printf("%s: %d archives, %d files, %d unreadable\n", dir, count, files, bad);
-	CHECK(bad == 0);
+	ASSERT(bad == 0);
 	/* the scenario files, as the save bridge reads them (main.c: bridge_scenario) */
 	for (int i = 0; i < xp3_count(archives[0]); ++i) {
 		const char *name = xp3_name(archives[0], i);
@@ -120,7 +121,7 @@ static void game(const char *dir, const char *loose)
 		size_t size;
 		unsigned char *data = xp3_game_read(dir, name, &size);
 		char *text = data != NULL ? kirikiri_decode_save(data, size) : NULL;
-		CHECK(text != NULL);
+		ASSERT(text != NULL);
 		++scenarios;
 		if (loose != NULL && text != NULL) {
 			char path[800];
@@ -138,21 +139,30 @@ static void game(const char *dir, const char *loose)
 	printf("scenario files: %d", scenarios);
 	if (loose != NULL) printf(", %d the same as in %s", same, loose);
 	printf("\n");
-	CHECK(scenarios > 0 && (loose == NULL || same == scenarios));
-	CHECK(xp3_game_read(dir, "no-such-file.ks", &(size_t){0}) == NULL);
+	ASSERT(scenarios > 0 && (loose == NULL || same == scenarios));
+	ASSERT(xp3_game_read(dir, "no-such-file.ks", &(size_t){0}) == NULL);
 	/* the save name (KAG's dataName) from the archives' scripts */
 	char names[8][64];
 	int found = kirikiri_game_data_names(dir, names, 8);
 	printf("dataName:");
 	for (int i = 0; i < found; ++i) printf(" %s", names[i]);
 	printf("\n");
-	CHECK(found > 0);
+	ASSERT(found > 0);
+	PASS();
 }
+
+GREATEST_MAIN_DEFS();
 
 int main(int argc, char **argv)
 {
-	builtin_archive(argv[0]);
-	if (argc > 1) game(argv[1], argc > 2 ? argv[2] : NULL);
-	printf(failures ? "%d FAILED\n" : "all passed\n", failures);
-	return failures != 0;
+	program = argv[0];
+	GREATEST_MAIN_BEGIN();
+	RUN_TEST(builtin_archive);
+	int i = 0;
+	if (next_data_arg(argc, argv, &i)) {
+		const char *dir = argv[i];
+		const char *loose = next_data_arg(argc, argv, &i) ? argv[i] : NULL;
+		RUN_TESTp(game, dir, loose);
+	}
+	GREATEST_MAIN_END();
 }

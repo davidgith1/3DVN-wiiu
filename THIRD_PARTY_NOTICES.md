@@ -126,6 +126,8 @@ Linked into `EBOOT.PBP`. The full license texts ship in the release zip's `licen
   `ever17-tools/fonts/OFL.txt`.
 - The converters (`tools/*.py`) use Python's standard library, Pillow (HPND license) and
   call FFmpeg (LGPL/GPL) as separate programs; neither is included.
+- **greatest** (`third_party/greatest/greatest.h`, by Scott Vokes, v1.5.0): the C unit tests'
+  framework (`tests/`, not in any build). ISC license (`third_party/greatest/LICENSE`).
 
 ## Sync server (`sync-server/`)
 

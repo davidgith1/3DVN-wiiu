@@ -1,24 +1,14 @@
-/* Round trip of real save files through savefile.c:
-     test_savefile SAVE [EXPECTED]
+/* 3DVN save files (source/savefile.c):  make -C tests test_savefile
+   Built in: more variables than the main block holds (VARX). Round trip of a real save:
+     build/tests/test_savefile SAVE [EXPECTED]
    decodes SAVE and encodes it again; the result must equal EXPECTED (default: SAVE's own
    first 66544 bytes, i.e. a current little-endian save comes back byte for byte). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "savefile.h"
-
-static unsigned char *slurp(const char *path, size_t *size)
-{
-	FILE *f = fopen(path, "rb");
-	if (!f) return NULL;
-	fseek(f, 0, SEEK_END);
-	*size = (size_t)ftell(f);
-	fseek(f, 0, SEEK_SET);
-	unsigned char *d = malloc(*size);
-	if (fread(d, 1, *size, f) != *size) { free(d); d = NULL; }
-	fclose(f);
-	return d;
-}
+#include "greatest.h"
+#include "test_common.h"
 
 static int normalize(const char *path, unsigned char *out)
 {
@@ -31,13 +21,9 @@ static int normalize(const char *path, unsigned char *out)
 	return ok;
 }
 
-/* test_savefile A [B]: A decodes; encoding is stable (decode(encode(A)) encodes the same);
-   with B, A and B are the same save (e.g. an old big-endian Wii U file and its converted
-   little-endian copy): both encode to identical bytes. Text fields are written with zeros
-   after their end, so old files (which kept leftover memory there) differ only there. */
 /* More than 128 variables: the first 128 in the main block, the rest in VARX; both must
    come back exactly, and a game with 128 or fewer writes no VARX block at all. */
-static int test_extra_vars(void)
+TEST extra_vars(void)
 {
 	static SaveData save, back;
 	static unsigned char main_block[SAVE_FILE_SIZE], extra[400000];
@@ -65,22 +51,43 @@ static int test_extra_vars(void)
 	save.state.var_count = 100;
 	ok = ok && save_encode_vars(&save, extra, sizeof(extra)) == 0;
 	ok = ok && save_decode_vars(main_block, 8, &back) == 0;   /* no VARX tag: nothing read */
-	printf("extra variables (VARX): %s\n", ok ? "ok" : "FAILED");
-	return ok;
+	ASSERT(ok);
+	PASS();
 }
 
-int main(int argc, char **argv)
+/* test_savefile A [B]: A decodes; encoding is stable (decode(encode(A)) encodes the same);
+   with B, A and B are the same save (e.g. an old big-endian Wii U file and its converted
+   little-endian copy): both encode to identical bytes. Text fields are written with zeros
+   after their end, so old files (which kept leftover memory there) differ only there. */
+TEST real_save_round_trip(const char *path, const char *expected)
 {
-	if (argc < 2) return test_extra_vars() ? 0 : 1;
 	static unsigned char a[SAVE_FILE_SIZE], again[SAVE_FILE_SIZE], b[SAVE_FILE_SIZE];
 	static SaveData save;
-	if (!normalize(argv[1], a)) { printf("%s: not decodable\n", argv[1]); return 1; }
+	ASSERTm("not decodable", normalize(path, a));
 	save_decode(a, SAVE_FILE_SIZE, &save);
 	save_encode(&save, again);
 	int stable = !memcmp(a, again, SAVE_FILE_SIZE);
-	int same = argc < 3 || (normalize(argv[2], b) && !memcmp(a, b, SAVE_FILE_SIZE));
-	printf("%-28s stable=%s%s | pc %d, %d vars, \"%s: %.30s\", backlog %d, bg %s\n",
-		strrchr(argv[1], '/') + 1, stable ? "yes" : "NO", argc < 3 ? "" : same ? " same-as-converted=yes" : " same-as-converted=NO",
+	int same = expected == NULL || (normalize(expected, b) && !memcmp(a, b, SAVE_FILE_SIZE));
+	const char *name = strrchr(path, '/');
+	printf("\n%-28s stable=%s%s | pc %d, %d vars, \"%s: %.30s\", backlog %d, bg %s\n",
+		name != NULL ? name + 1 : path, stable ? "yes" : "NO", expected == NULL ? "" : same ? " same-as-converted=yes" : " same-as-converted=NO",
 		save.state.pc, save.state.var_count, save.event.speaker, save.event.text, save.backlog.count, save.scene.bg);
-	return stable && same ? 0 : 1;
+	ASSERTm("encoding not stable", stable);
+	ASSERTm("not the same as the converted save", same);
+	PASS();
+}
+
+GREATEST_MAIN_DEFS();
+
+int main(int argc, char **argv)
+{
+	GREATEST_MAIN_BEGIN();
+	RUN_TEST(extra_vars);
+	int i = 0;
+	if (next_data_arg(argc, argv, &i)) {
+		const char *path = argv[i];
+		const char *expected = next_data_arg(argc, argv, &i) ? argv[i] : NULL;
+		RUN_TESTp(real_save_round_trip, path, expected);
+	}
+	GREATEST_MAIN_END();
 }

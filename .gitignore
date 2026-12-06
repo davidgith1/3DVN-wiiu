@@ -36,6 +36,10 @@
 !/tests/test_audio_feed.c
 !/tests/test_audio_feed.sh
 !/tests/psp/
+!/tests/test_*.c
+!/tests/test_common.h
+!/tests/Makefile
+!/tests/README.md
 /witch on the holy night/
 /g-senjou no maou/
 *.map

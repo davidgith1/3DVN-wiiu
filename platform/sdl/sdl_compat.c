@@ -1596,11 +1596,49 @@ static TextCache *render_text(int output, C2D_Font font, const char *str, int pi
 	return slot;
 }
 
+/* Sorted as pointers: moving the commands themselves (~2000 for the quick menu, 80-100 bytes
+   each) took 6 ms a frame on the PSP. */
 static int cmd_order(const void *a, const void *b)
 {
-	const DrawCmd *x = a, *y = b;
+	const DrawCmd *x = *(DrawCmd *const *)a, *y = *(DrawCmd *const *)b;
 	if (x->z != y->z) return x->z < y->z ? -1 : 1;
 	return x->seq < y->seq ? -1 : x->seq > y->seq;
+}
+
+/* Untextured triangles in a row (the rounded boxes: about a hundred each) go to the renderer
+   as one SDL_RenderGeometry call instead of one call each: on the PSP each call is a GPU
+   command list of its own and cost more than the triangles (the library and the quick menu
+   took 80-100 ms a frame). */
+static SDL_Vertex *batch;
+static int batch_count, batch_capacity;
+
+static void batch_flush(SDL_Renderer *r)
+{
+	if (batch_count > 0) SDL_RenderGeometry(r, NULL, batch, batch_count, NULL, 0);
+	batch_count = 0;
+}
+
+static void batch_add(SDL_Renderer *r, float x, float y, u32 k)
+{
+	if (batch_count == batch_capacity) {
+		int capacity = batch_capacity ? batch_capacity * 2 : 768;
+		SDL_Vertex *grown = realloc(batch, (size_t)capacity * sizeof(SDL_Vertex));
+		if (grown == NULL) {
+			batch_flush(r);
+			if (batch_capacity == 0) return;
+		} else {
+			batch = grown;
+			batch_capacity = capacity;
+		}
+	}
+	SDL_Vertex *v = &batch[batch_count++];
+	v->position.x = x;
+	v->position.y = y;
+	v->color.r = k & 255;
+	v->color.g = k >> 8 & 255;
+	v->color.b = k >> 16 & 255;
+	v->color.a = k >> 24 & 255;
+	v->tex_coord.x = v->tex_coord.y = 0.0f;
 }
 
 static void replay(C3D_RenderTarget *t)
@@ -1612,22 +1650,45 @@ static void replay(C3D_RenderTarget *t)
 	u32 c = t->clear;
 	SDL_SetRenderDrawColor(r, c & 255, c >> 8 & 255, c >> 16 & 255, c >> 24 & 255);
 	SDL_RenderClear(r);
-	qsort(q->items, (size_t)q->count, sizeof(DrawCmd), cmd_order);
+	static DrawCmd **order;
+	static int order_capacity;
+	if (q->count > order_capacity) {
+		DrawCmd **grown = realloc(order, (size_t)q->count * sizeof(*order));
+		if (grown == NULL) {
+			for (int i = 0; i < q->count; ++i) free(q->items[i].text);
+			q->count = 0;
+			return;
+		}
+		order = grown;
+		order_capacity = q->count;
+	}
+	for (int i = 0; i < q->count; ++i) order[i] = &q->items[i];
+	qsort(order, (size_t)q->count, sizeof(*order), cmd_order);
 	for (int i = 0; i < q->count; ++i) {
-		DrawCmd *cmd = &q->items[i];
+		DrawCmd *cmd = order[i];
+#ifdef __PSP__
+		/* rectangles join the triangles' batch: SDL's PSP renderer turns texturing back on
+		   after untextured geometry without noting it, so a filled rectangle after triangles
+		   was drawn with the last texture's corner (black: the quick menu's tiles, buttons) */
+		if (cmd->type == CMD_RECT) {
+			float x0 = cmd->x * s, y0 = cmd->y * s, x1 = (cmd->x + cmd->w) * s, y1 = (cmd->y + cmd->h) * s;
+			batch_add(r, x0, y0, cmd->color); batch_add(r, x1, y0, cmd->color); batch_add(r, x1, y1, cmd->color);
+			batch_add(r, x0, y0, cmd->color); batch_add(r, x1, y1, cmd->color); batch_add(r, x0, y1, cmd->color);
+			continue;
+		}
+#endif
+		if (cmd->type == CMD_TRIANGLE) {
+			batch_add(r, cmd->x * s, cmd->y * s, cmd->color);
+			batch_add(r, cmd->w * s, cmd->h * s, cmd->color1);
+			batch_add(r, cmd->src_x * s, cmd->src_y * s, cmd->color2);
+			continue;
+		}
+		batch_flush(r);
 		if (cmd->type == CMD_RECT) {
 			u32 k = cmd->color;
 			SDL_SetRenderDrawColor(r, k & 255, k >> 8 & 255, k >> 16 & 255, k >> 24 & 255);
 			SDL_FRect rect = {cmd->x * s, cmd->y * s, cmd->w * s, cmd->h * s};
 			SDL_RenderFillRectF(r, &rect);
-		} else if (cmd->type == CMD_TRIANGLE) {
-			u32 k0 = cmd->color, k1 = cmd->color1, k2 = cmd->color2;
-			SDL_Vertex corners[3] = {
-				{{cmd->x * s, cmd->y * s}, {k0 & 255, k0 >> 8 & 255, k0 >> 16 & 255, k0 >> 24 & 255}, {0, 0}},
-				{{cmd->w * s, cmd->h * s}, {k1 & 255, k1 >> 8 & 255, k1 >> 16 & 255, k1 >> 24 & 255}, {0, 0}},
-				{{cmd->src_x * s, cmd->src_y * s}, {k2 & 255, k2 >> 8 & 255, k2 >> 16 & 255, k2 >> 24 & 255}, {0, 0}},
-			};
-			SDL_RenderGeometry(r, NULL, corners, 3, NULL, 0);
 		} else if (cmd->type == CMD_IMAGE) {
 			SDL_Texture *texture = texture_for(cmd->tex, t->output);
 			if (texture == NULL) continue;
@@ -1715,6 +1776,7 @@ static void replay(C3D_RenderTarget *t)
 			free(cmd->text);
 		}
 	}
+	batch_flush(r);
 	q->count = 0;
 }
 
@@ -1738,20 +1800,29 @@ void vn_log(const char *format, ...)
 }
 
 /* FNV-1a over a frame's description: what is drawn (each command, texts by content), the
-   pictures' change counter and the layout of the screens and windows. */
-static uint64_t frame_hash_bytes(uint64_t h, const void *data, size_t size)
+   pictures' change counter and the layout of the screens and windows. A word at a time with a
+   32-bit multiply: byte by byte with a 64-bit one took ~15 ms a frame on the PSP (a 32-bit
+   CPU) for the quick menu's few thousand triangles, more than drawing them. Each step is
+   invertible, so a frame that differs in one word always hashes differently. */
+static uint32_t frame_hash_bytes(uint32_t h, const void *data, size_t size)
 {
 	const unsigned char *p = data;
-	for (size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001b3ull;
+	size_t i = 0;
+	for (; i + 4 <= size; i += 4) {
+		uint32_t word;
+		memcpy(&word, p + i, 4);
+		h = (h ^ word) * 16777619u;
+	}
+	for (; i < size; ++i) h = (h ^ p[i]) * 16777619u;
 	return h;
 }
 
 /* Whether this frame would look exactly like the last one drawn (and so need not be). */
 static int frame_same(void)
 {
-	static uint64_t last_hash;
+	static uint32_t last_hash;
 	static int frames_since_drawn;
-	uint64_t h = 0xcbf29ce484222325ull;
+	uint32_t h = 2166136261u;
 	for (int i = 0; i < 2; ++i) {
 		const DrawQueue *q = &queues[i];
 		h = frame_hash_bytes(h, &q->count, sizeof(q->count));

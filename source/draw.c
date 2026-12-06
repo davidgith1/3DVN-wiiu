@@ -71,7 +71,7 @@ u32 lighten(u32 color, int amount)
 	return out;
 }
 
-/* A rectangle with rounded corners (radius r; quarter circles of 4 triangles each). */
+/* A rectangle with rounded corners (radius r; quarter circles of up to 8 triangles each). */
 void round_rect(float x, float y, float w, float h, float r, u32 color, float z)
 {
 	if (r > w / 2.0f) r = w / 2.0f;
@@ -87,7 +87,7 @@ void round_rect(float x, float y, float w, float h, float r, u32 color, float z)
 		rect(x, y + r - overlap, r, h - 2.0f * r + 2.0f * overlap, color, z);
 		rect(x + w - r, y + r - overlap, r, h - 2.0f * r + 2.0f * overlap, color, z);
 	}
-	/* the corners as fans of 8 triangles, and round the whole outline a band one screen pixel
+	/* the corners as fans of (up to) 8 triangles, and round the whole outline a band one screen pixel
 	   wide that fades from the colour to transparent (fringe anti-aliasing, as NanoVG does):
 	   smooth edges at any scale without textures or shaders */
 #ifdef VN_SDL
@@ -100,9 +100,13 @@ void round_rect(float x, float y, float w, float h, float r, u32 color, float z)
 	const float cx[4] = {x + r, x + w - r, x + w - r, x + r}, cy[4] = {y + r, y + r, y + h - r, y + h - r};
 	const float sx[4] = {-1, 1, 1, -1}, sy[4] = {-1, -1, 1, 1};
 	const float ro = r + f;
+	/* fewer, longer sides for small corners (a few screen pixels: 8 sides look no rounder
+	   than 4, and on the PSP every triangle costs: the quick menu is ~30 boxes) */
+	const float pixels = r / f;
+	const int step = pixels <= 3.0f ? 4 : pixels <= 10.0f ? 2 : 1;
 	for (int c = 0; c < 4; ++c) {
-		for (int k = 0; k < 8; ++k) {
-			float ax = sx[c] * cs[k], ay = sy[c] * cs[8 - k], bx = sx[c] * cs[k + 1], by = sy[c] * cs[7 - k];
+		for (int k = 0; k < 8; k += step) {
+			float ax = sx[c] * cs[k], ay = sy[c] * cs[8 - k], bx = sx[c] * cs[k + step], by = sy[c] * cs[8 - k - step];
 			C2D_DrawTriangle(cx[c], cy[c], color, cx[c] + ax * r, cy[c] + ay * r, color, cx[c] + bx * r, cy[c] + by * r, color, z);
 			C2D_DrawTriangle(cx[c] + ax * r, cy[c] + ay * r, color, cx[c] + ax * ro, cy[c] + ay * ro, clear,
 				cx[c] + bx * ro, cy[c] + by * ro, clear, z);

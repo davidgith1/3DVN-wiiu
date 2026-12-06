@@ -5580,7 +5580,7 @@ static void draw_library_wide(void)
 		snprintf(label, sizeof(label), "A  %s", resume ? "Continue" : "Play");
 		float pill_w = resume ? 92.0f : 64.0f;   /* on the card, at the right */
 		round_rect(TOP_W - LIB_PAD - pill_w, WIDE_HERO_H - 34.0f, pill_w, 24.0f, 12.0f,
-			list_extra_focus ? LIB_CARD : LIB_ACCENT, Z_TEXT - 0.01f);
+			list_extra_focus ? lighten(LIB_CARD, 22) : LIB_ACCENT, Z_TEXT - 0.01f);
 		draw_centered(label, TOP_W - LIB_PAD - pill_w, WIDE_HERO_H - 34.0f, pill_w, 24.0f, 0.45f,
 			list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
 		draw_line(notice[0] != '\0' ? notice : "Library", LIB_PAD, WIDE_HERO_H + 6.0f, 0.5f, LIB_TEXT, Z_TEXT, TOP_W - 120.0f);

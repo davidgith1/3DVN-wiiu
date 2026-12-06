@@ -57,6 +57,7 @@
 #define SAVES_DIR ROOT_DIR "/saves"
 #define PACK_SUFFIX ".3vp"   /* a game packed into one archive: games/<name>.3vp */
 #define MAX_GAMES 32
+#define SAVE_SLOTS 15
 #define LIST_ROWS 8
 
 /* Draw depth: citro2d draws higher z on top, so layers must be explicit. */
@@ -77,9 +78,24 @@ typedef struct {
 } Picture;
 
 typedef struct {
+	int used;
+	long long saved_at;
+	char preview[72];
+	char bg[128];   /* the scene's background then (its picture on the slot's card) */
+} SlotInfo;
+
+typedef struct {
 	float x, y, w, h;
 	const char *label;
 } Button;
+
+typedef enum {
+	PANEL_NONE, PANEL_MENU, PANEL_BACKLOG, PANEL_SAVE, PANEL_LOAD, PANEL_GLOSSARY, PANEL_QUIT, PANEL_OPTIONS,
+	PANEL_ENDINGS, PANEL_GUIDE, PANEL_SYNC
+} Panel;
+typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDINGS, TITLE_GUIDE, TITLE_SYNC,
+	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT,
+	TITLE_ONSCRIPTER, TITLE_ONSCRIPTER_IMPORT } TitleItem;
 /* A phone upright: the bottom buttons (Exit, Game list, Close, Back) lifted off the screen's
    bottom edge, nearer the thumb and the choices above them */
 #define TALL_LIFT (ui_tall() ? lower_h() * 0.07f : 0.0f)
@@ -108,6 +124,15 @@ typedef struct {
 #define VN_NOW() vn_psp_time()
 #else
 #define VN_NOW() time(NULL)
+#endif
+
+/* Button hints. The 3DS names (A, B, X, Y) everywhere but the PSP, which shows its own
+   symbols (the confirm / back buttons follow the system's setting) and has no touch screen,
+   so touch wording goes. Only UI hints go through this, never story text. */
+#ifdef __PSP__
+#define HINT(text) psp_hint(text)
+#else
+#define HINT(text) (text)
 #endif
 
 /* PC: the menus on the main screen answer the mouse. Each frame their rows note where they
@@ -142,13 +167,19 @@ extern int game_count;
 extern char game_dir[160];
 extern char game_name[64];
 extern Scene scene;
+extern char message[GS_TEXT_LEN];
 extern char notice[96];
 #ifdef AUTOTEST
 void test_log(const char *format, ...);
 #endif
 extern int select_cursor;
+extern int title_items[9], title_count, title_cursor;
+extern SlotInfo slots[SAVE_SLOTS];
 extern C2D_TextBuf measure_buf;
 extern GameConfig config;
+#ifdef __PSP__
+const char *psp_hint(const char *text);
+#endif
 float lower_h(void);
 int ui_tall(void);
 int ui_one_picture(void);
@@ -162,7 +193,19 @@ int kirikiri_setting(const char *base, const char *name, const char *key, char *
 int onscripter_setting(const char *base, const char *name, const char *key, char *out, size_t size);
 extern float measure_scale;
 float measure_text(const char *text, size_t length, void *user);
+void onscripter_load_globals(void);
+int onscripter_import(int copy, char *message, size_t message_size, int *slots);
+void build_title_items(void);
+void begin_game(void);
+void start_extras(void);
 size_t utf8_prefix(const char *text, size_t chars);
+void play_engine(void);
+void kirikiri_import_open(int source);
+void continue_local(void);
+void continue_server(void);
+void continue_start(void);
+void leave_game(void);
+void open_panel(Panel which);
 
 /* ui_library.c */
 void write_resume_thumb(void);
@@ -232,6 +275,12 @@ int hit_button(const Button *buttons, int count, const touchPosition *touch);
 int list_touch(u32 down, float pitch, int *rows, touchPosition *tap);
 void scroll_list_window(int *top, int *cursor, int visible, int total, int rows);
 float button_pitch(const Button *buttons, int count);
+
+/* ui_title.c */
+extern char continue_here_label[64], continue_server_label[64];
+void draw_title_menu(void);
+int title_touch_labels(const char **labels);
+void handle_title_input(u32 down, u32 repeat);
 
 /* ui_clay.c */
 extern int clay_ready;

@@ -30,7 +30,6 @@ float top_w = 400.0f;
 #endif
 #define MAX_GALLERY_ITEMS 512
 #define GALLERY_PAGE_SIZE 6
-#define SAVE_SLOTS 15
 #define FF_SPEED 8.0f
 #define FF_STEP 0.07f
 #define AUTO_DELAY_VOICED 0.5f    /* seconds after a voice clip ends */
@@ -64,22 +63,7 @@ static float cam_from[3], cam_to[3] = {0.0f, 0.0f, 1.0f}, cam_t = 1.0f, cam_dur;
 static float hop_t[16]; /* seconds left, indexed by sprite slot */
 float cur_hop;
 
-typedef struct {
-	int used;
-	long long saved_at;
-	char preview[72];
-	char bg[128];   /* the scene's background then (its picture on the slot's card) */
-} SlotInfo;
-
-typedef enum {
-	PANEL_NONE, PANEL_MENU, PANEL_BACKLOG, PANEL_SAVE, PANEL_LOAD, PANEL_GLOSSARY, PANEL_QUIT, PANEL_OPTIONS,
-	PANEL_ENDINGS, PANEL_GUIDE, PANEL_SYNC
-} Panel;
-
 typedef enum { MODE_SELECT, MODE_TITLE, MODE_PLAY, MODE_ERROR } Mode;
-typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDINGS, TITLE_GUIDE, TITLE_SYNC,
-	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT,
-	TITLE_ONSCRIPTER, TITLE_ONSCRIPTER_IMPORT } TitleItem;
 typedef enum {
 	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY
 } Wait;
@@ -158,7 +142,7 @@ static u32 paragraph_color;
 static Picture *loop_pictures[3];
 static Mode mode = MODE_SELECT;
 static Wait waiting = PLAY_NONE;
-static char message[GS_TEXT_LEN];
+char message[GS_TEXT_LEN];
 char notice[96];
 
 #ifdef AUTOTEST
@@ -190,7 +174,7 @@ static int advance_visible;
 static int advance_available;
 static int menu_cursor;
 int select_cursor;
-static int title_items[9], title_count, title_cursor;
+int title_items[9], title_count, title_cursor;
 static int extras_available, extras_mode;
 static Panel panel;
 static int panel_cursor;
@@ -203,7 +187,7 @@ static WrapLayout log_layout[BACKLOG_MAX];
    earlier lines have none). */
 static char log_voice[BACKLOG_MAX][GS_STR_LEN];
 static char pending_voice[GS_STR_LEN];   /* last voice started since the previous line */
-static SlotInfo slots[SAVE_SLOTS];
+SlotInfo slots[SAVE_SLOTS];
 C2D_TextBuf measure_buf;
 GameConfig config;
 static DisplayOptions display_options;
@@ -266,8 +250,7 @@ static int choices_below_active(void)
    symbols (the confirm / back buttons follow the system's setting) and has no touch screen,
    so touch wording goes. Only UI hints go through this, never story text. */
 #ifdef __PSP__
-#define HINT(text) psp_hint(text)
-static const char *psp_hint(const char *text)
+const char *psp_hint(const char *text)
 {
 	static const char *const reworded[][2] = {
 		{"Tap a choice, or D-pad + A", "D-pad choose   A confirm"},
@@ -314,8 +297,6 @@ static const char *psp_hint(const char *text)
 	result[used] = '\0';
 	return result;
 }
-#else
-#define HINT(text) (text)
 #endif
 
 /* Either touch layout: strip buttons, tappable choices, tap to advance. */
@@ -399,13 +380,11 @@ static void autosync_request(void);
 static void autosync_finish(void);
 static int sync_configured(void);
 static void sync_load_config(void);
-static void build_title_items(void);
 static int autosync_resume_written;   /* the next auto sync uploads the resume whatever the clocks say */
 static int autosync_resume_ended;     /* the story ended: the next auto sync retires the server's resume */
 static void draw_sync_top(void);
 static void sync_open(void);
 static int kirikiri_import_sources(char folders[][400], int max);
-static void kirikiri_import_open(int source);
 static void draw_guide_top(void);
 static void close_panel(void);
 
@@ -2549,7 +2528,6 @@ static void start_kirikiri_menu(void)
 
 static void esync_begin(int then_play);
 static void esync_exited(void);
-static void play_engine(void);
 static void kirikiri_start_request_done(void);
 
 /* Play (play_engine): the KiriKiri engine on the game, in its own window; 3DVN waits,
@@ -2611,7 +2589,7 @@ static void onscripter_savedir(char *out, size_t size)
 }
 
 /* gloval.sav (NScripter's global variables, 200 and up) for the endings checklist. */
-static void onscripter_load_globals(void)
+void onscripter_load_globals(void)
 {
 	char folder[400], path[460];
 	onscripter_savedir(folder, sizeof(folder));
@@ -2665,7 +2643,7 @@ static int onscripter_import_from(char *from, size_t from_size)
 	return 1;
 }
 
-static int onscripter_import(int copy, char *message, size_t message_size, int *slots)
+int onscripter_import(int copy, char *message, size_t message_size, int *slots)
 {
 	char from[400], to[400];
 	onscripter_import_from(from, sizeof(from));
@@ -2907,7 +2885,7 @@ static void start_game(const char *name)
 	mode = MODE_TITLE;
 }
 
-static void build_title_items(void)
+void build_title_items(void)
 {
 	title_count = 0;
 	if (onscripter_game) {
@@ -2944,7 +2922,7 @@ static void build_title_items(void)
 	title_cursor = 0;
 }
 
-static void begin_game(void)
+void begin_game(void)
 {
 	say_held = 0;
 	gs_state_init(program, &state);
@@ -2960,7 +2938,7 @@ static void begin_game(void)
 	mode = MODE_PLAY;
 }
 
-static void start_extras(void)
+void start_extras(void)
 {
 	char path[320], error[GS_TEXT_LEN];
 	size_t size;
@@ -4260,30 +4238,6 @@ static void draw_glossary(void)
 static void draw_slot_list(void);
 static void draw_quit_confirm(void);
 
-static char continue_here_label[64], continue_server_label[64];
-
-static const char *title_item_label(int item)
-{
-	switch (item) {
-	case TITLE_START: return config.title_start;
-	case TITLE_LOAD: return config.title_load;
-	case TITLE_OPTIONS: return config.title_options;
-	case TITLE_EXTRAS: return config.title_extras;
-	case TITLE_ENDINGS: return config.labels[LABEL_ENDINGS];
-	case TITLE_GUIDE: return config.labels[LABEL_GUIDE];
-	case TITLE_SYNC: return config.labels[LABEL_SYNC];
-	case TITLE_CONTINUE: return "Continue";
-	case TITLE_KIRIKIRI: return "Play (KiriKiri)";
-	case TITLE_KIRIKIRI_IMPORT: return "Import saves";
-	case TITLE_ONSCRIPTER: return "Play (ONScripter)";
-	case TITLE_ONSCRIPTER_IMPORT: return "Import saves";
-	case TITLE_WAIT: return "Checking the server...";
-	case TITLE_HERE: return continue_here_label;
-	case TITLE_SERVER: return continue_server_label;
-	default: return "";
-	}
-}
-
 static void draw_gallery(void)
 {
 	rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 255), Z_BG);
@@ -4343,41 +4297,6 @@ static void draw_gallery(void)
 	}
 	draw_line(HINT("A preview   B exit"), 118, 220, 0.38f,
 		C2D_Color32(165, 185, 180, 255), Z_OVERLAY_TEXT, 170);
-}
-
-static void draw_title_menu(void)
-{
-	if (ui_one_picture()) {   /* one picture: the game's menu picture, a Clay card over it */
-		draw_backdrop(IMG_MENU_BG, 255);
-		const char *labels[9];
-		for (int index = 0; index < title_count; ++index) labels[index] = title_item_label(title_items[index]);
-		clay_choice_panel(config.title[0] != '\0' ? config.title : game_name, NULL, labels, title_count, &title_cursor,
-			notice[0] != '\0' ? notice : HINT("Up / Down choose   A confirm   B game list"));
-		return;
-	}
-	draw_backdrop(IMG_MENU_BG, 255);
-	const char *title = config.title[0] != '\0' ? config.title : game_name;
-	draw_line(title, 24, 25, 0.8f, theme_accent(), Z_OVERLAY_TEXT, TOP_W - 48);
-	rect(40, 58, TOP_W - 80, 1, theme_accent(), Z_OVERLAY);
-	/* up to 4 rows at the usual spacing; more (Endings, Guide) closer together */
-	float spacing = title_count > 4 ? 146.0f / (float)title_count : 34.0f;
-	float first = title_count > 4 ? 68.0f : 76.0f;
-	for (int index = 0; index < title_count; ++index) {
-		draw_list_row(first + (float)index * spacing,
-			title_item_label(title_items[index]), index == title_cursor);
-		hot_add(40, first + (float)index * spacing, TOP_W - 80, 22, &title_cursor, index);
-	}
-#ifdef VN_SDL
-	int one_screen = vn_desktop_mode();
-#else
-	int one_screen = 0;   /* 3DS: the notice is on the bottom screen */
-#endif
-	if (notice[0] != '\0' && one_screen) {   /* one screen: the notice where the hint was */
-		draw_line(notice, 40, 224, 0.4f, C2D_Color32(255, 200, 120, 255), Z_OVERLAY_TEXT, TOP_W - 80);
-	} else {
-		draw_line(HINT("D-pad choose   A confirm   B game list"), 40, 224, 0.4f,
-			C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
-	}
 }
 
 #if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
@@ -4768,8 +4687,6 @@ static void draw_drawer(void)
 	}
 }
 
-static void open_panel(Panel which);
-
 /* Drawer open: a tap on a button does it, elsewhere (or Back) closes the panel. */
 static void drawer_input(u32 down)
 {
@@ -5042,7 +4959,6 @@ static void draw_slot_list(void)
 }
 
 static int quit_choices(const char **labels, int *actions);
-static void leave_game(void);
 
 static void draw_quit_confirm(void)
 {
@@ -5066,14 +4982,6 @@ static void draw_quit_confirm(void)
 	}
 	draw_line(HINT("D-pad choose   A confirm   B keep playing"), 40, 224, 0.4f, C2D_Color32(150, 170, 165, 255),
 		Z_OVERLAY_TEXT, 0.0f);
-}
-
-static const char *title_item_label(int item);
-
-static int title_touch_labels(const char **labels)
-{
-	for (int index = 0; index < title_count; ++index) labels[index] = title_item_label(title_items[index]);
-	return title_count;
 }
 
 /* Save slots shown on the lower screen: 6, or as many as fit a taller one (Reader). */
@@ -7083,7 +6991,6 @@ static char esync_note[160];       /* the review's remark (why there is no 3DVN 
 static u32 esync_launch_at;        /* the engine's start, delayed for that notice (now_ms) */
 static void esync_launch(void);
 static void sync_start(int work, const char *message);
-static void open_panel(Panel which);
 static char esync_source[400], ksync_prefix[64];
 static int sync_item_count, sync_differ;
 static const char *const sync_keys[SYNC_KEYS] = {"1", "2", "3", "Delete", "4", "5", "6", ".", "7", "8", "9", ":",
@@ -8747,7 +8654,7 @@ static void esync_exited(void)
    folder are imported first (said for a moment before the engine covers the screen); with
    auto sync on, the game's saves are synced (and again when the engine exits); then the
    engine. */
-static void play_engine(void)
+void play_engine(void)
 {
 	const EngineSaves *engine = esync_engine();
 	esync_imported[0] = '\0';
@@ -8875,7 +8782,7 @@ static int kirikiri_import_sources(char folders[][400], int max)
 }
 
 /* Import saves: the review of one source folder (the next one with `source`). */
-static void kirikiri_import_open(int source)
+void kirikiri_import_open(int source)
 {
 	char folders[3][400];
 	int count = kirikiri_import_sources(folders, 3);
@@ -9739,7 +9646,7 @@ static void resume_check_worker(void *arg)
 	__atomic_store_n(&resume_check_done, 1, __ATOMIC_RELEASE);
 }
 
-static void continue_local(void)
+void continue_local(void)
 {
 	free(continue_remote);
 	continue_remote = NULL;
@@ -9755,7 +9662,7 @@ static void continue_local(void)
 	build_title_items();
 }
 
-static void continue_server(void)
+void continue_server(void)
 {
 	char path[200];
 	save_path(RESUME_SLOT, path, sizeof(path));
@@ -9773,7 +9680,7 @@ static void continue_server(void)
 	continue_local();
 }
 
-static void continue_start(void)
+void continue_start(void)
 {
 	if (!sync_configured() || resume_check != NULL) {
 		continue_local();
@@ -10213,7 +10120,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 
 static void autosync_poll(void);
 
-static void leave_game(void)
+void leave_game(void)
 {
 	esync_launch_at = 0;   /* a Play that has not started the engine yet */
 	if (onscripter_game) {
@@ -10257,7 +10164,7 @@ static void leave_game(void)
 	mode = MODE_SELECT;
 }
 
-static void open_panel(Panel which)
+void open_panel(Panel which)
 {
 	slot_delete_mode = 0;
 	slot_deleting = -1;
@@ -10339,91 +10246,6 @@ static void choose_menu_item(int index)
 	case LABEL_GUIDE: open_panel(PANEL_GUIDE); break;
 	case LABEL_SYNC: open_panel(PANEL_SYNC); break;
 	default: open_panel(PANEL_QUIT); break;
-	}
-}
-
-static void choose_title_item(void)
-{
-	switch (title_items[title_cursor]) {
-	case TITLE_CONTINUE:
-		continue_start();
-		break;
-	case TITLE_HERE:
-		continue_local();
-		break;
-	case TITLE_SERVER:
-		continue_server();
-		break;
-	case TITLE_START:
-		begin_game();
-		break;
-	case TITLE_KIRIKIRI:
-		play_engine();
-		break;
-	case TITLE_ONSCRIPTER:
-		play_engine();
-		break;
-	case TITLE_ONSCRIPTER_IMPORT:
-		onscripter_import(1, notice, sizeof(notice), NULL);
-		onscripter_load_globals();
-		build_title_items();
-		break;
-	case TITLE_LOAD:
-		open_panel(PANEL_LOAD);
-		break;
-	case TITLE_ENDINGS:
-		open_panel(PANEL_ENDINGS);
-		break;
-	case TITLE_GUIDE:
-		open_panel(PANEL_GUIDE);
-		break;
-	case TITLE_SYNC:
-		open_panel(PANEL_SYNC);
-		break;
-	case TITLE_KIRIKIRI_IMPORT:
-		kirikiri_import_open(0);
-		break;
-	case TITLE_OPTIONS:
-		open_panel(PANEL_OPTIONS);
-		break;
-	case TITLE_EXTRAS:
-		start_extras();
-		break;
-	}
-}
-
-static void handle_title_input(u32 down, u32 repeat)
-{
-	if (down & KEY_B) {
-		if (title_items[0] == TITLE_WAIT || title_items[0] == TITLE_HERE) {
-			build_title_items();   /* back from Continue's question */
-			return;
-		}
-		leave_game();
-		return;
-	}
-	if (list_extra_chosen(down)) {
-		leave_game();   /* Game list */
-		return;
-	}
-	list_nav_grid(&title_cursor, title_count, repeat);
-	if (down & KEY_A) {
-		choose_title_item();
-		return;
-	}
-	if (down & KEY_TOUCH) {
-		touchPosition touch;
-		hidTouchRead(&touch);
-		const char *labels[8];
-		Button buttons[10];
-		int count = title_touch_labels(labels);
-		int hit = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Game list"), &touch);
-		if (hit >= 0 && hit < count) {
-			title_cursor = hit;
-			choose_title_item();
-		} else if (hit == count) {
-			leave_game();
-		}
 	}
 }
 

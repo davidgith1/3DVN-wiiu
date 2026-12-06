@@ -175,7 +175,7 @@ int panel_cursor;
 static int last_slot;
 static int backlog_view;
 static unsigned script_hash;
-static Backlog backlog;
+Backlog backlog;
 static WrapLayout log_layout[BACKLOG_MAX];
 /* The voice clip that played with each backlog line (kept outside saves: after loading,
    earlier lines have none). */
@@ -489,7 +489,7 @@ static void playtime_load(void)
 	}
 }
 
-static void playtime_save(void)
+void playtime_save(void)
 {
 	if (game_name[0] == '\0' || playtime_unsaved <= 0.0f) return;
 	if ((mkdir(ROOT_DIR, 0777) != 0 && errno != EEXIST) || (mkdir(SETTINGS_DIR, 0777) != 0 && errno != EEXIST)) return;
@@ -503,7 +503,7 @@ static void playtime_save(void)
 }
 
 /* "Playtime 1:05   14:32" (hours:minutes played, and the time of day in 24 h) */
-static void status_text(char *out, size_t size)
+void status_text(char *out, size_t size)
 {
 	long minutes = (long)(playtime / 60.0);
 	char clock[8] = "";
@@ -515,7 +515,7 @@ static void status_text(char *out, size_t size)
 
 /* "14:32   85%": the time of day (24 h) and the battery where the system tells it
    (SDL builds: PSP, laptops, Android; nothing on a desktop PC). */
-static void clock_battery_text(char *out, size_t size)
+void clock_battery_text(char *out, size_t size)
 {
 	char clock[8] = "";
 	time_t now = VN_NOW();
@@ -666,7 +666,6 @@ static void record_story_end(void)
 /* ---- Guide: games/<game>.txt, read on the bottom screen ---- */
 static int nvl_break_pending;   /* see nvl_next_fits */
 static int nvl_next_fits(const char *prefix, const char *text);
-static float swap_measure_scale(float scale);   /* returns the previous one */
 static char guide_file[256];
 static char *guide_text;          /* the file as UTF-8 */
 static int *guide_starts, *guide_ends, guide_lines, guide_capacity;
@@ -927,7 +926,7 @@ static void read_load(void)
 	read_dirty = 0;
 }
 
-static void read_save(void)
+void read_save(void)
 {
 	if (!read_dirty || game_name[0] == '\0') return;
 	if ((mkdir(ROOT_DIR, 0777) != 0 && errno != EEXIST) || (mkdir(SETTINGS_DIR, 0777) != 0 && errno != EEXIST)) return;
@@ -962,16 +961,16 @@ static int gloss_indices[CFG_MAX_TERMS], gloss_visible_count;
 static unsigned short gloss_starts[CFG_TEXT_LEN], gloss_ends[CFG_TEXT_LEN];
 static int gloss_line_count, gloss_scroll, gloss_detail;
 static int gloss_layout_for = -1;
-static int menu_items[LABEL_COUNT];
-static int menu_count;
-static int menu_cursor_item;
+int menu_items[LABEL_COUNT];
+int menu_count;
+int menu_cursor_item;
 Panel panel_return;
 static int ui_hidden;
 static int fast_forward;
 static float ff_wait;
 /* Auto mode: advance by itself once the line is shown and its voice has finished. */
-static int auto_mode;
-static float auto_wait;
+int auto_mode;
+float auto_wait;
 static int line_voiced;
 static int text_pc;      /* script position of the line on screen (read tracking) */
 static int ff_blocked;   /* R held, but the line is unread and Fast-forward is "Read only" */
@@ -1565,7 +1564,7 @@ int onscripter_setting(const char *base, const char *name, const char *key, char
 
 float measure_scale = LOG_SCALE;
 
-static float swap_measure_scale(float scale)
+float swap_measure_scale(float scale)
 {
 	float previous = measure_scale;
 	measure_scale = scale;
@@ -1592,7 +1591,7 @@ float measure_text(const char *text, size_t length, void *user)
 	return width;
 }
 
-static int backlog_slot(int age)
+int backlog_slot(int age)
 {
 	return (backlog.start + backlog.count - 1 - age) % BACKLOG_MAX;
 }
@@ -3893,32 +3892,6 @@ static void backlog_touch_input(u32 down, u32 held)
 	}
 }
 
-static void draw_game_menu(void)
-{
-	draw_backdrop(IMG_MENU_BG, 225);
-	const float row = menu_count > 6 ? 22.0f : menu_count > 5 ? 29.0f : 34.0f;
-	const float height = menu_count > 6 ? 20.0f : menu_count > 5 ? 25.0f : 28.0f;
-	draw_line(config.menu_title[0] != '\0' ? config.menu_title : "Menu", 60, 14, 0.8f,
-		theme_accent(), Z_OVERLAY_TEXT, TOP_W - 120);
-	float y = menu_count > 6 ? 42.0f : menu_count > 5 ? 48.0f : 62.0f;
-	for (int index = 0; index < menu_count; ++index, y += row) {
-		int selected = index == menu_cursor_item;
-		draw_panel(selected ? IMG_ITEM_SEL : IMG_ITEM, 70, y, TOP_W - 140, height,
-			selected ? theme_accent() : theme_panel(215), Z_OVERLAY);
-		hot_add(70, y, TOP_W - 140, height, &menu_cursor_item, index);
-		draw_line(config.labels[menu_items[index]], 82, y + (menu_count > 6 ? 2.0f : 5.0f), menu_count > 6 ? 0.5f : 0.55f,
-			selected && !ui_image(IMG_ITEM_SEL) ? theme_dark_text() : theme_text(), Z_OVERLAY_TEXT, TOP_W - 164);
-	}
-	draw_line(HINT("D-pad choose   A confirm   B back"), 70, 224, 0.4f, C2D_Color32(150, 170, 165, 255),
-		Z_OVERLAY_TEXT, 0.0f);
-	char status[32];   /* bottom right: the time and the battery */
-	clock_battery_text(status, sizeof(status));
-	float previous = swap_measure_scale(0.4f);
-	float width = measure_text(status, strlen(status), NULL);
-	swap_measure_scale(previous);
-	draw_line(status, TOP_W - 14.0f - width, 224, 0.4f, C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
-}
-
 static void draw_glossary(void)
 {
 	draw_backdrop(IMG_MENU_BG, 225);
@@ -3959,8 +3932,6 @@ static void draw_glossary(void)
 	draw_line(HINT("Up/Down scroll   B back"), 14, 224, 0.4f,
 		C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
-
-static void draw_quit_confirm(void);
 
 static void draw_gallery(void)
 {
@@ -4041,15 +4012,11 @@ static u32 exit_armed_at;   /* the game list's Exit was chosen once (ms); a seco
 #endif
 
 #if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
-/* Wii U: START asks where to go (Homebrew Launcher, Wii U Menu) instead of quitting.
-   VN_EXIT_MENU_TEST builds the same menu on PC, with stand-ins, to test it. */
-#define EXIT_MENU 1
 #ifdef VN_EXIT_MENU_TEST
-static int vn_wiiu_can_exit_to_hbl(void) { return getenv("VN_NO_HBL") == NULL; }
+int vn_wiiu_can_exit_to_hbl(void) { return getenv("VN_NO_HBL") == NULL; }
 static int vn_wiiu_exit_to_hbl(void) { TEST_LOG("EXIT hbl"); fprintf(stderr, "EXIT hbl\n"); return 2; }
 static void vn_wiiu_exit_to_menu(void) { fprintf(stderr, "EXIT menu\n"); }
 #endif
-enum { EXIT_HBL, EXIT_WIIU_MENU };
 static int exit_open, exit_cursor, exit_count, exit_items[2], exiting;
 static const char *const exit_labels[] = {"Homebrew Launcher", "Wii U Menu"};
 
@@ -4069,7 +4036,7 @@ static int exit_menu_labels(const char **labels)
 }
 
 /* Returns 1 when the app should end now (a plain exit goes back to the launcher). */
-static int choose_exit(int item)
+int choose_exit(int item)
 {
 	exit_open = 0;
 	if (item == EXIT_WIIU_MENU) {
@@ -4142,7 +4109,6 @@ static void draw_exit_bottom(C3D_RenderTarget *target)
 #ifdef __ANDROID__
 static void draw_drawer(void);
 #endif
-static void draw_quick_menu_wide(void);
 
 static void draw_top(C3D_RenderTarget *target)
 {
@@ -4334,7 +4300,7 @@ static const Button strip_buttons[] = {
 
 /* The strip's buttons and what each does (0 Menu, 1 Log, 2 Hide, 3 Quit, 4 Auto, 5 Skip). */
 #define SKIP_ACTION 8   /* 5 is Guide: an index into the panels a strip button opens */
-static int reader_skip;   /* Reader: fast-forward on until a choice or this is tapped again */
+int reader_skip;   /* Reader: fast-forward on until a choice or this is tapped again */
 static int strip_set(Button *out, int *actions)
 {
 	if (!reader_active()) {
@@ -4634,136 +4600,6 @@ static void draw_bottom_dialogue(void)
 		draw_wrapped(visible_text, text_x, text_y, draw_width, scale, color, Z_TEXT);
 	}
 #endif
-}
-
-static int quit_choices(const char **labels, int *actions);
-
-static void draw_quit_confirm(void)
-{
-	if (ui_one_picture()) {   /* one picture: a Clay card over the scene */
-		const char *labels[4];
-		int actions[4];
-		int count = quit_choices(labels, actions);
-		clay_choice_panel("Quit?", "Unsaved progress will be lost.", labels, count, &panel_cursor,
-			HINT("Up / Down choose   A confirm   B keep playing"));
-		return;
-	}
-	draw_backdrop(IMG_MENU_BG, 225);
-	draw_line("Quit?", 70, 50, 0.6f, theme_accent(), Z_OVERLAY_TEXT, TOP_W - 140);
-	draw_line("Unsaved progress will be lost.", 70, 76, 0.45f, theme_text(), Z_OVERLAY_TEXT, TOP_W - 140);
-	const char *labels[4];
-	int actions[4];
-	int count = quit_choices(labels, actions);
-	for (int index = 0; index < count; ++index) {
-		draw_list_row(104.0f + (float)index * 30.0f, labels[index], index == panel_cursor);
-		hot_add(40, 104.0f + (float)index * 30.0f, TOP_W - 80, 22, &panel_cursor, index);
-	}
-	draw_line(HINT("D-pad choose   A confirm   B keep playing"), 40, 224, 0.4f, C2D_Color32(150, 170, 165, 255),
-		Z_OVERLAY_TEXT, 0.0f);
-}
-
-/* The in-game Quit choices: the game list, and on the Wii U also the Homebrew Launcher and
-   the Wii U Menu (as START offers); elsewhere closing the app. */
-enum { QUIT_LIST, QUIT_HBL, QUIT_SYSTEM, QUIT_APP };
-static int quit_app;   /* set when a Quit choice closes the app; the main loop ends */
-
-static int quit_choices(const char **labels, int *actions)
-{
-	int count = 0;
-	labels[count] = "Quit to the game list"; actions[count++] = QUIT_LIST;
-#ifdef EXIT_MENU
-	if (vn_wiiu_can_exit_to_hbl()) { labels[count] = "Quit to the Homebrew Launcher"; actions[count++] = QUIT_HBL; }
-	labels[count] = "Quit to the Wii U Menu"; actions[count++] = QUIT_SYSTEM;
-#else
-	labels[count] = "Close 3DVN"; actions[count++] = QUIT_APP;
-#endif
-	return count;
-}
-
-static void choose_quit(int action);
-#ifdef __PSP__
-/* PSP: quitting is asked in the system's own dialog (Close 3DVN is the game list's Exit). 1 if
-   the question was asked (answered either way), 0 to use 3DVN's own list instead. */
-static int psp_ask_quit(void)
-{
-	int answer = vn_psp_ask("Quit to the game list?\nUnsaved progress is lost.");
-	if (answer < 0) return 0;
-	if (answer == 1) choose_quit(QUIT_LIST);
-	return 1;
-}
-#endif
-static void choose_quit(int action)
-{
-	if (action == QUIT_LIST) {
-		leave_game();
-		return;
-	}
-	read_save();
-	playtime_save();
-#ifdef EXIT_MENU
-	if (choose_exit(action == QUIT_HBL ? EXIT_HBL : EXIT_WIIU_MENU)) quit_app = 1;
-#else
-	quit_app = 1;
-#endif
-}
-
-/* ---------- the quick menu on a tall lower screen (a phone upright) ----------
-   "Paused", the game and playtime; the menu's items as a grid of tiles with icons; a wide
-   "Back to the story" button. */
-
-static int menu_touch_labels(const char **labels);
-
-enum { ICON_SKIP = -1, ICON_AUTO = -2, ICON_MENU = -3 };   /* icons besides the menu's items */
-
-/* A small line icon for a menu item, centred at (cx, cy), about 20 px. */
-static void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
-{
-	const float t = 1.8f;
-#define L(a, b, c, d) draw_stroke(cx + (a), cy + (b), cx + (c), cy + (d), t, color, z)
-	switch (item) {
-	case LABEL_SAVE:   /* a floppy disk */
-		L(-8, -9, 5, -9); L(5, -9, 8, -6); L(8, -6, 8, 9); L(8, 9, -8, 9); L(-8, 9, -8, -9);
-		L(-4, -9, -4, -4); L(-4, -4, 4, -4); L(4, -4, 4, -9); L(-4, 9, -4, 3); L(-4, 3, 4, 3); L(4, 3, 4, 9);
-		break;
-	case LABEL_LOAD:   /* an arrow into a bar */
-		L(-9, 0, 4, 0); L(4, 0, -1, -5); L(4, 0, -1, 5); L(8, -9, 8, 9);
-		break;
-	case LABEL_BACKLOG:   /* lines of text */
-		L(-9, -6, 9, -6); L(-9, 0, 9, 0); L(-9, 6, 3, 6);
-		break;
-	case LABEL_GLOSSARY:   /* a book */
-		L(-9, -7, 0, -5); L(0, -5, 9, -7); L(9, -7, 9, 8); L(9, 8, 0, 9); L(0, 9, -9, 8); L(-9, 8, -9, -7); L(0, -5, 0, 9);
-		break;
-	case LABEL_ENDINGS:   /* a star-ish flag */
-		L(-7, -9, -7, 9); L(-7, -9, 8, -5); L(8, -5, -7, 1);
-		break;
-	case LABEL_GUIDE:   /* a bookmark */
-		L(-6, -9, 6, -9); L(6, -9, 6, 9); L(6, 9, 0, 4); L(0, 4, -6, 9); L(-6, 9, -6, -9);
-		break;
-	case LABEL_SYNC:   /* two arrows */
-		L(-8, -3, 6, -3); L(6, -3, 2, -7); L(8, 3, -6, 3); L(-6, 3, -2, 7);
-		break;
-	case LABEL_OPTIONS:   /* sliders */
-		L(-9, -6, 9, -6); L(-9, 0, 9, 0); L(-9, 6, 9, 6);
-		L(-3, -9, -3, -3); L(4, -3, 4, 3); L(-5, 3, -5, 9);
-		break;
-	case LABEL_QUIT:   /* a door with an arrow out */
-		L(-2, -9, -9, -9); L(-9, -9, -9, 9); L(-9, 9, -2, 9); L(-4, 0, 9, 0); L(9, 0, 5, -4); L(9, 0, 5, 4);
-		break;
-	case ICON_SKIP:   /* two triangles */
-		L(-9, -7, -1, 0); L(-1, 0, -9, 7); L(-9, 7, -9, -7); L(0, -7, 8, 0); L(8, 0, 0, 7); L(0, 7, 0, -7);
-		break;
-	case ICON_AUTO:   /* a play triangle */
-		L(-5, -8, 7, 0); L(7, 0, -5, 8); L(-5, 8, -5, -8);
-		break;
-	case ICON_MENU:   /* three bars */
-		L(-8, -6, 8, -6); L(-8, 0, 8, 0); L(-8, 6, 8, 6);
-		break;
-	default:
-		L(-6, 0, 6, 0);
-		break;
-	}
-#undef L
 }
 
 /* Endings laid out with Clay (a phone upright, one picture): a heading with how many are seen,
@@ -5117,327 +4953,6 @@ static void backlog_clay_input(u32 down, u32 held)
 		for (int k = 0; k < log_entry_count; ++k)
 			if (log_in_box(log_entry_box[k], log_drag_x, log_drag_start)) { log_play_voice(log_entry_age[k]); return; }
 	}
-}
-
-/* ---------- the quick menu, laid out with Clay ----------
-   One description for both: a phone held upright (the lower page: the line on screen in a
-   card, then a sheet) and one picture (TV, the PC's window: a panel at the right of the
-   scene). The sheet: Paused and playtime; Auto / Skip; the menu's items as tiles of four
-   (Quit is the round button by Back to the story); text speed and voice sliders. The D-pad
-   moves to the nearest control in its direction (the boxes Clay reports). */
-enum { QK_AUTO, QK_SKIP, QK_TILE, QK_SPEED, QK_VOICE, QK_BACK, QK_QUIT };
-typedef struct { float x, y, w, h; int kind, item; float tx, tw; } QuickItem;   /* item: the menu's index; tx, tw: a slider's track */
-static int quick_focus;   /* which of the items has the D-pad focus */
-
-static const char *quick_tile_label(int label)
-{
-	switch (label) {
-	case LABEL_SAVE: return "Save";
-	case LABEL_LOAD: return "Load";
-	case LABEL_BACKLOG: return "Backlog";
-	case LABEL_GLOSSARY: return "Tips";
-	case LABEL_ENDINGS: return "Endings";
-	case LABEL_GUIDE: return "Guide";
-	case LABEL_SYNC: return "Sync";
-	case LABEL_OPTIONS: return "Options";
-	default: return config.labels[label];
-	}
-}
-
-/* One picture in landscape (TV, the PC's window, PSP): the quick menu is a panel at the right
-   of the main screen, the scene left of it. */
-#define QW_W 250.0f
-
-static void draw_menu_icon(int item, float cx, float cy, u32 color, float z);
-static int backlog_slot(int age);
-
-static QuickItem quick_items[LABEL_COUNT + 8];
-static int quick_count;
-
-static void quick_item_from(Clay_ElementId id, int kind, int item, Clay_ElementId track)
-{
-	Clay_ElementData data = Clay_GetElementData(id);
-	if (!data.found || quick_count >= (int)(sizeof(quick_items) / sizeof(quick_items[0]))) return;
-	Clay_BoundingBox b = data.boundingBox;
-	QuickItem it = {b.x, b.y, b.width, b.height, kind, item, 0.0f, 0.0f};
-	if (track.id != 0) {
-		Clay_ElementData t = Clay_GetElementData(track);
-		if (t.found) { it.tx = t.boundingBox.x; it.tw = t.boundingBox.width; }
-	}
-	quick_items[quick_count++] = it;
-}
-
-/* Lays the quick menu out (and draws it when draw is set); fills quick_items. */
-static void quick_clay(int draw)
-{
-	const int wide = ui_one_picture();
-	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
-	const Clay_Color sheet = CC(UI_SHEET), card = CC(LIB_CARD), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT),
-		on_accent = CC(LIB_ON_ACCENT), on_fill = CC(UI_ON_FILL), track = CC(UI_TRACK), handle = CC(UI_HANDLE);
-	const uint16_t pad = wide ? 12 : LIB_PAD, gap = wide ? 5 : 8;
-	const float tile_h = wide ? 38.0f : 54.0f, toggle_h = wide ? 26.0f : 40.0f, back_h = wide ? 28.0f : 44.0f;
-	const uint16_t f_small = wide ? 10 : 12, f_tile = wide ? 9 : 11, f_toggle = wide ? 11 : 14, f_back = wide ? 12 : 15;
-	int tiles = 0, tile_items[LABEL_COUNT];
-	for (int i = 0; i < menu_count; ++i) if (menu_items[i] != LABEL_QUIT) tile_items[tiles++] = i;
-	/* the line on screen (a phone upright): wrapped by wrap.c (Clay breaks only at spaces) */
-	static char line_text[4][GS_TEXT_LEN];
-	int line_count = 0;
-	const BacklogEntry *entry = !wide && backlog.count > 0 ? &backlog.entries[backlog_slot(0)] : NULL;
-	if (entry != NULL) {
-		char shown[GS_TEXT_LEN];
-		const char *source = entry->text;
-		while (*source == '\n' || *source == ' ') ++source;
-		snprintf(shown, sizeof(shown), "%s", source);
-		for (char *c = shown; *c; ++c) if (*c == '\n') *c = ' ';
-		unsigned short starts[16], ends[16];
-		float previous = measure_scale;
-		measure_scale = 15.0f / 30.0f;
-		int count = wrap_text_lines(shown, W - 2.0f * LIB_PAD - 24.0f, measure_text, NULL, starts, ends, 16);
-		measure_scale = previous;
-		for (int l = 0; l < count && l < 3; ++l) {
-			size_t length = (size_t)(ends[l] - starts[l]);
-			if (length >= sizeof(line_text[l])) length = sizeof(line_text[l]) - 1;
-			memcpy(line_text[l], shown + starts[l], length);
-			line_text[l][length] = '\0';
-			if (l == 2 && count > 3 && length > 3) strcpy(line_text[l] + length - 3, "...");
-			++line_count;
-		}
-	}
-	static char status[96];
-	if (notice[0] != '\0') snprintf(status, sizeof(status), "%s", notice);
-	else status_text(status, sizeof(status));
-	clay_setup(W, H);
-	if (!clay_ready) return;
-	Clay_BeginLayout();
-	CLAY({.id = CLAY_ID("qroot"), .layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)},
-		.layoutDirection = wide ? CLAY_LEFT_TO_RIGHT : CLAY_TOP_TO_BOTTOM,
-		.childAlignment = {.x = CLAY_ALIGN_X_RIGHT, .y = CLAY_ALIGN_Y_BOTTOM}}}) {
-		if (!wide) {
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}, .padding = {LIB_PAD, LIB_PAD, 10, 12},
-				.childAlignment = {.y = CLAY_ALIGN_Y_BOTTOM}}}) {
-				if (line_count > 0) {
-					CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(60)}, .padding = CLAY_PADDING_ALL(12),
-						.childGap = 3, .layoutDirection = CLAY_TOP_TO_BOTTOM}, .backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS_CARD)}) {
-						if (entry->speaker[0]) CLAY_TEXT(clay_str(entry->speaker), CLAY_TEXT_CONFIG({.textColor = accent, .fontSize = 12, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-						for (int l = 0; l < line_count; ++l)
-							CLAY_TEXT(clay_str(line_text[l]), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = 15, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-					}
-				}
-			}
-		}
-		CLAY({.id = CLAY_ID("qsheet"), .layout = {.sizing = {wide ? CLAY_SIZING_FIXED(QW_W) : CLAY_SIZING_GROW(0), wide ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIT(0)},
-			.padding = {pad, pad, wide ? 8 : 7, wide ? 8 : 14}, .childGap = wide ? 6 : 10, .layoutDirection = CLAY_TOP_TO_BOTTOM,
-			.childAlignment = {.x = CLAY_ALIGN_X_CENTER}},
-			.backgroundColor = sheet, .cornerRadius = {wide ? 0 : UI_RADIUS_SHEET, wide ? 0 : UI_RADIUS_SHEET, 0, 0}}) {
-			if (!wide) CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(36), CLAY_SIZING_FIXED(4)}}, .backgroundColor = handle, .cornerRadius = CLAY_CORNER_RADIUS(2)}) {}
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-				CLAY_TEXT(CLAY_STRING("Paused"), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 16 : 19, .fontId = 1}));
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-				CLAY_TEXT(clay_str(status), CLAY_TEXT_CONFIG({.textColor = notice[0] ? accent : dim, .fontSize = f_small, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-			}
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap}}) {
-				for (int k = 0; k < 2; ++k) {
-					int index = k, on = k == 0 ? auto_mode : reader_skip, focused = quick_focus == index;
-					static char toggle_label[2][24];
-					snprintf(toggle_label[k], sizeof(toggle_label[k]), "%s  %s", k == 0 ? "Auto" : "Skip", on ? "on" : "off");
-					CLAY({.id = CLAY_IDI("qtoggle", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(toggle_h)},
-						.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-						.backgroundColor = focused ? accent : on ? on_fill : card, .cornerRadius = CLAY_CORNER_RADIUS(toggle_h / 2.0f)}) {
-						CLAY_TEXT(clay_str(toggle_label[k]), CLAY_TEXT_CONFIG({.textColor = focused ? on_accent : text, .fontSize = f_toggle}));
-					}
-				}
-			}
-			for (int row = 0; row * 4 < tiles; ++row) {
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap}}) {
-					for (int column = 0; column < 4; ++column) {
-						int t = row * 4 + column;
-						if (t >= tiles) {   /* keeps the last row's tiles as wide as the others */
-							CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(tile_h)}}}) {}
-							continue;
-						}
-						int focused = quick_focus == 2 + t;
-						CLAY({.id = CLAY_IDI("qtile", t), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(tile_h)},
-							.padding = {0, 0, wide ? 4 : 8, 0}, .childGap = wide ? 2 : 4, .layoutDirection = CLAY_TOP_TO_BOTTOM,
-							.childAlignment = {.x = CLAY_ALIGN_X_CENTER}},
-							.backgroundColor = focused ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 9 : 12)}) {
-							CLAY({.id = CLAY_IDI("qicon", t), .layout = {.sizing = {CLAY_SIZING_FIXED(20), CLAY_SIZING_FIXED(wide ? 18 : 20)}}}) {}
-							CLAY_TEXT(clay_str(quick_tile_label(menu_items[tile_items[t]])), CLAY_TEXT_CONFIG({.textColor = focused ? on_accent : text,
-								.fontSize = f_tile, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-						}
-					}
-				}
-			}
-			for (int k = 0; k < 2; ++k) {
-				int index = 2 + tiles + k, focused = quick_focus == index;
-				int value = k == 0 ? display_options.text_speed : display_options.voice_volume, steps = k == 0 ? 3 : 10;
-				CLAY({.id = CLAY_IDI("qslider", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 18 : 24)},
-					.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}, .childGap = 10}}) {
-					CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(wide ? 80 : 86), CLAY_SIZING_FIT(0)}}}) {
-						CLAY_TEXT(k == 0 ? CLAY_STRING("Text speed") : CLAY_STRING("Voice"), CLAY_TEXT_CONFIG({.textColor = focused ? text : dim, .fontSize = f_small}));
-					}
-					CLAY({.id = CLAY_IDI("qtrack", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(5)}},
-						.backgroundColor = track, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {
-						CLAY({.layout = {.sizing = {CLAY_SIZING_PERCENT((float)value / (float)steps), CLAY_SIZING_GROW(0)}},
-							.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {}
-					}
-					CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(4), CLAY_SIZING_FIT(0)}}}) {}
-				}
-			}
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-				int back = 2 + tiles + 2, focused = quick_focus == back;
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(2)},
-					.backgroundColor = focused ? text : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(back_h / 2.0f + 2.0f)}) {
-					CLAY({.id = CLAY_ID("qback"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(back_h)},
-						.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-						.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(back_h / 2.0f)}) {
-						CLAY_TEXT(CLAY_STRING("Back to the story"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = f_back}));
-					}
-				}
-				CLAY({.id = CLAY_ID("qquit"), .layout = {.sizing = {CLAY_SIZING_FIXED(back_h), CLAY_SIZING_FIXED(back_h)}},
-					.backgroundColor = quick_focus == back + 1 ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(back_h / 2.0f)}) {}
-			}
-		}
-	}
-	Clay_RenderCommandArray commands = Clay_EndLayout();
-	quick_count = 0;
-	quick_item_from(CLAY_IDI("qtoggle", 0), QK_AUTO, -1, (Clay_ElementId){0});
-	quick_item_from(CLAY_IDI("qtoggle", 1), QK_SKIP, -1, (Clay_ElementId){0});
-	for (int t = 0; t < tiles; ++t) quick_item_from(CLAY_IDI("qtile", t), QK_TILE, tile_items[t], (Clay_ElementId){0});
-	quick_item_from(CLAY_IDI("qslider", 0), QK_SPEED, -1, CLAY_IDI("qtrack", 0));
-	quick_item_from(CLAY_IDI("qslider", 1), QK_VOICE, -1, CLAY_IDI("qtrack", 1));
-	quick_item_from(CLAY_ID("qback"), QK_BACK, -1, (Clay_ElementId){0});
-	quick_item_from(CLAY_ID("qquit"), QK_QUIT, -1, (Clay_ElementId){0});
-	if (quick_focus >= quick_count) quick_focus = quick_count - 1;
-	if (!draw) return;
-	const float zb = wide ? Z_OVERLAY : Z_BOX, zt = wide ? Z_OVERLAY_TEXT : Z_TEXT;
-	if (wide) rect(0, 0, W - QW_W, H, UI_BG_A(110), Z_OVERLAY - 0.02f);   /* the scene, a little dimmed */
-	else rect(0, 0, W, H, LIB_BG, Z_BG);
-	clay_draw(commands, zb, zt);
-	/* what Clay leaves room for: icons, knobs; and the mouse (hot rows) */
-	for (int i = 0; i < quick_count; ++i) {
-		const QuickItem *it = &quick_items[i];
-		int focused = i == quick_focus;
-		if (wide) hot_add(it->x, it->y, it->w, it->h, &quick_focus, i);
-		if (it->kind == QK_TILE) {
-			Clay_ElementData icon = Clay_GetElementData(CLAY_IDI("qicon", i - 2));
-			if (icon.found) draw_menu_icon(menu_items[it->item], icon.boundingBox.x + icon.boundingBox.width / 2.0f,
-				icon.boundingBox.y + icon.boundingBox.height / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
-		} else if (it->kind == QK_QUIT) {
-			draw_menu_icon(LABEL_QUIT, it->x + it->w / 2.0f, it->y + it->h / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
-		} else if (it->kind == QK_SPEED || it->kind == QK_VOICE) {
-			int value = it->kind == QK_SPEED ? display_options.text_speed : display_options.voice_volume;
-			float x = it->tx + it->tw * (float)value / (it->kind == QK_SPEED ? 3.0f : 10.0f), mid = it->y + it->h / 2.0f, r = wide ? 5.0f : 6.0f;
-			if (focused) round_rect(x - r - 3.0f, mid - r - 3.0f, 2.0f * r + 6.0f, 2.0f * r + 6.0f, r + 3.0f, UI_ACCENT_HALO, zt + 0.008f);
-			round_rect(x - r, mid - r, 2.0f * r, 2.0f * r, r, LIB_TEXT, zt + 0.009f);
-		}
-	}
-}
-
-static int quick_layout(QuickItem *out, float *sheet_top)
-{
-	quick_clay(0);
-	memcpy(out, quick_items, sizeof(QuickItem) * (size_t)quick_count);
-	*sheet_top = 0.0f;
-	return quick_count;
-}
-
-static void draw_quick_menu(int cursor)
-{
-	(void)cursor;
-	quick_clay(1);
-}
-
-static void draw_quick_menu_wide(void)
-{
-	quick_clay(1);
-}
-
-static void choose_menu_item(int index);
-
-/* Does what a control does (A or a tap); step: -1 / +1 for a slider (0: a tap at slider_x). */
-static void quick_activate(const QuickItem *it, int step, float slider_x)
-{
-	switch (it->kind) {
-	case QK_AUTO: auto_mode = !auto_mode; auto_wait = 0.0f; break;
-	case QK_SKIP: reader_skip = !reader_skip; break;
-	case QK_TILE: menu_cursor_item = it->item; choose_menu_item(it->item); break;
-	case QK_BACK: close_panel(); break;
-	case QK_QUIT:
-		for (int i = 0; i < menu_count; ++i) if (menu_items[i] == LABEL_QUIT) { choose_menu_item(i); break; }
-		break;
-	case QK_SPEED:
-	case QK_VOICE: {
-		int steps = it->kind == QK_SPEED ? 3 : 10;
-		int now = it->kind == QK_SPEED ? display_options.text_speed : display_options.voice_volume;
-		int want = now + step;
-		if (step == 0 && it->tw > 0.0f) want = (int)lroundf((slider_x - it->tx) / it->tw * (float)steps);
-		if (want < 0) want = 0;
-		if (want > steps) want = steps;
-		if (want != now) quick_set_option(it->kind == QK_SPEED ? 3 : 8, want - now);
-		break;
-	}
-	}
-}
-
-/* The D-pad between the controls: the nearest one in the pressed direction. */
-static void quick_menu_input(u32 down, u32 repeat)
-{
-	QuickItem items[LABEL_COUNT + 8];
-	float sheet_top;
-	int count = quick_layout(items, &sheet_top);
-	if (quick_focus < 0 || quick_focus >= count) quick_focus = 0;
-	const QuickItem *at = &items[quick_focus];
-	int slider = at->kind == QK_SPEED || at->kind == QK_VOICE;
-	if (slider && (repeat & (KEY_DLEFT | KEY_DRIGHT))) {
-		quick_activate(at, (repeat & KEY_DRIGHT) ? 1 : -1, 0.0f);
-		return;
-	}
-	if (repeat & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)) {
-		float dx = (repeat & KEY_DRIGHT) ? 1.0f : (repeat & KEY_DLEFT) ? -1.0f : 0.0f;
-		float dy = (repeat & KEY_DDOWN) ? 1.0f : (repeat & KEY_DUP) ? -1.0f : 0.0f;
-		float cx = at->x + at->w / 2.0f, cy = at->y + at->h / 2.0f, best = 1e9f;
-		int pick = -1;
-		for (int i = 0; i < count; ++i) {
-			if (i == quick_focus) continue;
-			const QuickItem *it = &items[i];
-			float ox = it->x + it->w / 2.0f - cx, oy = it->y + it->h / 2.0f - cy;
-			float along = ox * dx + oy * dy, across = dx != 0.0f ? fabsf(oy) : fabsf(ox);
-			if (along <= 1.0f) continue;
-			/* in line (sharing a row when moving across, a column when moving up / down) wins
-			   over nearer but off to the side: Right from Back goes to Quit, not the slider */
-			int in_line = dx != 0.0f ? it->y < at->y + at->h && it->y + it->h > at->y
-				: it->x < at->x + at->w && it->x + it->w > at->x;
-			float score = along + (in_line ? 0.0f : 1000.0f + across * 2.5f);
-			if (score < best) { best = score; pick = i; }
-		}
-		if (pick >= 0) quick_focus = pick;
-		return;
-	}
-	if (down & KEY_A) {
-		quick_activate(at, 1, 0.0f);
-		return;
-	}
-	if (down & (KEY_B | KEY_X)) {
-		close_panel();
-		return;
-	}
-	if (down & KEY_TOUCH) {
-		touchPosition touch;
-		hidTouchRead(&touch);
-		for (int i = 0; i < count; ++i) {
-			const QuickItem *it = &items[i];
-			if (touch.px < it->x || touch.py < it->y - 6.0f || touch.px >= it->x + it->w || touch.py >= it->y + it->h + 6.0f) continue;
-			quick_focus = i;
-			quick_activate(it, 0, (float)touch.px);
-			return;
-		}
-	}
-}
-
-static int menu_touch_labels(const char **labels)
-{
-	for (int index = 0; index < menu_count; ++index) labels[index] = config.labels[menu_items[index]];
-	return menu_count;
 }
 
 /* Endings checklist; the same list on both screens (`width` wide from `x`). */
@@ -8940,7 +8455,7 @@ void close_panel(void)
 	}
 }
 
-static void choose_menu_item(int index)
+void choose_menu_item(int index)
 {
 	switch (menu_items[index]) {
 	case LABEL_SAVE: open_panel(PANEL_SAVE); break;

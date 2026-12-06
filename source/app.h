@@ -158,11 +158,20 @@ typedef struct {
 #endif
 /* Options rows in view: 6, or all that fit a taller lower screen (a phone upright) */
 #define OPTION_VISIBLE option_visible()
+
+#if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
+/* Wii U: START asks where to go (Homebrew Launcher, Wii U Menu) instead of quitting.
+   VN_EXIT_MENU_TEST builds the same menu on PC, with stand-ins, to test it. */
+#define EXIT_MENU 1
+enum { EXIT_HBL, EXIT_WIIU_MENU };
+#endif
 #include "../third_party/clay/clay.h"
 
 #define CC(c) ((Clay_Color){(float)(((c) >> 0) & 0xFF), (float)(((c) >> 8) & 0xFF), (float)(((c) >> 16) & 0xFF), (float)(((c) >> 24) & 0xFF)})
 #define LIST_EXTRA_Y (lower_h() - 36.0f - TALL_LIFT)
 #define SLOT_VISIBLE slot_visible()
+
+enum { ICON_SKIP = -1, ICON_AUTO = -2, ICON_MENU = -3 };   /* icons besides the menu's items */
 
 /* main.c */
 extern float top_w;
@@ -194,6 +203,7 @@ extern int select_cursor;
 extern int title_items[9], title_count, title_cursor;
 extern Panel panel;
 extern int panel_cursor;
+extern Backlog backlog;
 extern SlotInfo slots[SAVE_SLOTS];
 extern C2D_TextBuf measure_buf;
 extern GameConfig config;
@@ -203,10 +213,19 @@ int reader_possible(void);
 #ifdef __PSP__
 const char *psp_hint(const char *text);
 #endif
+void playtime_save(void);
+void status_text(char *out, size_t size);
+void clock_battery_text(char *out, size_t size);
 float lower_h(void);
 int ui_tall(void);
 int ui_one_picture(void);
+void read_save(void);
+extern int menu_items[LABEL_COUNT];
+extern int menu_count;
+extern int menu_cursor_item;
 extern Panel panel_return;
+extern int auto_mode;
+extern float auto_wait;
 extern C2D_Font font;
 extern C2D_TextBuf text_buf;
 unsigned char *read_file(const char *path, size_t *size);
@@ -216,7 +235,9 @@ Picture *get_picture(const char *folder, const char *name);
 int kirikiri_setting(const char *base, const char *name, const char *key, char *out, size_t size);
 int onscripter_setting(const char *base, const char *name, const char *key, char *out, size_t size);
 extern float measure_scale;
+float swap_measure_scale(float scale);
 float measure_text(const char *text, size_t length, void *user);
+int backlog_slot(int age);
 void save_path(int slot, char *path, size_t size);
 void options_path(char *path, size_t size);
 int current_textbox_available(void);
@@ -230,6 +251,13 @@ void build_title_items(void);
 void begin_game(void);
 void start_extras(void);
 size_t utf8_prefix(const char *text, size_t chars);
+#if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
+#ifdef VN_EXIT_MENU_TEST
+int vn_wiiu_can_exit_to_hbl(void);
+#endif
+int choose_exit(int item);
+#endif
+extern int reader_skip;
 void play_engine(void);
 void kirikiri_import_open(int source);
 void continue_local(void);
@@ -238,6 +266,7 @@ void continue_start(void);
 void leave_game(void);
 void open_panel(Panel which);
 void close_panel(void);
+void choose_menu_item(int index);
 
 /* ui_library.c */
 void write_resume_thumb(void);
@@ -326,6 +355,22 @@ int hit_button(const Button *buttons, int count, const touchPosition *touch);
 int list_touch(u32 down, float pitch, int *rows, touchPosition *tap);
 void scroll_list_window(int *top, int *cursor, int visible, int total, int rows);
 float button_pitch(const Button *buttons, int count);
+
+/* ui_quick_menu.c */
+void draw_game_menu(void);
+void draw_quit_confirm(void);
+extern int quit_app;
+int quit_choices(const char **labels, int *actions);
+#ifdef __PSP__
+int psp_ask_quit(void);
+#endif
+void choose_quit(int action);
+void draw_menu_icon(int item, float cx, float cy, u32 color, float z);
+extern int quick_focus;
+void draw_quick_menu(int cursor);
+void draw_quick_menu_wide(void);
+void quick_menu_input(u32 down, u32 repeat);
+int menu_touch_labels(const char **labels);
 
 /* ui_title.c */
 extern char continue_here_label[64], continue_server_label[64];

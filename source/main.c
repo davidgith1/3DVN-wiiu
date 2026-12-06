@@ -188,6 +188,10 @@ static long long game_played_at[MAX_GAMES];   /* 0: never played (no resume save
 static char game_last_line[MAX_GAMES][72];
 static signed char game_thumb_state[MAX_GAMES];   /* 0 not looked for, 1 loaded, -1 none */
 static Picture *game_thumb[MAX_GAMES];
+/* Its cover art, if there is one: games/<game>.cover.jpg (or .png) next to the game, e.g. from
+   tools/fetch_covers.py. */
+static signed char game_cover_state[MAX_GAMES];
+static Picture *game_cover[MAX_GAMES];
 /* KiriKiri games (PC): a folder with a KiriKiri game, played in the KiriKiri engine (a
    separate program, see kirikiri.h). 3DVN shows its menu for it: play, endings, guide.
    games/<name>.kirikiri.txt (optional) has lines "title ...", "args ..." (engine options,
@@ -1680,6 +1684,9 @@ static void library_scan(void)
 		if (game_thumb[i] != NULL) free_picture(game_thumb[i]);
 		game_thumb[i] = NULL;
 		game_thumb_state[i] = 0;
+		if (game_cover[i] != NULL) free_picture(game_cover[i]);
+		game_cover[i] = NULL;
+		game_cover_state[i] = 0;
 		game_played_at[i] = 0;
 		game_last_line[i][0] = '\0';
 	}
@@ -1708,22 +1715,43 @@ static void library_scan(void)
 	if (latest >= 0) select_cursor = latest;
 }
 
+/* Too many library pictures held as textures: let all but game i's load again when shown. */
+static void library_make_room(int i)
+{
+	int kept = 0;
+	for (int k = 0; k < game_count; ++k) kept += (game_thumb_state[k] == 1) + (game_cover_state[k] == 1);
+	if (kept < THUMBS_KEPT) return;
+	for (int k = 0; k < game_count; ++k) {
+		if (k == i) continue;
+		if (game_thumb_state[k] == 1) { free_picture(game_thumb[k]); game_thumb[k] = NULL; game_thumb_state[k] = 0; }
+		if (game_cover_state[k] == 1) { free_picture(game_cover[k]); game_cover[k] = NULL; game_cover_state[k] = 0; }
+	}
+}
+
+/* Game i's cover art (games/<game>.cover.jpg or .png), loaded when first asked for; NULL if none. */
+static Picture *library_cover(int i)
+{
+	if (i < 0 || i >= game_count) return NULL;
+	if (game_cover_state[i] == 0) {
+		library_make_room(i);
+		static const char *extensions[] = {".cover.jpg", ".cover.png"};
+		game_cover[i] = NULL;
+		for (int e = 0; e < 2 && game_cover[i] == NULL; ++e) {
+			char path[320];
+			snprintf(path, sizeof(path), "%s/%s%s", game_bases[i], game_names[i], extensions[e]);
+			if (vn_exists(path)) game_cover[i] = load_picture(path);
+		}
+		game_cover_state[i] = game_cover[i] != NULL ? 1 : -1;
+	}
+	return game_cover[i];
+}
+
 /* Game i's scene thumbnail, loaded the first time it is asked for; NULL if it has none. */
 static Picture *library_thumb(int i)
 {
 	if (i < 0 || i >= game_count) return NULL;
 	if (game_thumb_state[i] == 0) {
-		int kept = 0;
-		for (int k = 0; k < game_count; ++k) kept += game_thumb_state[k] == 1;
-		if (kept >= THUMBS_KEPT) {   /* make room: let the others load again when they are shown */
-			for (int k = 0; k < game_count; ++k) {
-				if (k != i && game_thumb_state[k] == 1) {
-					free_picture(game_thumb[k]);
-					game_thumb[k] = NULL;
-					game_thumb_state[k] = 0;
-				}
-			}
-		}
+		library_make_room(i);
 		char path[200];
 		snprintf(path, sizeof(path), SAVES_DIR "/%s_resume.bmp", game_names[i]);
 		game_thumb[i] = vn_exists(path) ? load_picture(path) : NULL;
@@ -5135,7 +5163,7 @@ static float library_tile_w(void)
 
 static float library_pitch(void)
 {
-	return library_tile_w() * 9.0f / 16.0f + 22.0f + LIB_GAP;   /* picture, title, gap */
+	return library_tile_w() * 4.0f / 3.0f + 22.0f + LIB_GAP;   /* picture (3:4, like a cover), title, gap */
 }
 
 static int library_rows_shown(void)
@@ -5169,10 +5197,19 @@ static void library_when(long long at, char *out, size_t size)
 	else snprintf(out, size, "%lld months ago", days / 30);
 }
 
-/* A picture fitted to cover the box (its middle kept), or a colour tile with the initials. */
-static void library_picture(int i, float x, float y, float w, float h, float z)
+/* A picture fitted to cover the box (its middle kept), or a colour tile with the initials.
+   cover_first: the game's cover art before its last scene (the grid); else the scene first
+   (the big card, where a cover is shown whole beside the title instead of cropped). */
+static void library_picture(int i, float x, float y, float w, float h, float z, int cover_first)
 {
-	Picture *thumb = library_thumb(i);
+	Picture *cover = library_cover(i), *scene_pic = library_thumb(i);
+	Picture *thumb = cover_first ? (cover != NULL ? cover : scene_pic) : scene_pic;
+	if (!cover_first && thumb == NULL && cover != NULL) {   /* a cover in a wide box: whole, at the left */
+		float scale = h / (float)cover->height;
+		rect(x, y, w, h, C2D_Color32(24, 38, 48, 255), z);
+		C2D_DrawImageAt(cover->image, x, y, z + 0.001f, NULL, scale, scale);
+		return;
+	}
 	if (thumb != NULL) {
 		float scale = w / (float)thumb->width;
 		if ((float)thumb->height * scale < h) scale = h / (float)thumb->height;
@@ -5210,7 +5247,7 @@ static void library_picture(int i, float x, float y, float w, float h, float z)
 static void draw_library_hero(float x, float y, float w, float h, float text_scale)
 {
 	int i = select_cursor < game_count ? select_cursor : 0;
-	library_picture(i, x, y, w, h, Z_BG + 0.01f);
+	library_picture(i, x, y, w, h, Z_BG + 0.01f, 0);
 	float band = 86.0f * text_scale, pad = 16.0f * text_scale;
 	rect(x, y + h - band, w, band, C2D_Color32(8, 16, 22, 200), Z_BOX);
 	char title[64], line[96], when[32];
@@ -5262,12 +5299,12 @@ static void draw_library_bottom(void)
 		rect(LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, on ? LIB_ACCENT : LIB_CARD, Z_BOX);
 		draw_line(label, LIB_PAD + 16, LIB_PLAY_Y + LIB_PLAY_H / 2.0f - 9.0f, 0.55f,
 			on ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT, BOTTOM_W - 2 * LIB_PAD - 32);
-		float tile_w = library_tile_w(), tile_h = tile_w * 9.0f / 16.0f, pitch = library_pitch();
+		float tile_w = library_tile_w(), tile_h = tile_w * 4.0f / 3.0f, pitch = library_pitch();
 		int first = library_first_row() * LIB_COLUMNS, last = first + library_rows_shown() * LIB_COLUMNS;
 		for (int g = first; g < game_count && g < last; ++g) {
 			int col = g % LIB_COLUMNS, row = (g - first) / LIB_COLUMNS;
 			float x = LIB_PAD + (float)col * (tile_w + LIB_GAP), y = LIB_GRID_Y + (float)row * pitch;
-			library_picture(g, x, y, tile_w, tile_h, Z_BOX);
+			library_picture(g, x, y, tile_w, tile_h, Z_BOX, 1);
 			if (game_is_kirikiri[g] || game_is_onscripter[g]) {
 				const char *engine = game_is_kirikiri[g] ? "KiriKiri" : "ONS";
 				rect(x + 3, y + 3, game_is_kirikiri[g] ? 38.0f : 24.0f, 11, C2D_Color32(0, 0, 0, 150), Z_BOX + 0.01f);

@@ -143,7 +143,9 @@ The game list:       opens on the game played last. The main screen shows the
                      screen (a phone held upright) the list is a library: that
                      card, a Continue / Play button and a grid of games
                      (D-pad, or tap a game, tap it again to play). Continue
-                     goes straight back to where you left off.
+                     goes straight back to where you left off. Cover art:
+                     games/<game>.cover.jpg (or .png) next to the game, shown on
+                     its tile; tools/fetch_covers.py fetches covers from VNDB.
 In the quit prompt:  A quits, B returns to the game.
 
 During a video: A or a tap on the screen skips it (unless the script says

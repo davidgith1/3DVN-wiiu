@@ -68,9 +68,11 @@
 #else
 #define MAX_TEXTURES 32
 #endif
+#define MAX_GALLERY_ITEMS 512
 #define SAVE_SLOTS 15
 #define LIST_ROWS 8
 #define LOG_SCALE 0.45f
+#define GLOSSARY_VISIBLE_LINES 10
 
 /* Draw depth: citro2d draws higher z on top, so layers must be explicit. */
 #define Z_BG 0.10f
@@ -199,6 +201,15 @@ typedef struct {
 #define OPTION_VISIBLE option_visible()
 
 #if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
+/* Off-TV play (Wii U): Minus shows everything on the GamePad. The GamePad's screen has
+   the same logical size as the wide TV picture (427 x 240), so the TV's picture is drawn
+   into the GamePad's target as it is; the TV shows a note. Touches there count as A
+   while playing (the touch buttons are not on screen), except in the Guide, which is
+   shown on the GamePad as usual. */
+#define OFF_TV 1
+#endif
+
+#if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
 /* Wii U: START asks where to go (Homebrew Launcher, Wii U Menu) instead of quitting.
    VN_EXIT_MENU_TEST builds the same menu on PC, with stand-ins, to test it. */
 #define EXIT_MENU 1
@@ -207,6 +218,8 @@ enum { EXIT_HBL, EXIT_WIIU_MENU };
 #include "../third_party/clay/clay.h"
 
 #define CC(c) ((Clay_Color){(float)(((c) >> 0) & 0xFF), (float)(((c) >> 8) & 0xFF), (float)(((c) >> 16) & 0xFF), (float)(((c) >> 24) & 0xFF)})
+#define AUTO_BUTTON 4        /* in strip_buttons */
+#define SKIP_ACTION 8   /* 5 is Guide: an index into the panels a strip button opens */
 #define LIST_EXTRA_Y (lower_h() - 36.0f - TALL_LIFT)
 #define SLOT_VISIBLE slot_visible()
 
@@ -238,8 +251,11 @@ typedef struct {
 
 /* main.c */
 extern float top_w;
+extern float shake_left, shake_total, shake_amp, flash_left, flash_total, flash_shade;
 extern float fx_x, fx_y;
 extern float cam_pan_x, cam_pan_y, cam_zoom;
+extern float cam_from[3], cam_to[3], cam_t, cam_dur;
+extern float hop_t[16];
 extern float cur_hop;
 extern char game_names[MAX_GAMES][64];
 extern char game_titles[MAX_GAMES][64];
@@ -266,10 +282,13 @@ extern GsProgram *program;
 extern char current_script[GS_STR_LEN];
 extern GsState state;
 extern GsEvent event;
+extern GsEvent held_say;
 extern int say_held;
 extern Scene scene;
 extern GsBgLoop bgloop;
 extern NvlPage nvl_page;
+extern char paragraph_speaker[GS_NAME_LEN];
+extern u32 paragraph_color;
 extern Picture *loop_pictures[3];
 extern Mode mode;
 extern Wait waiting;
@@ -280,6 +299,7 @@ void test_log(const char *format, ...);
 #endif
 extern float timer_left;
 extern float chars_shown;
+extern u32 advance_started;
 extern int advance_visible;
 extern int advance_available;
 extern int menu_cursor;
@@ -300,27 +320,41 @@ extern C2D_TextBuf measure_buf;
 extern GameConfig config;
 extern DisplayOptions display_options;
 extern int off_tv;
+extern float top_clip0, top_clip1;
 int reader_possible(void);
+int reader_active(void);
 int text_accumulates(void);
+int bottom_text_active(void);
 #ifdef __PSP__
 const char *psp_hint(const char *text);
 #endif
+int touch_layout_active(void);
+float text_chars_per_sec(void);
+float auto_delay_factor(void);
 float lower_h(void);
 int ui_two_screens(void);
 int ui_tall(void);
 int ui_one_picture(void);
 extern int custom_textbox_available, custom_nvl_available;
 extern Glossary glossary;
+extern int gloss_indices[CFG_MAX_TERMS], gloss_visible_count;
+extern unsigned short gloss_starts[CFG_TEXT_LEN], gloss_ends[CFG_TEXT_LEN];
+extern int gloss_line_count, gloss_scroll, gloss_detail;
 extern int gloss_layout_for;
 extern int menu_items[LABEL_COUNT];
 extern int menu_count;
 extern int menu_cursor_item;
 extern Panel panel_return;
 extern int ui_hidden;
+extern int fast_forward;
+extern float ff_wait;
 extern int auto_mode;
 extern float auto_wait;
 extern int line_voiced;
 extern int text_pc;
+extern int ff_blocked;
+extern char gallery_items[MAX_GALLERY_ITEMS][GS_STR_LEN];
+extern int gallery_count, gallery_cursor, gallery_detail;
 extern CacheEntry cache[MAX_TEXTURES];
 extern unsigned cache_clock;
 extern C2D_Font font;
@@ -329,19 +363,12 @@ extern C2D_Font game_font;
 extern Video video;
 extern C2D_TextBuf text_buf;
 u32 now_ms(void);
-extern int leaving_count;
-extern int hidden_now_count;
-void play_audio_event(const GsEvent *e, int is_music);
-size_t utf8_prefix(const char *text, size_t chars);
-u32 speaker_color(unsigned rgb);
 #if defined(__WIIU__) || defined(VN_EXIT_MENU_TEST)
 #ifdef VN_EXIT_MENU_TEST
 int vn_wiiu_can_exit_to_hbl(void);
 #endif
 int choose_exit(int item);
 #endif
-extern int reader_skip;
-void draw_button_box(const Button *button, int selected);
 void leave_game(void);
 void open_panel(Panel which);
 void close_panel(void);
@@ -433,6 +460,38 @@ Picture *get_picture(const char *folder, const char *name);
 void stop_video(void);
 void start_video(const GsEvent *e);
 void update_video(float dt, u32 down);
+
+/* play.c */
+extern int leaving_count;
+extern int hidden_now_count;
+void update_scene(float dt);
+void play_audio_event(const GsEvent *e, int is_music);
+void advance(void);
+size_t utf8_prefix(const char *text, size_t chars);
+u32 speaker_color(unsigned rgb);
+void draw_scene(void);
+extern u32 shown_box_frame, frame_counter;
+void draw_auto_indicator(void);
+void draw_textbox(void);
+void draw_choices(void);
+void draw_glossary(void);
+void draw_gallery(void);
+const Button *play_button_set(int *count);
+float strip_y(void);
+extern int reader_skip;
+int strip_set(Button *out, int *actions);
+#ifdef __ANDROID__
+extern int drawer_open;
+void draw_drawer(void);
+void drawer_input(u32 down);
+#endif
+void draw_button_box(const Button *button, int selected);
+void draw_strip_button(const Button *button, int selected);
+void draw_choice_buttons(void);
+void draw_bottom_controls(void);
+extern int page_rebuild_pending;
+void draw_bottom_dialogue(void);
+void handle_play_input(u32 down, u32 held, float dt);
 
 /* ui_library.c */
 void write_resume_thumb(void);

@@ -5336,11 +5336,6 @@ static int list_extra_focus;
    of games; the main screen shows the chosen game's last scene, title and last line. Shorter
    lower screens keep the plain list; the main screen shows the chosen game there too. */
 #define LIB_COLUMNS 3
-#define LIB_HERO_Y 44.0f
-#define LIB_HERO_H ((BOTTOM_W - 2.0f * LIB_PAD) * 9.0f / 16.0f)
-#define LIB_PLAY_Y (LIB_HERO_Y + LIB_HERO_H + 10.0f)
-#define LIB_PLAY_H 44.0f
-#define LIB_GRID_Y (LIB_PLAY_Y + LIB_PLAY_H + 16.0f)
 
 static int library_tall(void)
 {
@@ -5358,48 +5353,7 @@ static int library_wide(void)
 #endif
 }
 
-#define WIDE_HERO_H 132.0f
-#define WIDE_ROW_Y 158.0f
-#define WIDE_TILE_H 62.0f
-#define WIDE_TILE_W (WIDE_TILE_H * 3.0f / 4.0f)
-#define WIDE_PITCH (WIDE_TILE_W + 8.0f)
-#define WIDE_EXIT_W 52.0f
-#define WIDE_EXIT_H 16.0f
-static int wide_pick = -1;   /* the mouse / a tap: the tile (or -2, Exit) under it */
-
-static int wide_shown(void)
-{
-	return (int)((TOP_W - 2.0f * LIB_PAD + 8.0f) / WIDE_PITCH);
-}
-
-static int wide_first(void)
-{
-	int shown = wide_shown(), first = select_cursor - shown / 2;
-	if (first > game_count - shown) first = game_count - shown;
-	return first < 0 ? 0 : first;
-}
-
-static float library_tile_w(void)
-{
-	return (BOTTOM_W - 2.0f * LIB_PAD - (LIB_COLUMNS - 1) * LIB_GAP) / LIB_COLUMNS;
-}
-
-static float library_pitch(void)
-{
-	return library_tile_w() * 4.0f / 3.0f + 22.0f + LIB_GAP;   /* picture (3:4, like a cover), title, gap */
-}
-
-static int library_rows_shown(void)
-{
-	int rows = (int)((SELECT_EXIT_Y - 8.0f - LIB_GRID_Y + LIB_GAP) / library_pitch());   /* no gap after the last */
-	return rows < 1 ? 1 : rows;
-}
-
-static int library_first_row(void)
-{
-	int row = select_cursor / LIB_COLUMNS, shown = library_rows_shown();
-	return row >= shown ? row - shown + 1 : 0;
-}
+static int wide_pick = -1;   /* the mouse / a tap: the tile (or -2 Exit, -3 Play) under it */
 
 /* The game's name for the library: its title without the engine note. */
 static void library_title(int i, char *out, size_t size)
@@ -5540,61 +5494,196 @@ static void draw_library_top(void)
 	draw_line("3DVN", 16, 10, 0.45f, C2D_Color32(236, 237, 239, 170), Z_TEXT, 0.0f);
 }
 
-/* The lower screen (tall): heading, the big button, the grid of games, Exit. */
-static void draw_library_bottom(void)
+static void library_frame(float x, float y, float w, float h, float t, float z);
+
+/* The library laid out with Clay: on a tall lower screen (a phone upright) the heading, the
+   chosen game large, its Continue / Play button, the grid of games and Exit; on one picture
+   (TV, the PC's window) the chosen game across the top, a row of covers and Exit. Pictures,
+   engine chips, progress bars and the frame round the chosen game are drawn into the boxes
+   Clay leaves for them; taps and clicks use the same boxes. */
+static Clay_BoundingBox lib_hero_box, lib_play_box, lib_exit_box, lib_tile_box[MAX_GAMES];
+static int lib_tile_shown[MAX_GAMES];
+static float lib_scroll;   /* the grid (down) or the row (across), in pixels */
+
+static int lib_in(Clay_BoundingBox b, float x, float y)
 {
-	rect(0, 0, BOTTOM_W, lower_h(), LIB_BG, Z_BG);
-	char count[32];
+	return b.width > 0.0f && x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height;
+}
+
+static Clay_BoundingBox lib_box(Clay_ElementId id)
+{
+	Clay_ElementData data = Clay_GetElementData(id);
+	return data.found ? data.boundingBox : (Clay_BoundingBox){0};
+}
+
+static void lib_layout_chrome(float W, float H, int wide)
+{
+	const Clay_Color text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT), card = CC(LIB_CARD);
+	static char count[32], label[96];
 	snprintf(count, sizeof(count), game_count == 1 ? "1 game" : "%d games", game_count);
-	draw_heading(notice[0] != '\0' ? notice : "Library", LIB_PAD, 10, 0.7f, LIB_TEXT, Z_TEXT, BOTTOM_W - 110.0f);
-	draw_line(count, BOTTOM_W - LIB_PAD - 70.0f, 18, 0.42f, LIB_DIM, Z_TEXT, 70.0f);
-	if (game_count == 0) {
-		draw_wrapped("No games yet. Add a folder with games from the menu, or put each game in "
-			"3dvn/games/NAME/.", LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, 0.45f, LIB_DIM, Z_TEXT);
-	} else {
-		int i = select_cursor < game_count ? select_cursor : 0;
-		draw_library_hero(LIB_PAD, LIB_HERO_Y, BOTTOM_W - 2 * LIB_PAD, LIB_HERO_H, 0.72f);
-		char title[64], label[96];
+	int i = select_cursor < game_count ? select_cursor : 0;
+	if (game_count > 0) {
+		char title[64];
 		library_title(i, title, sizeof(title));
 		int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
 		snprintf(label, sizeof(label), "%s  %s", resume ? "Continue" : "Play", title);
-		int on = !list_extra_focus;
-		round_rect(LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, UI_RADIUS_CARD, on ? LIB_ACCENT : LIB_CARD, Z_BOX);
-		draw_centered(label, LIB_PAD, LIB_PLAY_Y, BOTTOM_W - 2 * LIB_PAD, LIB_PLAY_H, 0.55f,
-			on ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
-		float tile_w = library_tile_w(), tile_h = tile_w * 4.0f / 3.0f, pitch = library_pitch();
-		int first = library_first_row() * LIB_COLUMNS, last = first + library_rows_shown() * LIB_COLUMNS;
-		for (int g = first; g < game_count && g < last; ++g) {
-			int col = g % LIB_COLUMNS, row = (g - first) / LIB_COLUMNS;
-			float x = LIB_PAD + (float)col * (tile_w + LIB_GAP), y = LIB_GRID_Y + (float)row * pitch;
-			library_picture(g, x, y, tile_w, tile_h, Z_BOX, 1);
-			if (game_is_kirikiri[g] || game_is_onscripter[g]) {
-				const char *engine = game_is_kirikiri[g] ? "KiriKiri" : "ONS";
-				rect(x + 3, y + 3, game_is_kirikiri[g] ? 38.0f : 24.0f, 11, C2D_Color32(0, 0, 0, 150), Z_BOX + 0.01f);
-				draw_line(engine, x + 5, y + 3, 0.3f, LIB_TEXT, Z_TEXT, 0.0f);
+	}
+	const char *heading = notice[0] != '\0' ? notice : "Library";
+	const char *empty = "No games yet. Add a folder with games from the menu, or put each game in 3dvn/games/NAME/.";
+	if (!wide) {
+		CLAY({.id = CLAY_ID("libroot"), .layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .padding = {LIB_PAD, LIB_PAD, 10, 10},
+			.childGap = 10, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+				CLAY_TEXT(clay_str(heading), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = 21, .fontId = 1, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+				CLAY_TEXT(clay_str(count), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 12}));
 			}
-			if (game_played_at[g] > 0) rect(x, y + tile_h - 2.5f, tile_w, 2.5f, LIB_ACCENT, Z_BOX + 0.01f);
-			if (g == select_cursor && !list_extra_focus) {   /* the chosen one: a frame in the accent colour */
-				const float t = 2.5f;
-				rect(x - t, y - t, tile_w + 2 * t, t, LIB_ACCENT, Z_TEXT);
-				rect(x - t, y + tile_h, tile_w + 2 * t, t, LIB_ACCENT, Z_TEXT);
-				rect(x - t, y, t, tile_h, LIB_ACCENT, Z_TEXT);
-				rect(x + tile_w, y, t, tile_h, LIB_ACCENT, Z_TEXT);
+			if (game_count > 0) {
+				CLAY({.id = CLAY_ID("lhero"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED((W - 2.0f * LIB_PAD) * 9.0f / 16.0f)}}}) {}
+				int on = !list_extra_focus;
+				CLAY({.id = CLAY_ID("lplay"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(44)},
+					.padding = {12, 12, 0, 0}, .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+					.backgroundColor = on ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS_CARD)}) {
+					CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({.textColor = on ? on_accent : text, .fontSize = 16, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+				}
+			} else {
+				CLAY_TEXT(clay_str(empty), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 13}));
 			}
-			char name[64];
-			library_title(g, name, sizeof(name));
-			draw_line(name, x, y + tile_h + 5.0f, 0.38f, g == select_cursor ? LIB_TEXT : LIB_DIM, Z_TEXT, tile_w);
+			CLAY({.id = CLAY_ID("lmid"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+			CLAY({.id = CLAY_ID("lexit"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(34)},
+				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+				.backgroundColor = list_extra_focus ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS)}) {
+				CLAY_TEXT(CLAY_STRING("Exit"), CLAY_TEXT_CONFIG({.textColor = list_extra_focus ? on_accent : text, .fontSize = 15}));
+			}
 		}
-		int rows_total = (game_count + LIB_COLUMNS - 1) / LIB_COLUMNS;
-		if (rows_total > library_rows_shown()) {   /* more below / above: a thin bar at the side */
-			float track = (float)library_rows_shown() * pitch;
-			float bar = track * (float)library_rows_shown() / (float)rows_total;
-			float at = track * (float)library_first_row() / (float)rows_total;
-			rect(BOTTOM_W - 5.0f, LIB_GRID_Y + at, 3.0f, bar, C2D_Color32(90, 96, 106, 255), Z_TEXT);
+		return;
+	}
+	CLAY({.id = CLAY_ID("libroot"), .layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+		if (game_count > 0) {
+			CLAY({.id = CLAY_ID("lhero"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(132)}}}) {}
+		} else {
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 40, 0}}}) {
+				CLAY_TEXT(clay_str(empty), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 13}));
+			}
+		}
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 6, 4},
+			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+			CLAY_TEXT(clay_str(heading), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = 15, .fontId = 1, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+			CLAY_TEXT(clay_str(count), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11}));
+		}
+		CLAY({.id = CLAY_ID("lmid"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 2, 4},
+			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+			if (game_count > 0) CLAY_TEXT(CLAY_STRING("Left / Right  choose      Down  Exit"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+			CLAY({.id = CLAY_ID("lexit"), .layout = {.sizing = {CLAY_SIZING_FIXED(52), CLAY_SIZING_FIXED(16)},
+				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+				.backgroundColor = list_extra_focus ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(8)}) {
+				CLAY_TEXT(CLAY_STRING("Exit"), CLAY_TEXT_CONFIG({.textColor = list_extra_focus ? on_accent : text, .fontSize = 11}));
+			}
 		}
 	}
-	round_rect(LIB_PAD, SELECT_EXIT_Y, BOTTOM_W - 2 * LIB_PAD, 34, UI_RADIUS, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
-	draw_centered("Exit", LIB_PAD, SELECT_EXIT_Y, BOTTOM_W - 2 * LIB_PAD, 34, 0.5f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
+}
+
+static void draw_library_clay(int wide)
+{
+	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
+	rect(0, 0, W, H, LIB_BG, Z_BG);
+	clay_setup(W, H);
+	if (!clay_ready) return;
+	Clay_BeginLayout();
+	lib_layout_chrome(W, H, wide);
+	Clay_RenderCommandArray chrome = Clay_EndLayout();
+	lib_hero_box = lib_box(CLAY_ID("lhero"));
+	lib_play_box = lib_box(CLAY_ID("lplay"));
+	lib_exit_box = lib_box(CLAY_ID("lexit"));
+	Clay_BoundingBox band = lib_box(CLAY_ID("lmid"));
+	clay_draw(chrome, Z_BOX, Z_TEXT);
+	if (wide) hot_add(lib_exit_box.x, lib_exit_box.y, lib_exit_box.width, lib_exit_box.height, &wide_pick, -2);
+	memset(lib_tile_shown, 0, sizeof(lib_tile_shown));
+	if (game_count == 0) return;
+	int i = select_cursor < game_count ? select_cursor : 0;
+	draw_library_hero(lib_hero_box.x, lib_hero_box.y, lib_hero_box.width, lib_hero_box.height, wide ? 0.8f : 0.72f);
+	if (wide) {   /* the Play / Continue pill on the card, at the right */
+		int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
+		float pill_w = resume ? 92.0f : 64.0f, px = lib_hero_box.x + lib_hero_box.width - LIB_PAD - pill_w;
+		float py = lib_hero_box.y + lib_hero_box.height - 34.0f;
+		round_rect(px, py, pill_w, 24.0f, 12.0f, list_extra_focus ? lighten(LIB_CARD, 22) : LIB_ACCENT, Z_TEXT - 0.01f);
+		draw_centered(resume ? "A  Continue" : "A  Play", px, py, pill_w, 24.0f, 0.45f, list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
+		lib_play_box = (Clay_BoundingBox){px, py, pill_w, 24.0f};
+		hot_add(px, py, pill_w, 24.0f, &wide_pick, -3);
+	}
+	/* the games: a grid of three (down) or one row (across) */
+	const float gap = wide ? 8.0f : LIB_GAP;
+	const float tile_w = wide ? 46.5f : (W - 2.0f * LIB_PAD - 2.0f * LIB_GAP) / 3.0f, tile_h = tile_w * 4.0f / 3.0f;
+	const float title_h = wide ? 0.0f : 22.0f;
+	Clay_BeginLayout();
+	CLAY({.id = CLAY_ID("ltiles"), .layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)}, .childGap = (uint16_t)gap,
+		.layoutDirection = wide ? CLAY_LEFT_TO_RIGHT : CLAY_TOP_TO_BOTTOM}}) {
+		if (wide) {
+			for (int g = 0; g < game_count; ++g)
+				CLAY({.id = CLAY_IDI("ltile", g), .layout = {.sizing = {CLAY_SIZING_FIXED(tile_w), CLAY_SIZING_FIXED(tile_h)}}}) {}
+		} else {
+			for (int row = 0; row * LIB_COLUMNS < game_count; ++row) {
+				CLAY({.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)}, .childGap = (uint16_t)gap}}) {
+					for (int g = row * LIB_COLUMNS; g < game_count && g < (row + 1) * LIB_COLUMNS; ++g) {
+						CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(tile_w), CLAY_SIZING_FIXED(tile_h + title_h)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+							CLAY({.id = CLAY_IDI("ltile", g), .layout = {.sizing = {CLAY_SIZING_FIXED(tile_w), CLAY_SIZING_FIXED(tile_h)}}}) {}
+						}
+					}
+				}
+			}
+		}
+	}
+	Clay_EndLayout();
+	Clay_BoundingBox all = lib_box(CLAY_ID("ltiles")), chosen = lib_box(CLAY_IDI("ltile", i));
+	/* scrolled so the chosen game is in view */
+	float room = wide ? band.width - 2.0f * LIB_PAD : band.height, full = wide ? all.width : all.height;
+	float at = wide ? chosen.x : chosen.y, size = wide ? tile_w : tile_h + title_h;
+	if (at - lib_scroll < 0.0f) lib_scroll = at;
+	if (at + size - lib_scroll > room) lib_scroll = at + size - room;
+	if (lib_scroll > full - room) lib_scroll = full - room;
+	if (lib_scroll < 0.0f) lib_scroll = 0.0f;
+	float ox = wide ? band.x + LIB_PAD - lib_scroll : LIB_PAD, oy = wide ? band.y + 2.0f : band.y - lib_scroll;
+	for (int g = 0; g < game_count; ++g) {
+		Clay_BoundingBox b = lib_box(CLAY_IDI("ltile", g));
+		b.x += ox;
+		b.y += oy;
+		if (wide ? (b.x < band.x + LIB_PAD - 0.5f || b.x + b.width > band.x + band.width - LIB_PAD + 0.5f)
+			: (b.y < band.y - 0.5f || b.y + b.height + title_h > band.y + band.height + 0.5f)) continue;
+		lib_tile_box[g] = b;
+		lib_tile_shown[g] = 1;
+		library_picture(g, b.x, b.y, b.width, b.height, Z_BOX, 1);
+		if (!wide && (game_is_kirikiri[g] || game_is_onscripter[g])) {
+			rect(b.x + 3, b.y + 3, game_is_kirikiri[g] ? 38.0f : 24.0f, 11, C2D_Color32(0, 0, 0, 150), Z_BOX + 0.01f);
+			draw_line(game_is_kirikiri[g] ? "KiriKiri" : "ONS", b.x + 5, b.y + 3, 0.3f, LIB_TEXT, Z_TEXT, 0.0f);
+		}
+		if (game_played_at[g] > 0) rect(b.x, b.y + b.height - 2.5f, b.width, 2.5f, LIB_ACCENT, Z_BOX + 0.01f);
+		if (g == select_cursor && !list_extra_focus) library_frame(b.x, b.y, b.width, b.height, wide ? 2.0f : 2.5f, Z_TEXT);
+		if (!wide) {
+			char name[64];
+			library_title(g, name, sizeof(name));
+			draw_line(name, b.x, b.y + b.height + 5.0f, 0.38f, g == select_cursor ? LIB_TEXT : LIB_DIM, Z_TEXT, b.width);
+		} else {
+			hot_add(b.x, b.y, b.width, b.height, &wide_pick, g);
+		}
+	}
+	if (full > room) {   /* more than fits: a thin bar (down) or arrows (across) */
+		if (wide) {
+			if (lib_scroll > 0.5f) draw_line("<", 3, band.y + tile_h / 2.0f - 8.0f, 0.6f, LIB_DIM, Z_TEXT, 0.0f);
+			if (lib_scroll < full - room - 0.5f) draw_line(">", W - 10.0f, band.y + tile_h / 2.0f - 8.0f, 0.6f, LIB_DIM, Z_TEXT, 0.0f);
+		} else {
+			float bar = room * room / full, pos = room * lib_scroll / full;
+			rect(W - 5.0f, band.y + pos, 3.0f, bar, C2D_Color32(90, 96, 106, 255), Z_TEXT);
+		}
+	}
+}
+
+/* The lower screen (tall) and the wide main screen: the Clay library. */
+static void draw_library_bottom(void)
+{
+	draw_library_clay(0);
 }
 
 /* A frame in the accent colour around a box. */
@@ -5606,47 +5695,9 @@ static void library_frame(float x, float y, float w, float h, float t, float z)
 	rect(x + w, y, t, h, LIB_ACCENT, z);
 }
 
-/* The wide library: the chosen game large, a row of covers, Exit. */
 static void draw_library_wide(void)
 {
-	rect(0, 0, TOP_W, TOP_H, LIB_BG, Z_BG);
-	if (game_count == 0) {
-		draw_heading("Library", LIB_PAD, 12, 0.7f, LIB_TEXT, Z_TEXT, 0.0f);
-		draw_wrapped("No games yet. Add a folder with games from the menu, or put each game in "
-			"3dvn/games/NAME/.", LIB_PAD, 50, TOP_W - 2 * LIB_PAD, 0.45f, LIB_DIM, Z_TEXT);
-	} else {
-		int i = select_cursor < game_count ? select_cursor : 0;
-		draw_library_hero(0, 0, TOP_W, WIDE_HERO_H, 0.8f);
-		char title[64], label[96], count[32];
-		library_title(i, title, sizeof(title));
-		int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
-		snprintf(label, sizeof(label), "A  %s", resume ? "Continue" : "Play");
-		float pill_w = resume ? 92.0f : 64.0f;   /* on the card, at the right */
-		round_rect(TOP_W - LIB_PAD - pill_w, WIDE_HERO_H - 34.0f, pill_w, 24.0f, 12.0f,
-			list_extra_focus ? lighten(LIB_CARD, 22) : LIB_ACCENT, Z_TEXT - 0.01f);
-		draw_centered(label, TOP_W - LIB_PAD - pill_w, WIDE_HERO_H - 34.0f, pill_w, 24.0f, 0.45f,
-			list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
-		draw_heading(notice[0] != '\0' ? notice : "Library", LIB_PAD, WIDE_HERO_H + 6.0f, 0.5f, LIB_TEXT, Z_TEXT, TOP_W - 120.0f);
-		snprintf(count, sizeof(count), game_count == 1 ? "1 game" : "%d games", game_count);
-		draw_line(count, TOP_W - LIB_PAD - 50.0f, WIDE_HERO_H + 9.0f, 0.38f, LIB_DIM, Z_TEXT, 50.0f);
-		int first = wide_first(), shown = wide_shown();
-		for (int g = first; g < game_count && g < first + shown; ++g) {
-			float x = LIB_PAD + (float)(g - first) * WIDE_PITCH, y = WIDE_ROW_Y;
-			library_picture(g, x, y, WIDE_TILE_W, WIDE_TILE_H, Z_BOX, 1);
-			if (game_played_at[g] > 0) rect(x, y + WIDE_TILE_H - 2.0f, WIDE_TILE_W, 2.0f, LIB_ACCENT, Z_BOX + 0.01f);
-			if (g == select_cursor && !list_extra_focus) library_frame(x, y, WIDE_TILE_W, WIDE_TILE_H, 2.0f, Z_TEXT);
-			hot_add(x, y, WIDE_TILE_W, WIDE_TILE_H, &wide_pick, g);
-		}
-		if (first > 0) draw_line("<", 3, WIDE_ROW_Y + WIDE_TILE_H / 2.0f - 10.0f, 0.6f, LIB_DIM, Z_TEXT, 0.0f);
-		if (first + shown < game_count)
-			draw_line(">", TOP_W - 10.0f, WIDE_ROW_Y + WIDE_TILE_H / 2.0f - 10.0f, 0.6f, LIB_DIM, Z_TEXT, 0.0f);
-	}
-	float ex = TOP_W - LIB_PAD - WIDE_EXIT_W, ey = TOP_H - WIDE_EXIT_H - 4.0f;
-	round_rect(ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, UI_RADIUS_SMALL, list_extra_focus ? LIB_ACCENT : LIB_CARD, Z_BOX);
-	draw_centered("Exit", ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, 0.36f, list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
-	hot_add(ex, ey, WIDE_EXIT_W, WIDE_EXIT_H, &wide_pick, -2);
-	if (game_count > 0)
-		draw_line("Left / Right  choose      Down  Exit", LIB_PAD, ey + 1.0f, 0.34f, LIB_DIM, Z_TEXT, 0.0f);
+	draw_library_clay(1);
 }
 
 /* The wide library's mouse / taps, before the keys are looked at: the tile or Exit under the
@@ -5669,6 +5720,7 @@ static u32 library_wide_pointer(u32 down)
 #endif
 	if (wide_pick != -1) {
 		if (wide_pick == -2) list_extra_focus = 1;
+		else if (wide_pick == -3) list_extra_focus = 0;   /* the Play pill: the chosen game */
 		else { select_cursor = wide_pick; list_extra_focus = 0; }
 		wide_pick = -1;
 	}
@@ -5706,16 +5758,14 @@ static u32 library_input(u32 down)
 		touchPosition touch;
 		hidTouchRead(&touch);
 		float tx = (float)touch.px, ty = (float)touch.py;
-		if (ty >= LIB_HERO_Y && ty < LIB_PLAY_Y + LIB_PLAY_H) {
+		if (lib_in(lib_hero_box, tx, ty) || lib_in(lib_play_box, tx, ty)) {
 			down |= KEY_A;   /* the big button: the chosen game */
-		} else if (ty >= LIB_GRID_Y && ty < SELECT_EXIT_Y - 4.0f) {
-			float tile_w = library_tile_w();
-			int col_hit = (int)((tx - LIB_PAD) / (tile_w + LIB_GAP));
-			int row_hit = (int)((ty - LIB_GRID_Y) / library_pitch());
-			int index = (library_first_row() + row_hit) * LIB_COLUMNS + col_hit;
-			if (tx >= LIB_PAD && col_hit >= 0 && col_hit < LIB_COLUMNS && index < game_count) {
-				if (index == select_cursor) down |= KEY_A;   /* a second tap plays it */
-				select_cursor = index;
+		} else {
+			for (int g = 0; g < game_count; ++g) {
+				if (!lib_tile_shown[g] || !lib_in(lib_tile_box[g], tx, ty)) continue;
+				if (g == select_cursor) down |= KEY_A;   /* a second tap plays it */
+				select_cursor = g;
+				break;
 			}
 		}
 		down &= ~(u32)KEY_TOUCH;
@@ -12364,7 +12414,8 @@ int main(int argc, char **argv)
 			if (down & KEY_TOUCH) {
 				touchPosition touch;
 				hidTouchRead(&touch);
-				if (touch.py >= SELECT_EXIT_Y && touch.py < SELECT_EXIT_Y + 34.0f) {
+				if (library_tall() || library_wide() ? lib_in(lib_exit_box, (float)touch.px, (float)touch.py)
+					: touch.py >= SELECT_EXIT_Y && touch.py < SELECT_EXIT_Y + 34.0f) {
 					start_requested = 1;   /* the Exit button */
 					down &= ~(u32)KEY_TOUCH;
 				}

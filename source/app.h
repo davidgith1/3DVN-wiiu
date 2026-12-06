@@ -40,6 +40,7 @@
 #include <sys/time.h>
 #endif
 #define TOP_W top_w
+#define SCENE_X ((TOP_W - 400.0f) / 2.0f)   /* left edge of the 400-wide scene area */
 #define TOP_H 240.0f
 /* The 3DS bottom screen is 320 wide; the Wii U GamePad (854x480, drawn at 2x) uses its
    whole 16:9 width instead of a 4:3 area with bars. */
@@ -55,6 +56,7 @@
 #endif
 #define GAMES_DIR ROOT_DIR "/games"
 #define SAVES_DIR ROOT_DIR "/saves"
+#define SETTINGS_DIR ROOT_DIR "/settings"
 #define PACK_SUFFIX ".3vp"   /* a game packed into one archive: games/<name>.3vp */
 #define MAX_GAMES 32
 #define SAVE_SLOTS 15
@@ -148,6 +150,14 @@ typedef struct {
 	float x, y, w, h;
 	int *cursor, index;
 } HotRow;
+
+#if defined(__WIIU__) || (defined(VN_SDL) && !defined(__PSP__))
+#define OPTION_ROWS 10   /* + TV screen (Wii U) / Pictures (PC, Android) */
+#else
+#define OPTION_ROWS 9
+#endif
+/* Options rows in view: 6, or all that fit a taller lower screen (a phone upright) */
+#define OPTION_VISIBLE option_visible()
 #include "../third_party/clay/clay.h"
 
 #define CC(c) ((Clay_Color){(float)(((c) >> 0) & 0xFF), (float)(((c) >> 8) & 0xFF), (float)(((c) >> 16) & 0xFF), (float)(((c) >> 24) & 0xFF)})
@@ -187,6 +197,9 @@ extern int panel_cursor;
 extern SlotInfo slots[SAVE_SLOTS];
 extern C2D_TextBuf measure_buf;
 extern GameConfig config;
+extern DisplayOptions display_options;
+extern int off_tv;
+int reader_possible(void);
 #ifdef __PSP__
 const char *psp_hint(const char *text);
 #endif
@@ -205,6 +218,8 @@ int onscripter_setting(const char *base, const char *name, const char *key, char
 extern float measure_scale;
 float measure_text(const char *text, size_t length, void *user);
 void save_path(int slot, char *path, size_t size);
+void options_path(char *path, size_t size);
+int current_textbox_available(void);
 extern SlotInfo resume_info;
 void refresh_slots(void);
 int save_slot(int slot);
@@ -237,6 +252,25 @@ u32 library_input(u32 down);
 float select_pitch(void);
 int select_rows(void);
 float select_top(void);
+
+/* ui_options.c */
+void apply_screen_options(void);
+void load_display_options(void);
+int *volume_field(DisplayOptions *options, int row);
+void toggle_display_option_ex(int step, int wrap);
+void quick_set_option(int id, int step);
+void toggle_display_option(int step);
+int option_visible(void);
+extern int option_top;
+int option_rows(void);
+int option_id(int row);
+int option_first(void);
+void draw_options(void);
+extern int opt_focus, opt_pick;
+extern float opt_scroll;
+void draw_options_clay(float width, float height, int wide);
+void options_clay_input(u32 down, u32 repeat);
+int option_touch_labels(const char **labels);
 
 /* draw.c */
 extern const u32 COLOR_ACCENT;

@@ -2257,30 +2257,35 @@ static void make_preview(char *out, size_t size)
 	out[length] = '\0';
 }
 
-static void refresh_slots(void)
+static SlotInfo resume_info;   /* the autosave (RESUME_SLOT), for the Saves screen */
+
+static void read_slot_info(int slot, SlotInfo *info)
 {
-	for (int slot = 0; slot < SAVE_SLOTS; ++slot) {
-		char path[200];
-		SaveHeader header;
-		unsigned char head[SAVE_HEADER_SIZE];
-		save_path(slot, path, sizeof(path));
-		memset(&slots[slot], 0, sizeof(slots[slot]));
-		FILE *file = fopen(path, "rb");
-		if (file != NULL) {
-			if (fread(head, sizeof(head), 1, file) == 1 && save_peek(head, sizeof(head), &header)) {
-				slots[slot].used = 1;
-				slots[slot].saved_at = header.saved_at;
-				header.preview[sizeof(header.preview) - 1] = '\0';
-				snprintf(slots[slot].preview, sizeof(slots[slot].preview), "%s", header.preview);
-				char bg[256];
-				if (fseek(file, 38156, SEEK_SET) == 0 && fread(bg, sizeof(bg), 1, file) == 1) {   /* savefile.h */
-					bg[sizeof(bg) - 1] = '\0';
-					snprintf(slots[slot].bg, sizeof(slots[slot].bg), "%s", bg);
-				}
-			}
-			fclose(file);
+	char path[200];
+	SaveHeader header;
+	unsigned char head[SAVE_HEADER_SIZE];
+	save_path(slot, path, sizeof(path));
+	memset(info, 0, sizeof(*info));
+	FILE *file = fopen(path, "rb");
+	if (file == NULL) return;
+	if (fread(head, sizeof(head), 1, file) == 1 && save_peek(head, sizeof(head), &header)) {
+		info->used = 1;
+		info->saved_at = header.saved_at;
+		header.preview[sizeof(header.preview) - 1] = '\0';
+		snprintf(info->preview, sizeof(info->preview), "%s", header.preview);
+		char bg[256];
+		if (fseek(file, 38156, SEEK_SET) == 0 && fread(bg, sizeof(bg), 1, file) == 1) {   /* savefile.h */
+			bg[sizeof(bg) - 1] = '\0';
+			snprintf(info->bg, sizeof(info->bg), "%s", bg);
 		}
 	}
+	fclose(file);
+}
+
+static void refresh_slots(void)
+{
+	for (int slot = 0; slot < SAVE_SLOTS; ++slot) read_slot_info(slot, &slots[slot]);
+	read_slot_info(RESUME_SLOT, &resume_info);
 }
 
 /* Writes the game's state to a slot (RESUME_SLOT too). 1 on success. */
@@ -6597,6 +6602,247 @@ static void draw_slot_cards(const Button *buttons, int slot_count, int total, in
 	}
 }
 
+/* ---------- Saves on a tall lower screen (a phone upright) ----------
+   Save / Load tabs, the autosave, the slots as a two-column grid of cards (the scene's
+   picture on top), and at the bottom "Save in slot N" / "Load slot N" with a delete button.
+   A slot is chosen first (a tap, the D-pad), then the big button acts (or a second tap, or A). */
+typedef struct { float x, y, w, h; } Box;
+static void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
+static void confirm_slot(void);
+enum { SV_TABS_Y = 46, SV_TABS_H = 34 };
+static int saves_scroll;      /* first row of the grid in view */
+static float saves_drag_y, saves_drag_x;   /* a drag on the grid scrolls it; where it went down */
+static int saves_dragging, saves_drag_moved;
+static float saves_tap_y;
+
+static int saves_tabs(void) { return mode == MODE_PLAY; }   /* the title screen only loads */
+static float saves_auto_y(void) { return SV_TABS_Y + (saves_tabs() ? SV_TABS_H + 14.0f : 0.0f) + 18.0f; }
+static int saves_show_auto(void) { return resume_info.used; }
+static float saves_grid_y(void) { return saves_auto_y() + (saves_show_auto() ? 62.0f + 12.0f : 0.0f) + 20.0f; }
+static float saves_bar_y(void) { return lower_h() - 58.0f; }
+static float saves_card_w(void) { return (BOTTOM_W - 2.0f * LIB_PAD - 10.0f) / 2.0f; }
+static float saves_card_h(void) { return saves_card_w() * 9.0f / 16.0f + 38.0f; }
+static float saves_pitch(void) { return saves_card_h() + 10.0f; }
+static int saves_rows_shown(void)
+{
+	int rows = (int)((saves_bar_y() - 10.0f - saves_grid_y() + 10.0f) / saves_pitch());
+	return rows < 1 ? 1 : rows;
+}
+static int saves_rows(void) { return (SAVE_SLOTS + 1) / 2; }
+static void saves_keep_visible(void)
+{
+	int row = panel_cursor / 2, shown = saves_rows_shown();
+	if (row < saves_scroll) saves_scroll = row;
+	if (row >= saves_scroll + shown) saves_scroll = row - shown + 1;
+	if (saves_scroll > saves_rows() - shown) saves_scroll = saves_rows() - shown;
+	if (saves_scroll < 0) saves_scroll = 0;
+}
+static Box saves_card(int slot)
+{
+	float w = saves_card_w();
+	int row = slot / 2 - saves_scroll, column = slot % 2;
+	return (Box){LIB_PAD + (float)column * (w + 10.0f), saves_grid_y() + (float)row * saves_pitch(), w, saves_card_h()};
+}
+static Box saves_action(void) { return (Box){LIB_PAD, saves_bar_y(), BOTTOM_W - 2.0f * LIB_PAD - 54.0f, 44.0f}; }
+static Box saves_delete(void) { return (Box){BOTTOM_W - LIB_PAD - 44.0f, saves_bar_y(), 44.0f, 44.0f}; }
+
+static void slot_when(long long at, char *out, size_t size);
+
+/* A save's picture in a box: the saved scene's background, or a + for an empty slot. */
+static void saves_picture(const SlotInfo *info, float x, float y, float w, float h, float z)
+{
+	Picture *picture = info->used && info->bg[0] ? get_picture("bg", info->bg) : NULL;
+	if (picture != NULL) draw_picture_cover(picture, x, y, w, h, z);
+	else {
+		rect(x, y, w, h, C2D_Color32(17, 28, 36, 255), z);
+		if (!info->used) draw_centered("+", x, y, w, h, 0.7f, C2D_Color32(90, 110, 122, 255), z + 0.002f);
+	}
+}
+
+static void draw_saves_tall(void)
+{
+	rect(0, 0, BOTTOM_W, lower_h(), LIB_BG, Z_BG);
+	draw_heading("Saves", LIB_PAD, 8.0f, 0.8f, LIB_TEXT, Z_TEXT, 0.0f);
+	const char *game_title = config.title[0] != '\0' ? config.title : game_name;
+	float prev = measure_scale;
+	measure_scale = 0.38f;
+	float gw = measure_text(game_title, strlen(game_title), NULL);
+	measure_scale = prev;
+	if (gw > 150.0f) gw = 150.0f;
+	draw_line(game_title, BOTTOM_W - LIB_PAD - gw, 18.0f, 0.38f, LIB_DIM, Z_TEXT, 150.0f);
+	if (saves_tabs()) {   /* Save here | Load */
+		float tw = BOTTOM_W - 2.0f * LIB_PAD;
+		round_rect(LIB_PAD, SV_TABS_Y, tw, SV_TABS_H, SV_TABS_H / 2.0f, LIB_CARD, Z_BOX);
+		int saving = panel == PANEL_SAVE;
+		round_rect(LIB_PAD + 3.0f + (saving ? 0.0f : tw / 2.0f), SV_TABS_Y + 3.0f, tw / 2.0f - 6.0f, SV_TABS_H - 6.0f,
+			(SV_TABS_H - 6.0f) / 2.0f, LIB_TEXT, Z_BOX + 0.005f);
+		draw_centered("Save here", LIB_PAD, SV_TABS_Y, tw / 2.0f, SV_TABS_H, 0.44f, saving ? LIB_ON_ACCENT : LIB_DIM, Z_TEXT);
+		draw_centered("Load", LIB_PAD + tw / 2.0f, SV_TABS_Y, tw / 2.0f, SV_TABS_H, 0.44f, saving ? LIB_DIM : LIB_ON_ACCENT, Z_TEXT);
+	}
+	char line[96], when[32];
+	if (saves_show_auto()) {
+		float ay = saves_auto_y();
+		draw_line("Automatic", LIB_PAD, ay - 18.0f, 0.38f, LIB_DIM, Z_TEXT, 0.0f);
+		round_rect(LIB_PAD, ay, BOTTOM_W - 2.0f * LIB_PAD, 62.0f, 12.0f, LIB_CARD, Z_BOX);
+		saves_picture(&resume_info, LIB_PAD + 8.0f, ay + 8.0f, 82.0f, 46.0f, Z_BOX + 0.005f);
+		slot_when(resume_info.saved_at, when, sizeof(when));
+		snprintf(line, sizeof(line), "Autosave  \xc2\xb7  %s", when);
+		draw_line(line, LIB_PAD + 100.0f, ay + 11.0f, 0.44f, LIB_TEXT, Z_TEXT, BOTTOM_W - 2 * LIB_PAD - 110.0f);
+		draw_line(resume_info.preview, LIB_PAD + 100.0f, ay + 32.0f, 0.36f, LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD - 110.0f);
+	}
+	int used = 0;
+	for (int i = 0; i < SAVE_SLOTS; ++i) used += slots[i].used;
+	float gy = saves_grid_y();
+	draw_line("Slots", LIB_PAD, gy - 18.0f, 0.38f, LIB_DIM, Z_TEXT, 0.0f);
+	snprintf(line, sizeof(line), "%d of %d used", used, SAVE_SLOTS);
+	prev = measure_scale;
+	measure_scale = 0.36f;
+	float uw = measure_text(line, strlen(line), NULL);
+	measure_scale = prev;
+	draw_line(line, BOTTOM_W - LIB_PAD - uw, gy - 18.0f, 0.36f, LIB_DIM, Z_TEXT, 0.0f);
+	if (saves_scroll > saves_rows() - saves_rows_shown()) saves_scroll = saves_rows() - saves_rows_shown();
+	if (saves_scroll < 0) saves_scroll = 0;
+	int first = saves_scroll * 2, last = first + saves_rows_shown() * 2;
+	for (int slot = first; slot < SAVE_SLOTS && slot < last; ++slot) {
+		Box c = saves_card(slot);
+		int chosen = slot == panel_cursor && !list_extra_focus;
+		if (slot == panel_cursor) round_rect(c.x - 2.0f, c.y - 2.0f, c.w + 4.0f, c.h + 4.0f, 14.0f, LIB_ACCENT, Z_BOX - 0.002f);
+		round_rect(c.x, c.y, c.w, c.h, 12.0f, LIB_CARD, Z_BOX);
+		float ph = c.w * 9.0f / 16.0f;
+		saves_picture(&slots[slot], c.x + 4.0f, c.y + 4.0f, c.w - 8.0f, ph - 4.0f, Z_BOX + 0.005f);
+		if (slots[slot].used) {
+			snprintf(line, sizeof(line), "Slot %d", slot + 1);
+			slot_when(slots[slot].saved_at, when, sizeof(when));
+		} else {
+			snprintf(line, sizeof(line), "Slot %d  \xc2\xb7  empty", slot + 1);
+			snprintf(when, sizeof(when), "%s", panel == PANEL_SAVE ? "Tap to choose" : "Nothing saved");
+		}
+		draw_line(line, c.x + 10.0f, c.y + ph + 4.0f, 0.42f, LIB_TEXT, Z_TEXT, c.w - 20.0f);
+		draw_line(when, c.x + 10.0f, c.y + ph + 20.0f, 0.36f, LIB_DIM, Z_TEXT, c.w - 20.0f);
+		(void)chosen;
+	}
+	if (saves_rows() > saves_rows_shown()) {   /* a thin scrollbar */
+		float track = (float)saves_rows_shown() * saves_pitch() - 10.0f;
+		float bar = track * (float)saves_rows_shown() / (float)saves_rows();
+		float at = track * (float)saves_scroll / (float)saves_rows();
+		rect(BOTTOM_W - 5.0f, gy + at, 3.0f, bar, C2D_Color32(90, 110, 122, 255), Z_TEXT);
+	}
+	/* the bar: the big button and delete */
+	rect(0, saves_bar_y() - 10.0f, BOTTOM_W, lower_h() - saves_bar_y() + 10.0f, LIB_BG, Z_TEXT - 0.02f);
+	Box a = saves_action(), d = saves_delete();
+	int can = panel == PANEL_SAVE || slots[panel_cursor].used;
+	if (notice[0] != '\0') snprintf(line, sizeof(line), "%s", notice);
+	else if (panel == PANEL_SAVE) snprintf(line, sizeof(line), slots[panel_cursor].used ? "Save over slot %d" : "Save in slot %d", panel_cursor + 1);
+	else snprintf(line, sizeof(line), can ? "Load slot %d" : "Slot %d is empty", panel_cursor + 1);
+	if (list_extra_focus == 1) round_rect(a.x - 2.0f, a.y - 2.0f, a.w + 4.0f, a.h + 4.0f, 24.0f, LIB_TEXT, Z_TEXT - 0.012f);
+	round_rect(a.x, a.y, a.w, a.h, 22.0f, can ? LIB_ACCENT : LIB_CARD, Z_TEXT - 0.01f);
+	draw_centered(line, a.x, a.y, a.w, a.h, 0.5f, can ? LIB_ON_ACCENT : LIB_DIM, Z_TEXT);
+	int del = slots[panel_cursor].used;
+	round_rect(d.x, d.y, d.w, d.h, 22.0f, list_extra_focus == 2 ? LIB_ACCENT : LIB_CARD, Z_TEXT - 0.01f);
+	u32 ink = !del ? C2D_Color32(80, 98, 110, 255) : list_extra_focus == 2 ? LIB_ON_ACCENT : LIB_TEXT;
+	{   /* a bin */
+		float cx = d.x + d.w / 2.0f, cy = d.y + d.h / 2.0f;
+		draw_stroke(cx - 8, cy - 6, cx + 8, cy - 6, 1.8f, ink, Z_TEXT);
+		draw_stroke(cx - 3, cy - 6, cx - 3, cy - 9, 1.8f, ink, Z_TEXT);
+		draw_stroke(cx - 3, cy - 9, cx + 3, cy - 9, 1.8f, ink, Z_TEXT);
+		draw_stroke(cx + 3, cy - 9, cx + 3, cy - 6, 1.8f, ink, Z_TEXT);
+		draw_stroke(cx - 6, cy - 6, cx - 5, cy + 9, 1.8f, ink, Z_TEXT);
+		draw_stroke(cx - 5, cy + 9, cx + 5, cy + 9, 1.8f, ink, Z_TEXT);
+		draw_stroke(cx + 5, cy + 9, cx + 6, cy - 6, 1.8f, ink, Z_TEXT);
+	}
+}
+
+static int in_box(Box b, float x, float y) { return x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h; }
+
+/* The tall Saves screen's input. Returns 1 when it handled the keys. */
+static int saves_tall_input(u32 down, u32 repeat)
+{
+	if (lower_h() <= 240.0f || slot_deleting >= 0) return 0;
+	if (down & KEY_B) { close_panel(); return 1; }
+	if (saves_tabs() && (down & (KEY_L | KEY_R))) {   /* shoulders: the other tab */
+		panel = panel == PANEL_SAVE ? PANEL_LOAD : PANEL_SAVE;
+		notice[0] = '\0';
+		return 1;
+	}
+	if ((down & KEY_Y) && slots[panel_cursor].used) { slot_deleting = panel_cursor; return 1; }
+	if (list_extra_focus) {   /* the bar: 1 the big button, 2 delete */
+		if (repeat & KEY_DUP) list_extra_focus = 0;
+		if (repeat & KEY_DRIGHT) list_extra_focus = 2;
+		if (repeat & KEY_DLEFT) list_extra_focus = 1;
+		if (down & KEY_A) {
+			if (list_extra_focus == 2) { if (slots[panel_cursor].used) slot_deleting = panel_cursor; }
+			else confirm_slot();
+		}
+		return 1;
+	}
+	if ((repeat & KEY_DRIGHT) && panel_cursor % 2 == 0 && panel_cursor + 1 < SAVE_SLOTS) ++panel_cursor;
+	if ((repeat & KEY_DLEFT) && panel_cursor % 2 == 1) --panel_cursor;
+	if (repeat & KEY_DUP) { if (panel_cursor >= 2) panel_cursor -= 2; }
+	if (repeat & KEY_DDOWN) {
+		if (panel_cursor + 2 < SAVE_SLOTS) panel_cursor += 2;
+		else list_extra_focus = 1;
+	}
+	if (repeat & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)) {
+		notice[0] = '\0';
+		saves_keep_visible();
+	}
+	if (down & KEY_A) { confirm_slot(); return 1; }
+	touchPosition t;
+	if (down & KEY_TOUCH) {
+		hidTouchRead(&t);
+		saves_dragging = 1;
+		saves_drag_moved = 0;
+		saves_drag_y = (float)t.py;
+		saves_tap_y = (float)t.py;
+		saves_drag_x = (float)t.px;
+		return 1;
+	}
+	if (saves_dragging && (hidKeysHeld() & KEY_TOUCH)) {   /* a drag on the grid scrolls it */
+		hidTouchRead(&t);
+		float delta = (float)t.py - saves_drag_y;
+		if (delta > 8.0f || delta < -8.0f) saves_drag_moved = 1;
+		while (delta <= -saves_pitch() * 0.6f && saves_scroll < saves_rows() - saves_rows_shown()) {
+			++saves_scroll; saves_drag_y -= saves_pitch() * 0.6f; delta += saves_pitch() * 0.6f;
+		}
+		while (delta >= saves_pitch() * 0.6f && saves_scroll > 0) {
+			--saves_scroll; saves_drag_y += saves_pitch() * 0.6f; delta -= saves_pitch() * 0.6f;
+		}
+		/* keep the cursor in view without scrolling back */
+		int shown = saves_rows_shown();
+		if (panel_cursor / 2 < saves_scroll) panel_cursor = saves_scroll * 2 + panel_cursor % 2;
+		if (panel_cursor / 2 >= saves_scroll + shown) panel_cursor = (saves_scroll + shown - 1) * 2 + panel_cursor % 2;
+		return 1;
+	}
+	if (saves_dragging && !(hidKeysHeld() & KEY_TOUCH)) {   /* lifted: a tap where it went down */
+		saves_dragging = 0;
+		if (saves_drag_moved) return 1;
+		float x = saves_drag_x, y = saves_tap_y;
+		notice[0] = '\0';
+		if (saves_tabs() && y >= SV_TABS_Y && y < SV_TABS_Y + SV_TABS_H) {
+			panel = x < BOTTOM_W / 2.0f ? PANEL_SAVE : PANEL_LOAD;
+			return 1;
+		}
+		if (saves_show_auto() && panel == PANEL_LOAD && y >= saves_auto_y() && y < saves_auto_y() + 62.0f) {
+			if (load_slot(RESUME_SLOT)) { panel = panel_return = PANEL_NONE; mode = MODE_PLAY; }
+			return 1;
+		}
+		if (in_box(saves_action(), x, y)) { list_extra_focus = 0; confirm_slot(); return 1; }
+		if (in_box(saves_delete(), x, y)) {
+			if (slots[panel_cursor].used) slot_deleting = panel_cursor;
+			return 1;
+		}
+		int first = saves_scroll * 2, last = first + saves_rows_shown() * 2;
+		for (int slot = first; slot < SAVE_SLOTS && slot < last; ++slot) {
+			if (!in_box(saves_card(slot), x, y)) continue;
+			list_extra_focus = 0;
+			if (slot == panel_cursor) confirm_slot();   /* a second tap acts */
+			else panel_cursor = slot;
+			return 1;
+		}
+	}
+	return 1;
+}
+
 static void draw_slot_panel(void)
 {
 	const char *labels[SAVE_SLOTS];
@@ -6604,8 +6850,7 @@ static void draw_slot_panel(void)
 	int slot_count;
 	int total = slot_panel_buttons(buttons, labels, &slot_count);
 	if (lower_h() > 240.0f && slot_deleting < 0) {
-		draw_slot_cards(buttons, slot_count, total, list_extra_focus ? slot_count + 1 : panel_cursor - slot_first());
-		draw_touch_scrollbar(slot_first(), SLOT_VISIBLE, SAVE_SLOTS);
+		draw_saves_tall();
 		return;
 	}
 	draw_touch_buttons(slot_panel_header(), buttons, total,
@@ -10353,6 +10598,7 @@ static void open_panel(Panel which)
 	} else if (which == PANEL_SAVE || which == PANEL_LOAD) {
 		refresh_slots();
 		panel_cursor = last_slot;
+		saves_scroll = panel_cursor / 2 > 0 ? panel_cursor / 2 - 1 : 0;   /* tall Saves: its row second */
 	} else if (which == PANEL_GLOSSARY) {
 		panel_cursor = 0;
 		gloss_visible_count = glossary_visible_indices(&glossary, &state, gloss_indices);
@@ -10736,6 +10982,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 			if (yes || no) slot_deleting = -1;
 			break;
 		}
+		if (saves_tall_input(down, repeat)) break;
 		if (down & KEY_B) {
 			if (slot_delete_mode) {
 				slot_delete_mode = 0;

@@ -2198,6 +2198,28 @@ static void toggle_display_option_ex(int step, int wrap)
 		? "Options saved; remove old settings backup" : "Options saved");
 }
 
+static int option_rows(void);
+/* Change option `id` by step (the quick menu's sliders): as Options does for its row. */
+static void quick_set_option(int id, int step)
+{
+	int saved = panel_cursor;
+	for (int row = 0; row < option_rows(); ++row) {
+		if (option_id(row) == id) {
+			panel_cursor = row;
+			if (id == 3) {   /* text speed: no wrapping past Instant / Slow */
+				int want = display_options.text_speed + step;
+				if (want >= 0 && want <= 3) {
+					for (int k = 0; k < (step < 0 ? -step : step); ++k) toggle_display_option_ex(step < 0 ? -1 : 1, 0);
+				}
+			} else {
+				toggle_display_option_ex(step, 0);
+			}
+			break;
+		}
+	}
+	panel_cursor = saved;
+}
+
 static void toggle_display_option(int step)
 {
 	toggle_display_option_ex(step, 1);
@@ -5480,6 +5502,7 @@ static void draw_library_hero(float x, float y, float w, float h, float text_sca
 }
 
 static void draw_library_wide(void);
+static int quick_menu_active(void);
 
 /* The main screen while choosing: the chosen game, large. */
 static void draw_library_top(void)
@@ -5743,7 +5766,7 @@ static void draw_top(C3D_RenderTarget *target)
 	} else if (panel == PANEL_SAVE || panel == PANEL_LOAD) {
 		draw_slot_list();
 	} else if (panel == PANEL_MENU) {
-		draw_game_menu();
+		if (!quick_menu_active()) draw_game_menu();   /* a phone upright: the menu is the sheet below */
 	} else if (panel == PANEL_GLOSSARY) {
 		draw_glossary();
 	} else if (panel == PANEL_OPTIONS) {
@@ -6704,29 +6727,10 @@ static void choose_quit(int action)
 /* ---------- the quick menu on a tall lower screen (a phone upright) ----------
    "Paused", the game and playtime; the menu's items as a grid of tiles with icons; a wide
    "Back to the story" button. */
-#define QUICK_COLUMNS 2
-#define QUICK_TILE_H 64.0f
-#define QUICK_GAP 10.0f
 
 static int quick_menu_active(void)
 {
 	return lower_h() > 240.0f;
-}
-
-static int quick_menu_buttons(Button *out, const char *const *labels, int count)
-{
-	int rows = (count + QUICK_COLUMNS - 1) / QUICK_COLUMNS;
-	float w = (BOTTOM_W - 2.0f * LIB_PAD - QUICK_GAP * (QUICK_COLUMNS - 1)) / QUICK_COLUMNS;
-	float block = (float)rows * QUICK_TILE_H + QUICK_GAP * (float)(rows - 1);
-	float top = LIST_EXTRA_Y - 18.0f - block;   /* the grid ends just above Back, near the thumb */
-	if (top < 90.0f) top = 90.0f;
-	for (int index = 0; index < count; ++index) {
-		int column = index % QUICK_COLUMNS, row = index / QUICK_COLUMNS;
-		out[index] = (Button){LIB_PAD + (float)column * (w + QUICK_GAP), top + (float)row * (QUICK_TILE_H + QUICK_GAP),
-			w, QUICK_TILE_H, labels[index]};
-	}
-	out[count] = (Button){LIB_PAD, LIST_EXTRA_Y - 6.0f, BOTTOM_W - 2.0f * LIB_PAD, 40.0f, "Back to the story"};
-	return count + 1;
 }
 
 static void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
@@ -6774,31 +6778,247 @@ static void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
 #undef L
 }
 
+/* The quick menu's controls, laid out on the lower page (a sheet at its bottom): */
+enum { QK_AUTO, QK_SKIP, QK_TILE, QK_SPEED, QK_VOICE, QK_BACK, QK_QUIT };
+typedef struct { float x, y, w, h; int kind, item; } QuickItem;   /* item: the menu's index (tiles) */
+static int quick_focus;   /* which of quick_layout's items has the D-pad focus */
+
+static const char *quick_tile_label(int label)
+{
+	switch (label) {
+	case LABEL_SAVE: return "Save";
+	case LABEL_LOAD: return "Load";
+	case LABEL_BACKLOG: return "Backlog";
+	case LABEL_GLOSSARY: return "Tips";
+	case LABEL_ENDINGS: return "Endings";
+	case LABEL_GUIDE: return "Guide";
+	case LABEL_SYNC: return "Sync";
+	case LABEL_OPTIONS: return "Options";
+	default: return config.labels[label];
+	}
+}
+
+/* The controls and where they are; *sheet_top: where the sheet starts. Returns how many. */
+static int quick_layout(QuickItem *out, float *sheet_top)
+{
+	const float pad = LIB_PAD, w = BOTTOM_W - 2.0f * pad, H = lower_h();
+	int n = 0, tiles = 0;
+	int tile_items[LABEL_COUNT];
+	for (int i = 0; i < menu_count; ++i) if (menu_items[i] != LABEL_QUIT) tile_items[tiles++] = i;
+	float back_y = H - 14.0f - 44.0f;
+	float voice_y = back_y - 16.0f - 22.0f, speed_y = voice_y - 30.0f;
+	int rows = (tiles + 3) / 4;
+	float tile_h = 54.0f, gap = 8.0f, tile_w = (w - 3.0f * gap) / 4.0f;
+	float tiles_y = speed_y - 14.0f - (float)rows * tile_h - (float)(rows - 1) * gap;
+	float toggles_y = tiles_y - 10.0f - 40.0f;
+	out[n++] = (QuickItem){pad, toggles_y, (w - gap) / 2.0f, 40.0f, QK_AUTO, -1};
+	out[n++] = (QuickItem){pad + (w + gap) / 2.0f, toggles_y, (w - gap) / 2.0f, 40.0f, QK_SKIP, -1};
+	for (int t = 0; t < tiles; ++t) {
+		int column = t % 4, row = t / 4;
+		out[n++] = (QuickItem){pad + (float)column * (tile_w + gap), tiles_y + (float)row * (tile_h + gap),
+			tile_w, tile_h, QK_TILE, tile_items[t]};
+	}
+	out[n++] = (QuickItem){pad, speed_y, w, 22.0f, QK_SPEED, -1};
+	out[n++] = (QuickItem){pad, voice_y, w, 22.0f, QK_VOICE, -1};
+	out[n++] = (QuickItem){pad, back_y, w - 54.0f, 44.0f, QK_BACK, -1};
+	out[n++] = (QuickItem){pad + w - 44.0f, back_y, 44.0f, 44.0f, QK_QUIT, -1};
+	*sheet_top = toggles_y - 52.0f;
+	return n;
+}
+
+static void draw_menu_icon(int item, float cx, float cy, u32 color, float z);
+static int backlog_slot(int age);
+
+/* A slider row: its label, a track filled to value / steps, a knob. */
+static void quick_slider(const QuickItem *it, const char *label, int value, int steps, int focused)
+{
+	draw_line(label, it->x, it->y + 2.0f, 0.42f, focused ? LIB_TEXT : LIB_DIM, Z_TEXT, 86.0f);
+	float tx = it->x + 96.0f, tw = it->w - 104.0f, mid = it->y + it->h / 2.0f;
+	float fill = tw * (float)value / (float)steps;
+	round_rect(tx, mid - 2.5f, tw, 5.0f, 2.5f, C2D_Color32(52, 70, 82, 255), Z_BOX + 0.005f);
+	if (fill > 0.0f) round_rect(tx, mid - 2.5f, fill, 5.0f, 2.5f, LIB_ACCENT, Z_BOX + 0.006f);
+	if (focused) round_rect(tx + fill - 9.0f, mid - 9.0f, 18.0f, 18.0f, 9.0f, C2D_Color32(79, 195, 217, 90), Z_BOX + 0.007f);
+	round_rect(tx + fill - 6.0f, mid - 6.0f, 12.0f, 12.0f, 6.0f, LIB_TEXT, Z_BOX + 0.008f);
+}
+
+/* The quick menu: the line on screen in a card at the top (the scene is above, on the main
+   screen), then a sheet: Paused, Auto / Skip, the menu as tiles, text speed and voice,
+   Back to the story and Quit. Ocean slate in every game. */
 static void draw_quick_menu(int cursor)
 {
-	const char *labels[LABEL_COUNT];
-	Button buttons[LABEL_COUNT + 2];
-	int count = menu_touch_labels(labels);
-	quick_menu_buttons(buttons, labels, count);
-	if (list_extra_focus) cursor = count;
-	float head = buttons[0].y - 70.0f;
-	draw_line("Paused", LIB_PAD, head, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
-	char status[64], line[160];
-	status_text(status, sizeof(status));
-	snprintf(line, sizeof(line), "%s  \xc2\xb7  %s", config.title[0] != '\0' ? config.title : game_name, status);
-	draw_line(line, LIB_PAD, head + 30.0f, 0.42f, LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
-	for (int index = 0; index < count; ++index) {
-		const Button *b = &buttons[index];
-		int selected = index == cursor;
-		u32 text = selected ? theme_dark_text() : theme_text();
-		round_rect(b->x, b->y, b->w, b->h, 14.0f, selected ? theme_accent() : lighten(theme_item(), 14), Z_BOX);
-		draw_menu_icon(menu_items[index], b->x + b->w / 2.0f, b->y + 22.0f, text, Z_TEXT);
-		draw_centered(b->label, b->x, b->y + 34.0f, b->w, 26.0f, 0.45f, text, Z_TEXT);
+	(void)cursor;
+	QuickItem items[LABEL_COUNT + 8];
+	float sheet_top;
+	int count = quick_layout(items, &sheet_top);
+	if (quick_focus >= count) quick_focus = count - 1;
+	rect(0, 0, BOTTOM_W, lower_h(), LIB_BG, Z_BG);
+	/* the line on screen */
+	if (backlog.count > 0 && sheet_top - 18.0f > 40.0f) {
+		const BacklogEntry *entry = &backlog.entries[backlog_slot(0)];
+		float card_h = sheet_top - 18.0f - 10.0f;
+		if (card_h > 96.0f) card_h = 96.0f;
+		float cy = sheet_top - 12.0f - card_h;
+		round_rect(LIB_PAD, cy, BOTTOM_W - 2 * LIB_PAD, card_h, 14.0f, LIB_CARD, Z_BOX);
+		float ty = cy + 10.0f, tw = BOTTOM_W - 2 * LIB_PAD - 24.0f;
+		if (entry->speaker[0]) {
+			draw_line(entry->speaker, LIB_PAD + 12.0f, ty, 0.4f, LIB_ACCENT, Z_TEXT, tw);
+			ty += 17.0f;
+		}
+		char shown[GS_TEXT_LEN];
+		const char *text = entry->text;
+		while (*text == '\n' || *text == ' ') ++text;
+		snprintf(shown, sizeof(shown), "%s", text);
+		for (char *c = shown; *c; ++c) if (*c == '\n') *c = ' ';
+		const char *rest = shown;
+		while (*rest && ty + 16.0f <= cy + card_h - 4.0f) {
+			char part[GS_TEXT_LEN];
+			int last = ty + 32.0f > cy + card_h - 4.0f;
+			size_t length = fit_prefix(rest, tw, 0.46f, !last);
+			memcpy(part, rest, length);
+			part[length] = '\0';
+			if (last && length < strlen(rest) && length > 3) strcpy(part + length - 3, "...");
+			draw_line(part, LIB_PAD + 12.0f, ty, 0.46f, LIB_TEXT, Z_TEXT, 0.0f);
+			rest += length;
+			while (*rest == ' ') ++rest;
+			ty += 16.0f;
+		}
 	}
-	const Button *back = &buttons[count];
-	int on = cursor == count;
-	round_rect(back->x, back->y, back->w, back->h, 14.0f, on ? theme_accent() : lighten(theme_item(), 6), Z_BOX);
-	draw_centered(back->label, back->x, back->y, back->w, back->h, 0.5f, on ? theme_dark_text() : theme_text(), Z_TEXT);
+	/* the sheet */
+	round_rect(0, sheet_top, BOTTOM_W, lower_h() - sheet_top + 30.0f, 20.0f, C2D_Color32(21, 34, 44, 255), Z_BOX - 0.01f);
+	round_rect(BOTTOM_W / 2.0f - 18.0f, sheet_top + 7.0f, 36.0f, 4.0f, 2.0f, C2D_Color32(70, 90, 104, 255), Z_BOX);
+	draw_line("Paused", LIB_PAD, sheet_top + 16.0f, 0.62f, LIB_TEXT, Z_TEXT, 0.0f);
+	char status[64];
+	status_text(status, sizeof(status));
+	float prev = measure_scale;
+	measure_scale = 0.38f;
+	float sw = measure_text(status, strlen(status), NULL);
+	measure_scale = prev;
+	draw_line(status, BOTTOM_W - LIB_PAD - sw, sheet_top + 22.0f, 0.38f, LIB_DIM, Z_TEXT, 0.0f);
+	for (int i = 0; i < count; ++i) {
+		const QuickItem *it = &items[i];
+		int focused = i == quick_focus;
+		switch (it->kind) {
+		case QK_AUTO:
+		case QK_SKIP: {
+			int on = it->kind == QK_AUTO ? auto_mode : reader_skip;
+			if (focused) round_rect(it->x - 2, it->y - 2, it->w + 4, it->h + 4, 14.0f, LIB_TEXT, Z_BOX - 0.002f);
+			round_rect(it->x, it->y, it->w, it->h, 12.0f, on ? C2D_Color32(31, 74, 86, 255) : LIB_CARD, Z_BOX);
+			if (on) {   /* a thin accent line inside: on */
+				round_rect(it->x + 1, it->y + 1, it->w - 2, it->h - 2, 11.0f, LIB_ACCENT, Z_BOX + 0.001f);
+				round_rect(it->x + 2, it->y + 2, it->w - 4, it->h - 4, 10.0f, C2D_Color32(31, 74, 86, 255), Z_BOX + 0.002f);
+			}
+			char label[32];
+			snprintf(label, sizeof(label), "%s  %s", it->kind == QK_AUTO ? "Auto" : "Skip", on ? "on" : "off");
+			draw_centered(label, it->x, it->y, it->w, it->h, 0.46f, LIB_TEXT, Z_TEXT);
+			break;
+		}
+		case QK_TILE: {
+			u32 face = focused ? LIB_ACCENT : LIB_CARD, ink = focused ? LIB_ON_ACCENT : LIB_TEXT;
+			round_rect(it->x, it->y, it->w, it->h, 12.0f, face, Z_BOX);
+			int label = menu_items[it->item];
+			draw_menu_icon(label, it->x + it->w / 2.0f, it->y + 19.0f, ink, Z_TEXT);
+			draw_centered(quick_tile_label(label), it->x, it->y + 30.0f, it->w, 22.0f, 0.36f, ink, Z_TEXT);
+			break;
+		}
+		case QK_SPEED:
+			quick_slider(it, "Text speed", display_options.text_speed, 3, focused);
+			break;
+		case QK_VOICE:
+			quick_slider(it, "Voice", display_options.voice_volume, 10, focused);
+			break;
+		case QK_BACK:
+			if (focused) round_rect(it->x - 2, it->y - 2, it->w + 4, it->h + 4, 24.0f, LIB_TEXT, Z_BOX - 0.002f);
+			round_rect(it->x, it->y, it->w, it->h, 22.0f, LIB_ACCENT, Z_BOX);
+			draw_centered("Back to the story", it->x, it->y, it->w, it->h, 0.5f, LIB_ON_ACCENT, Z_TEXT);
+			break;
+		case QK_QUIT:
+			round_rect(it->x, it->y, it->w, it->h, 22.0f, focused ? LIB_ACCENT : LIB_CARD, Z_BOX);
+			draw_menu_icon(LABEL_QUIT, it->x + it->w / 2.0f, it->y + it->h / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, Z_TEXT);
+			break;
+		}
+	}
+	if (notice[0] != '\0') draw_line(notice, LIB_PAD, lower_h() - 12.0f, 0.34f, LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+}
+
+static void choose_menu_item(int index);
+static void quick_set_option(int id, int step);
+
+/* Does what a control does (A or a tap); step: -1 / +1 for a slider (0: a tap at slider_x). */
+static void quick_activate(const QuickItem *it, int step, float slider_x)
+{
+	switch (it->kind) {
+	case QK_AUTO: auto_mode = !auto_mode; auto_wait = 0.0f; break;
+	case QK_SKIP: reader_skip = !reader_skip; break;
+	case QK_TILE: menu_cursor_item = it->item; choose_menu_item(it->item); break;
+	case QK_BACK: close_panel(); break;
+	case QK_QUIT:
+		for (int i = 0; i < menu_count; ++i) if (menu_items[i] == LABEL_QUIT) { choose_menu_item(i); break; }
+		break;
+	case QK_SPEED:
+	case QK_VOICE: {
+		int steps = it->kind == QK_SPEED ? 3 : 10;
+		int now = it->kind == QK_SPEED ? display_options.text_speed : display_options.voice_volume;
+		int want = now + step;
+		if (step == 0) {
+			float tx = it->x + 96.0f, tw = it->w - 104.0f;
+			want = (int)lroundf((slider_x - tx) / tw * (float)steps);
+		}
+		if (want < 0) want = 0;
+		if (want > steps) want = steps;
+		if (want != now) quick_set_option(it->kind == QK_SPEED ? 3 : 8, want - now);
+		break;
+	}
+	}
+}
+
+/* The D-pad between the controls: the nearest one in the pressed direction. */
+static void quick_menu_input(u32 down, u32 repeat)
+{
+	QuickItem items[LABEL_COUNT + 8];
+	float sheet_top;
+	int count = quick_layout(items, &sheet_top);
+	if (quick_focus < 0 || quick_focus >= count) quick_focus = 0;
+	const QuickItem *at = &items[quick_focus];
+	int slider = at->kind == QK_SPEED || at->kind == QK_VOICE;
+	if (slider && (repeat & (KEY_DLEFT | KEY_DRIGHT))) {
+		quick_activate(at, (repeat & KEY_DRIGHT) ? 1 : -1, 0.0f);
+		return;
+	}
+	if (repeat & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)) {
+		float dx = (repeat & KEY_DRIGHT) ? 1.0f : (repeat & KEY_DLEFT) ? -1.0f : 0.0f;
+		float dy = (repeat & KEY_DDOWN) ? 1.0f : (repeat & KEY_DUP) ? -1.0f : 0.0f;
+		float cx = at->x + at->w / 2.0f, cy = at->y + at->h / 2.0f, best = 1e9f;
+		int pick = -1;
+		for (int i = 0; i < count; ++i) {
+			if (i == quick_focus) continue;
+			float ox = items[i].x + items[i].w / 2.0f - cx, oy = items[i].y + items[i].h / 2.0f - cy;
+			float along = ox * dx + oy * dy, across = dx != 0.0f ? fabsf(oy) : fabsf(ox);
+			if (along <= 1.0f) continue;
+			float score = along + across * 2.5f;
+			if (score < best) { best = score; pick = i; }
+		}
+		if (pick >= 0) quick_focus = pick;
+		return;
+	}
+	if (down & KEY_A) {
+		quick_activate(at, 1, 0.0f);
+		return;
+	}
+	if (down & (KEY_B | KEY_X)) {
+		close_panel();
+		return;
+	}
+	if (down & KEY_TOUCH) {
+		touchPosition touch;
+		hidTouchRead(&touch);
+		for (int i = 0; i < count; ++i) {
+			const QuickItem *it = &items[i];
+			if (touch.px < it->x || touch.py < it->y - 6.0f || touch.px >= it->x + it->w || touch.py >= it->y + it->h + 6.0f) continue;
+			quick_focus = i;
+			quick_activate(it, 0, (float)touch.px);
+			return;
+		}
+	}
 }
 
 static int menu_touch_labels(const char **labels)
@@ -10042,6 +10262,7 @@ static void open_panel(Panel which)
 	panel = which;
 	ui_hidden = 0;
 	if (which == PANEL_MENU) {
+		quick_focus = 2;   /* the quick menu: its first tile */
 		menu_count = 0;
 		static const int order[] = {LABEL_SAVE, LABEL_LOAD, LABEL_BACKLOG, LABEL_GLOSSARY,
 			LABEL_ENDINGS, LABEL_GUIDE, LABEL_SYNC, LABEL_OPTIONS, LABEL_QUIT};
@@ -10299,12 +10520,15 @@ static void handle_panel_input(u32 down, u32 repeat)
 {
 	switch (panel) {
 	case PANEL_MENU: {
+		if (quick_menu_active()) {
+			quick_menu_input(down, repeat);
+			break;
+		}
 		if (list_extra_chosen(down)) {
 			close_panel();
 			break;
 		}
-		if (quick_menu_active()) list_nav_columns(&menu_cursor_item, menu_count, repeat, QUICK_COLUMNS);
-		else list_nav_grid(&menu_cursor_item, menu_count, repeat);
+		list_nav_grid(&menu_cursor_item, menu_count, repeat);
 		if (down & KEY_A) {
 			choose_menu_item(menu_cursor_item);
 		} else if (down & (KEY_B | KEY_X)) {
@@ -10315,8 +10539,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 			const char *labels[LABEL_COUNT];
 			Button buttons[LABEL_COUNT + 2];
 			int count = menu_touch_labels(labels);
-			int hit = hit_button(buttons, quick_menu_active() ? quick_menu_buttons(buttons, labels, count)
-				: touch_list_buttons(buttons, labels, count, "Close"), &touch);
+			int hit = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Close"), &touch);
 			if (hit >= 0 && hit < count) {
 				menu_cursor_item = hit;
 				choose_menu_item(hit);
@@ -11118,7 +11341,8 @@ int main(int argc, char **argv)
 			if (vn_phone_portrait()) {
 				int listing = mode == MODE_SELECT || (mode == MODE_TITLE && panel != PANEL_SYNC)
 					|| (mode == MODE_PLAY && panel != PANEL_NONE && panel != PANEL_SYNC && panel != PANEL_GLOSSARY);
-				if (listing && waiting != PLAY_GALLERY) layout = 2;
+				if (mode == MODE_PLAY && panel == PANEL_MENU && waiting != PLAY_GALLERY) layout = 1;   /* the quick menu: the scene stays above */
+				else if (listing && waiting != PLAY_GALLERY) layout = 2;
 				else if (reader_active() && mode == MODE_PLAY) layout = 1;
 			}
 			vn_set_reader_layout(layout);

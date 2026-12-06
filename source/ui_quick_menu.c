@@ -202,8 +202,7 @@ static void quick_clay(int draw)
 {
 	const int wide = ui_one_picture();
 	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
-	const Clay_Color sheet = CC(UI_SHEET), card = CC(LIB_CARD), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT),
-		on_accent = CC(LIB_ON_ACCENT), on_fill = CC(UI_ON_FILL), track = CC(UI_TRACK), handle = CC(UI_HANDLE);
+	const Clay_Color sheet = CC(UI_SHEET), card = CC(LIB_CARD), accent = CC(LIB_ACCENT), handle = CC(UI_HANDLE);
 	const uint16_t pad = wide ? 12 : LIB_PAD, gap = wide ? 5 : 8;
 	const float tile_h = wide ? 38.0f : 54.0f, toggle_h = wide ? 26.0f : 40.0f, back_h = wide ? 28.0f : 44.0f;
 	const uint16_t f_small = wide ? 10 : 12, f_tile = wide ? 9 : 11, f_toggle = wide ? 11 : 14, f_back = wide ? 12 : 15;
@@ -248,9 +247,8 @@ static void quick_clay(int draw)
 				if (line_count > 0) {
 					CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(60)}, .padding = CLAY_PADDING_ALL(12),
 						.childGap = 3, .layoutDirection = CLAY_TOP_TO_BOTTOM}, .backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS_CARD)}) {
-						if (entry->speaker[0]) CLAY_TEXT(clay_str(entry->speaker), CLAY_TEXT_CONFIG({.textColor = accent, .fontSize = 12, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-						for (int l = 0; l < line_count; ++l)
-							CLAY_TEXT(clay_str(line_text[l]), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = 15, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+						if (entry->speaker[0]) ui_text_line(entry->speaker, 12, LIB_ACCENT);
+						for (int l = 0; l < line_count; ++l) ui_text_line(line_text[l], 15, LIB_TEXT);
 					}
 				}
 			}
@@ -261,20 +259,17 @@ static void quick_clay(int draw)
 			.backgroundColor = sheet, .cornerRadius = {wide ? 0 : UI_RADIUS_SHEET, wide ? 0 : UI_RADIUS_SHEET, 0, 0}}) {
 			if (!wide) CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(36), CLAY_SIZING_FIXED(4)}}, .backgroundColor = handle, .cornerRadius = CLAY_CORNER_RADIUS(2)}) {}
 			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-				CLAY_TEXT(CLAY_STRING("Paused"), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 16 : 19, .fontId = 1}));
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-				CLAY_TEXT(clay_str(status), CLAY_TEXT_CONFIG({.textColor = notice[0] ? accent : dim, .fontSize = f_small, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+				ui_heading("Paused", wide ? 16 : 19);
+				ui_spacer();
+				ui_text_line(status, f_small, notice[0] ? LIB_ACCENT : LIB_DIM);
 			}
 			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap}}) {
 				for (int k = 0; k < 2; ++k) {
 					int index = k, on = k == 0 ? auto_mode : reader_skip, focused = quick_focus == index;
 					static char toggle_label[2][24];
 					snprintf(toggle_label[k], sizeof(toggle_label[k]), "%s  %s", k == 0 ? "Auto" : "Skip", on ? "on" : "off");
-					CLAY({.id = CLAY_IDI("qtoggle", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(toggle_h)},
-						.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-						.backgroundColor = focused ? accent : on ? on_fill : card, .cornerRadius = CLAY_CORNER_RADIUS(toggle_h / 2.0f)}) {
-						CLAY_TEXT(clay_str(toggle_label[k]), CLAY_TEXT_CONFIG({.textColor = focused ? on_accent : text, .fontSize = f_toggle}));
-					}
+					ui_button((UiButton){.id = CLAY_IDI("qtoggle", k), .label = toggle_label[k], .height = toggle_h,
+						.fill = focused ? LIB_ACCENT : on ? UI_ON_FILL : LIB_CARD, .ink = focused ? LIB_ON_ACCENT : LIB_TEXT, .font = f_toggle});
 				}
 			}
 			for (int row = 0; row * 4 < tiles; ++row) {
@@ -291,8 +286,7 @@ static void quick_clay(int draw)
 							.childAlignment = {.x = CLAY_ALIGN_X_CENTER}},
 							.backgroundColor = focused ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 9 : 12)}) {
 							CLAY({.id = CLAY_IDI("qicon", t), .layout = {.sizing = {CLAY_SIZING_FIXED(20), CLAY_SIZING_FIXED(wide ? 18 : 20)}}}) {}
-							CLAY_TEXT(clay_str(quick_tile_label(menu_items[tile_items[t]])), CLAY_TEXT_CONFIG({.textColor = focused ? on_accent : text,
-								.fontSize = f_tile, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+							ui_text_line(quick_tile_label(menu_items[tile_items[t]]), f_tile, focused ? LIB_ON_ACCENT : LIB_TEXT);
 						}
 					}
 				}
@@ -303,28 +297,18 @@ static void quick_clay(int draw)
 				CLAY({.id = CLAY_IDI("qslider", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 18 : 24)},
 					.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}, .childGap = 10}}) {
 					CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(wide ? 80 : 86), CLAY_SIZING_FIT(0)}}}) {
-						CLAY_TEXT(k == 0 ? CLAY_STRING("Text speed") : CLAY_STRING("Voice"), CLAY_TEXT_CONFIG({.textColor = focused ? text : dim, .fontSize = f_small}));
+						ui_text(k == 0 ? "Text speed" : "Voice", f_small, focused ? LIB_TEXT : LIB_DIM);
 					}
-					CLAY({.id = CLAY_IDI("qtrack", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(5)}},
-						.backgroundColor = track, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {
-						CLAY({.layout = {.sizing = {CLAY_SIZING_PERCENT((float)value / (float)steps), CLAY_SIZING_GROW(0)}},
-							.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {}
-					}
+					ui_slider_track(CLAY_IDI("qtrack", k), (float)value / (float)steps);
 					CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(4), CLAY_SIZING_FIT(0)}}}) {}
 				}
 			}
 			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-				int back = 2 + tiles + 2, focused = quick_focus == back;
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(2)},
-					.backgroundColor = focused ? text : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(back_h / 2.0f + 2.0f)}) {
-					CLAY({.id = CLAY_ID("qback"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(back_h)},
-						.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-						.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(back_h / 2.0f)}) {
-						CLAY_TEXT(CLAY_STRING("Back to the story"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = f_back}));
-					}
-				}
-				CLAY({.id = CLAY_ID("qquit"), .layout = {.sizing = {CLAY_SIZING_FIXED(back_h), CLAY_SIZING_FIXED(back_h)}},
-					.backgroundColor = quick_focus == back + 1 ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(back_h / 2.0f)}) {}
+				int back = 2 + tiles + 2;
+				ui_button((UiButton){.id = CLAY_ID("qback"), .label = "Back to the story", .height = back_h, .font = f_back,
+					.ring = 1, .focused = quick_focus == back});
+				ui_button((UiButton){.id = CLAY_ID("qquit"), .width = back_h, .height = back_h,
+					.fill = quick_focus == back + 1 ? LIB_ACCENT : LIB_CARD});
 			}
 		}
 	}
@@ -356,9 +340,8 @@ static void quick_clay(int draw)
 			draw_menu_icon(LABEL_QUIT, it->x + it->w / 2.0f, it->y + it->h / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
 		} else if (it->kind == QK_SPEED || it->kind == QK_VOICE) {
 			int value = it->kind == QK_SPEED ? display_options.text_speed : display_options.voice_volume;
-			float x = it->tx + it->tw * (float)value / (it->kind == QK_SPEED ? 3.0f : 10.0f), mid = it->y + it->h / 2.0f, r = wide ? 5.0f : 6.0f;
-			if (focused) round_rect(x - r - 3.0f, mid - r - 3.0f, 2.0f * r + 6.0f, 2.0f * r + 6.0f, r + 3.0f, UI_ACCENT_HALO, zt + 0.008f);
-			round_rect(x - r, mid - r, 2.0f * r, 2.0f * r, r, LIB_TEXT, zt + 0.009f);
+			ui_knob(it->tx + it->tw * (float)value / (it->kind == QK_SPEED ? 3.0f : 10.0f), it->y + it->h / 2.0f, wide ? 5.0f : 6.0f,
+				focused, zt + 0.008f);
 		}
 	}
 }

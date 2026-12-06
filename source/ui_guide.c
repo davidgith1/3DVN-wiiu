@@ -242,25 +242,22 @@ static void draw_guide_clay(void)
 	const char *hint = wide ? "Up / Down or the wheel scroll   Left / Right a page" : "Drag to scroll";
 	clay_setup(W, H);
 	if (!clay_ready) return;
-	const Clay_Color bg = CC(LIB_BG), fg = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
+	const Clay_Color bg = CC(LIB_BG);
 	Clay_BeginLayout();
 	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
 		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(top - 4.0f)}, .padding = {LIB_PAD, LIB_PAD, 0, 0},
 			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
-			CLAY_TEXT(clay_str(config.labels[LABEL_GUIDE]), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = wide ? 16 : 22, .fontId = 1}));
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-			CLAY_TEXT(clay_str(where), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+			ui_heading(config.labels[LABEL_GUIDE], wide ? 16 : 22);
+			ui_spacer();
+			ui_text_line(where, 11, LIB_DIM);
 		}
 		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
 		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(H - bottom - 4.0f)}, .padding = {LIB_PAD, LIB_PAD, 0, 0},
 			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
-			CLAY_TEXT(clay_str(hint), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-			CLAY({.id = CLAY_ID("gback"), .layout = {.sizing = {CLAY_SIZING_FIXED(wide ? 70 : 96), CLAY_SIZING_FIXED(wide ? 18 : 36)},
-				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-				.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 9 : 18)}) {
-				CLAY_TEXT(CLAY_STRING("Back"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = wide ? 11 : 15}));
-			}
+			ui_text_line(hint, 10, LIB_DIM);
+			ui_spacer();
+			ui_button((UiButton){.id = CLAY_ID("gback"), .label = "Back", .width = wide ? 70 : 96, .height = wide ? 18 : 36,
+				.font = wide ? 11 : 15});
 		}
 	}
 	Clay_RenderCommandArray chrome = Clay_EndLayout();

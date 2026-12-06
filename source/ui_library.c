@@ -422,7 +422,7 @@ static Clay_BoundingBox lib_box(Clay_ElementId id)
 
 static void lib_layout_chrome(float W, float H, int wide)
 {
-	const Clay_Color text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT), card = CC(LIB_CARD);
+	const Clay_Color text = CC(LIB_TEXT);
 	static char count[32], label[96];
 	snprintf(count, sizeof(count), game_count == 1 ? "1 game" : "%d games", game_count);
 	int i = select_cursor < game_count ? select_cursor : 0;
@@ -439,26 +439,20 @@ static void lib_layout_chrome(float W, float H, int wide)
 			.childGap = 10, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
 			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
 				CLAY_TEXT(clay_str(heading), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = 21, .fontId = 1, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-				CLAY_TEXT(clay_str(count), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 12}));
+				ui_spacer();
+				ui_text(count, 12, LIB_DIM);
 			}
 			if (game_count > 0) {
 				CLAY({.id = CLAY_ID("lhero"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED((W - 2.0f * LIB_PAD) * 9.0f / 16.0f)}}}) {}
 				int on = !list_extra_focus;
-				CLAY({.id = CLAY_ID("lplay"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(44)},
-					.padding = {12, 12, 0, 0}, .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-					.backgroundColor = on ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS_CARD)}) {
-					CLAY_TEXT(clay_str(label), CLAY_TEXT_CONFIG({.textColor = on ? on_accent : text, .fontSize = 16, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-				}
+				ui_button((UiButton){.id = CLAY_ID("lplay"), .label = label, .height = 44, .radius = UI_RADIUS_CARD, .pad_x = 12,
+					.fill = on ? LIB_ACCENT : LIB_CARD, .ink = on ? LIB_ON_ACCENT : LIB_TEXT, .font = 16, .wrap = CLAY_TEXT_WRAP_NONE});
 			} else {
-				CLAY_TEXT(clay_str(empty), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 13}));
+				ui_text(empty, 13, LIB_DIM);
 			}
 			CLAY({.id = CLAY_ID("lmid"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
-			CLAY({.id = CLAY_ID("lexit"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(34)},
-				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-				.backgroundColor = list_extra_focus ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS)}) {
-				CLAY_TEXT(CLAY_STRING("Exit"), CLAY_TEXT_CONFIG({.textColor = list_extra_focus ? on_accent : text, .fontSize = 15}));
-			}
+			ui_button((UiButton){.id = CLAY_ID("lexit"), .label = "Exit", .height = 34, .radius = UI_RADIUS,
+				.fill = list_extra_focus ? LIB_ACCENT : LIB_CARD, .ink = list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, .font = 15});
 		}
 		return;
 	}
@@ -467,25 +461,22 @@ static void lib_layout_chrome(float W, float H, int wide)
 			CLAY({.id = CLAY_ID("lhero"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(132)}}}) {}
 		} else {
 			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 40, 0}}}) {
-				CLAY_TEXT(clay_str(empty), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 13}));
+				ui_text(empty, 13, LIB_DIM);
 			}
 		}
 		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 6, 4},
 			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
 			CLAY_TEXT(clay_str(heading), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = 15, .fontId = 1, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-			CLAY_TEXT(clay_str(count), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11}));
+			ui_spacer();
+			ui_text(count, 11, LIB_DIM);
 		}
 		CLAY({.id = CLAY_ID("lmid"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
 		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 2, 4},
 			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-			if (game_count > 0) CLAY_TEXT(CLAY_STRING("Left / Right  choose      Down  Exit"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-			CLAY({.id = CLAY_ID("lexit"), .layout = {.sizing = {CLAY_SIZING_FIXED(52), CLAY_SIZING_FIXED(16)},
-				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-				.backgroundColor = list_extra_focus ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(8)}) {
-				CLAY_TEXT(CLAY_STRING("Exit"), CLAY_TEXT_CONFIG({.textColor = list_extra_focus ? on_accent : text, .fontSize = 11}));
-			}
+			if (game_count > 0) ui_text("Left / Right  choose      Down  Exit", 10, LIB_DIM);
+			ui_spacer();
+			ui_button((UiButton){.id = CLAY_ID("lexit"), .label = "Exit", .width = 52, .height = 16,
+				.fill = list_extra_focus ? LIB_ACCENT : LIB_CARD, .ink = list_extra_focus ? LIB_ON_ACCENT : LIB_TEXT, .font = 11});
 		}
 	}
 }

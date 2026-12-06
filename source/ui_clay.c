@@ -266,7 +266,7 @@ void clay_choice_card(int lower, const char *title, const char *text, const char
 	int shown, int *cursor, const char *hint)
 {
 	const float W = lower ? BOTTOM_W : TOP_W, H = lower ? lower_h() : TOP_H;
-	const Clay_Color card = CC(UI_SHEET), item = CC(LIB_CARD), fg = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
+	const Clay_Color card = CC(UI_SHEET);
 	const int compact = !lower && count > 4;   /* many choices on 240 lines: smaller and closer */
 	const float button_h = lower ? 46.0f : compact ? 20.0f : 26.0f;
 	const float zb = lower ? Z_BOX : Z_OVERLAY, zt = lower ? Z_TEXT : Z_OVERLAY_TEXT;
@@ -281,19 +281,16 @@ void clay_choice_card(int lower, const char *title, const char *text, const char
 		CLAY({.layout = {.sizing = {lower ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIXED(W * 0.62f), CLAY_SIZING_FIT(0)},
 			.padding = {16, 16, compact ? 10 : 16, compact ? 8 : 14}, .childGap = lower ? 10 : compact ? 4 : 7,
 			.layoutDirection = CLAY_TOP_TO_BOTTOM}, .backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS_SHEET)}) {
-			if (title != NULL && title[0]) CLAY_TEXT(clay_str(title), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = lower ? 22 : 18, .fontId = 1}));
-			if (text != NULL && text[0]) CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = lower ? 14 : 12}));
+			if (title != NULL && title[0]) ui_heading(title, lower ? 22 : 18);
+			if (text != NULL && text[0]) ui_text(text, lower ? 14 : 12, LIB_DIM);
 			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(lower ? 4 : 2)}}}) {}
 			for (int i = 0; i < count; ++i) {
 				int on = i == shown;
-				CLAY({.id = CLAY_IDI("dchoice", i), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(button_h)},
-					.padding = {14, 14, 0, 0}, .childAlignment = {lower ? CLAY_ALIGN_X_CENTER : CLAY_ALIGN_X_LEFT, CLAY_ALIGN_Y_CENTER}},
-					.backgroundColor = on ? accent : item, .cornerRadius = CLAY_CORNER_RADIUS(button_h / 2.0f)}) {
-					CLAY_TEXT(clay_str(labels[i]), CLAY_TEXT_CONFIG({.textColor = on ? on_accent : fg, .fontSize = lower ? 16 : compact ? 11 : 13,
-						.wrapMode = CLAY_TEXT_WRAP_NONE}));
-				}
+				ui_button((UiButton){.id = CLAY_IDI("dchoice", i), .label = labels[i], .height = button_h, .pad_x = 14, .left = !lower,
+					.fill = on ? LIB_ACCENT : LIB_CARD, .ink = on ? LIB_ON_ACCENT : LIB_TEXT, .font = lower ? 16 : compact ? 11 : 13,
+					.wrap = CLAY_TEXT_WRAP_NONE});
 			}
-			if (hint != NULL && hint[0]) CLAY_TEXT(clay_str(hint), CLAY_TEXT_CONFIG({.textColor = notice[0] ? accent : dim, .fontSize = 10}));
+			if (hint != NULL && hint[0]) ui_text(hint, 10, notice[0] ? LIB_ACCENT : LIB_DIM);
 		}
 	}
 	Clay_RenderCommandArray commands = Clay_EndLayout();

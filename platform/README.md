@@ -53,7 +53,8 @@ Exit, or the in-game Quit. Games, saves and settings are the same as on the 3DS 
 **Two-screen mode** (`--dual`, `VN_DUAL=1`; also used by the test scripts): both screens in one
 window, top above bottom (2x by default, `VN_SCALE=3` etc.); clicking on the bottom screen is a
 touch. Keys: Z/Enter/Space = A, X/Backspace = B, S = X, A = Y, Q = L, W/Tab = R (hold to
-fast-forward), Esc = START, Shift = SELECT, arrows = D-pad. A game controller also works. The
+fast-forward), Esc = START, Shift = SELECT, arrows = D-pad. A game controller also works
+(SDL_GameControllerDB's mappings are built in, `tools/gen_gamecontrollerdb.py`). The
 system font is used (set `VN_FONT=/path/to/font.ttf` to choose one).
 
 ## Wii U

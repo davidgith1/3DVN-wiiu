@@ -17,6 +17,12 @@
 #define ROOT_DIR "."
 #endif
 
+#if !defined(__WIIU__) && !defined(__PSP__)
+/* SDL_GameControllerDB, compiled in (tools/gen_gamecontrollerdb.py): the Wii U GamePad and the
+   PSP's buttons are fixed, every other SDL build meets unknown pads */
+#include "../../third_party/sdl_gamecontrollerdb/gamecontrollerdb.h"
+#endif
+
 #ifdef __WIIU__
 #include <coreinit/debug.h>
 #include <coreinit/memory.h>
@@ -736,6 +742,18 @@ void gfxInitDefault(void)
 	place_targets();
 	boot_debug("targets ready: top %p, bottom %p, window %s", (void *)targets[0].texture, (void *)targets[1].texture,
 		SDL_GetPixelFormatName(SDL_GetWindowPixelFormat(outputs[0].window)));
+#ifdef GAMECONTROLLERDB_COUNT
+	/* The community mappings, before any pad is opened. They come in at API priority: SDL's own
+	   mappings for the same pad give way, SDL_GAMECONTROLLERCONFIG(_FILE) from the user wins. */
+	{
+		int before = SDL_GameControllerNumMappings(), failed = 0;
+		for (int i = 0; i < GAMECONTROLLERDB_COUNT; ++i)
+			if (SDL_GameControllerAddMapping(gamecontrollerdb[i]) < 0) ++failed;
+		if (getenv("VN_PAD_DEBUG") != NULL)
+			fprintf(stderr, "gamecontrollerdb: %d mappings, %d before, %d now, %d failed\n",
+				GAMECONTROLLERDB_COUNT, before, SDL_GameControllerNumMappings(), failed);
+	}
+#endif
 	for (int i = 0; i < SDL_NumJoysticks(); ++i) {
 		if (SDL_IsGameController(i)) SDL_GameControllerOpen(i);
 	}

@@ -13,6 +13,10 @@ licenses. No game content is included anywhere in this repository or its release
 - **Clay** (`third_party/clay/clay.h`, by Nic Barker, v0.14): the layout library for 3DVN's own
   screens. zlib license (`third_party/clay/LICENSE.md`).
 
+- **libunibreak** (`third_party/libunibreak/`, by Wu Yongwei and contributors, 8.0.1, only the
+  line-breaking files, unmodified): Unicode line breaking (UAX #14) for wrapping dialogue.
+  zlib license (`third_party/libunibreak/LICENCE`).
+
 - **dr_flac** (`third_party/dr_libs/dr_flac.h`, by David Reid, in the PC, Wii U and Android
   builds): public domain or MIT No Attribution, at your choice (see the end of the file).
 

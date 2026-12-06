@@ -514,7 +514,7 @@ static void draw_library_clay(int wide)
 		float pill_w = resume ? 92.0f : 64.0f, px = lib_hero_box.x + lib_hero_box.width - LIB_PAD - pill_w;
 		float py = lib_hero_box.y + lib_hero_box.height - 34.0f;
 		round_rect(px, py, pill_w, 24.0f, 12.0f, list_extra_focus ? lighten(LIB_CARD, 22) : LIB_ACCENT, Z_TEXT - 0.01f);
-		draw_centered(resume ? "A  Continue" : "A  Play", px, py, pill_w, 24.0f, 0.45f, list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
+		draw_centered(resume ? HINT("A  Continue") : HINT("A  Play"), px, py, pill_w, 24.0f, 0.45f, list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
 		lib_play_box = (Clay_BoundingBox){px, py, pill_w, 24.0f};
 		hot_add(px, py, pill_w, 24.0f, &wide_pick, -3);
 	}

@@ -99,6 +99,15 @@ void sync_open(void)
 	esync_then_play = 0;
 }
 
+/* Sync Saves closed: a sync before Play (an engine) is over, on to the game. */
+void sync_close(void)
+{
+	if (!esync_then_play) return;
+	esync_then_play = 0;
+	if (sync_step == SYNC_DONE) snprintf(notice, sizeof(notice), "%.90s", sync_message);
+	esync_launch();
+}
+
 unsigned char *read_local(const char *path, size_t *size)
 {
 	FILE *file = fopen(path, "rb");

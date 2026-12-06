@@ -116,6 +116,21 @@ typedef enum {
 	PANEL_ENDINGS, PANEL_GUIDE, PANEL_SYNC
 } Panel;
 
+/* One of 3DVN's own screens (a panel): what opening it sets up, what it draws on the main
+   and the lower screen, its input, and what closing it does (any may be NULL). screens[] in
+   main.c has one for each Panel; adding a screen is one entry there. */
+typedef struct {
+	void (*open)(void);                    /* after panel is set (and panel_return) */
+	void (*draw_main)(void);               /* the main screen, over the scene or the title's backdrop */
+	void (*draw_lower)(void);              /* the lower screen (NULL: a note that the menu is on the main one) */
+	void (*input)(u32 down, u32 repeat);
+	void (*close)(void);                   /* after it closed (panel is the one gone back to) */
+	unsigned char on_title;                /* the title menu opens it too (else the title menu stays drawn) */
+	unsigned char lower_over_play;         /* playing: its lower screen goes over the reading screen's
+	                                          backdrop, and a video or the gallery there comes first */
+} Screen;
+extern const Screen screens[];
+
 typedef enum { MODE_SELECT, MODE_TITLE, MODE_PLAY, MODE_ERROR } Mode;
 typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDINGS, TITLE_GUIDE, TITLE_SYNC,
 	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT,
@@ -444,6 +459,8 @@ int guide_load(void);
 void draw_guide(void);
 void draw_guide_top(void);
 void guide_input(u32 down, u32 repeat);
+void guide_open(void);
+void guide_draw_main(void);
 
 /* images.c */
 unsigned char *read_file(const char *path, size_t *size);
@@ -475,6 +492,8 @@ void draw_auto_indicator(void);
 void draw_textbox(void);
 void draw_choices(void);
 void draw_glossary(void);
+void glossary_open(void);
+void glossary_input(u32 down, u32 repeat);
 void draw_gallery(void);
 const Button *play_button_set(int *count);
 float strip_y(void);
@@ -518,6 +537,9 @@ void draw_backlog_touch(void);
 void backlog_touch_input(u32 down, u32 held);
 void backlog_clay_input(u32 down, u32 held);
 void scroll_backlog(int direction);
+void backlog_open(void);
+void backlog_draw_main(void);
+void backlog_input(u32 down, u32 repeat);
 
 /* ui_options.c */
 void apply_screen_options(void);
@@ -537,6 +559,10 @@ extern float opt_scroll;
 void draw_options_clay(float width, float height, int wide);
 void options_clay_input(u32 down, u32 repeat);
 int option_touch_labels(const char **labels);
+void options_open(void);
+void options_draw_main(void);
+void options_draw_lower(void);
+void options_input(u32 down, u32 repeat);
 
 /* engine_launch.c */
 void engine_save_dir(const char *engine, char *out, size_t size);
@@ -623,6 +649,14 @@ void draw_quick_menu(int cursor);
 void draw_quick_menu_wide(void);
 void quick_menu_input(u32 down, u32 repeat);
 int menu_touch_labels(const char **labels);
+void menu_open(void);
+void menu_draw_main(void);
+void menu_draw_lower(void);
+void menu_input(u32 down, u32 repeat);
+void quit_open(void);
+void quit_draw_main(void);
+void quit_draw_lower(void);
+void quit_input(u32 down, u32 repeat);
 
 /* ui_title.c */
 extern char continue_here_label[64], continue_server_label[64];
@@ -652,12 +686,16 @@ void delete_slot(int slot);
 extern int saves_place;
 void saves_clay_input(u32 down, u32 repeat);
 void confirm_slot(void);
+void saves_open(void);
+void saves_input(u32 down, u32 repeat);
 
 /* ui_endings.c */
 void draw_endings_clay(int wide);
 void draw_endings_list(float x, float width, int touch);
 void draw_endings_top(void);
 void endings_input(u32 down, u32 repeat);
+void endings_open(void);
+void endings_draw_lower(void);
 
 /* sync.c */
 extern int sync_step, sync_cursor, sync_work, sync_wait;
@@ -673,6 +711,7 @@ extern int sync_item_count, sync_differ;
 int sync_configured(void);
 void sync_free_items(void);
 void sync_open(void);
+void sync_close(void);
 unsigned char *read_local(const char *path, size_t *size);
 int write_local(const char *path, const unsigned char *data, size_t size);
 long long save_data_time(const unsigned char *data, size_t size);

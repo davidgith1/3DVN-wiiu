@@ -677,3 +677,84 @@ void confirm_slot(void)
 		refresh_slots();
 	}
 }
+
+/* ---------- Saves as a screen (screens[PANEL_SAVE], [PANEL_LOAD]) ---------- */
+
+void saves_open(void)
+{
+	refresh_slots();
+	panel_cursor = last_slot;
+	saves_place = 1;   /* Saves with Clay: its row second */
+}
+
+void saves_input(u32 down, u32 repeat)
+{
+	if (!ui_two_screens()) {   /* a phone upright, one picture: the Clay layout */
+		saves_clay_input(down, repeat);
+		return;
+	}
+	if (slot_deleting >= 0) {   /* "Delete save N?" waits: A / Delete yes, B / Cancel no */
+		int yes = (down & KEY_A) != 0, no = (down & (KEY_B | KEY_Y)) != 0;
+		if (down & KEY_TOUCH) {
+			touchPosition touch;
+			hidTouchRead(&touch);
+			const char *labels[SAVE_SLOTS];
+			Button buttons[SAVE_SLOTS + 2];
+			int slot_count;
+			int hit = hit_button(buttons, slot_panel_buttons(buttons, labels, &slot_count), &touch);
+			yes = hit == 0;
+			no = hit == 1;
+		}
+		if (yes) delete_slot(slot_deleting);
+		if (yes || no) slot_deleting = -1;
+		return;
+	}
+	if (down & KEY_B) {
+		if (slot_delete_mode) {
+			slot_delete_mode = 0;
+			return;
+		}
+		close_panel();
+		return;
+	}
+	if ((down & KEY_Y) && slots[panel_cursor].used) {
+		slot_deleting = panel_cursor;
+		return;
+	}
+	if (list_extra_chosen(down)) {
+		close_panel();
+		return;
+	}
+	list_nav(&panel_cursor, SAVE_SLOTS, repeat);
+	if (down & KEY_A) {
+		confirm_slot();
+	} else {
+		const char *labels[SAVE_SLOTS];
+		Button buttons[SAVE_SLOTS + 2];
+		int count;
+		int total = slot_panel_buttons(buttons, labels, &count);
+		int rows;
+		touchPosition touch;
+		int tapped = list_touch(down, button_pitch(buttons, count), &rows, &touch);
+		if (rows != 0) {
+			slot_first();
+			scroll_list_window(&slot_top, &panel_cursor, SLOT_VISIBLE, SAVE_SLOTS, rows);
+		}
+		int hit = tapped ? hit_button(buttons, total, &touch) : -1;
+		if (hit >= 0 && hit < count) {
+			panel_cursor = slot_first() + hit;
+			if (!slot_delete_mode) {
+				confirm_slot();
+			} else if (slots[panel_cursor].used) {
+				slot_delete_mode = 0;
+				slot_deleting = panel_cursor;
+			} else {
+				snprintf(notice, sizeof(notice), "Save %d is empty", panel_cursor + 1);
+			}
+		} else if (hit == count) {
+			slot_delete_mode = !slot_delete_mode;
+		} else if (hit == count + 1) {
+			close_panel();
+		}
+	}
+}

@@ -461,3 +461,37 @@ void scroll_backlog(int direction)
 		backlog_view = target;
 	}
 }
+
+/* ---------- the backlog as a screen (screens[PANEL_BACKLOG]) ---------- */
+
+void backlog_open(void)
+{
+	backlog_view = 0;
+}
+
+void backlog_draw_main(void)
+{
+	if (ui_tall()) return;   /* a phone upright: on the page below; the scene above stays as it is */
+	draw_backlog();
+}
+
+void backlog_input(u32 down, u32 repeat)
+{
+	if (repeat & KEY_DUP) {
+		scroll_backlog(1);
+	}
+	if (repeat & KEY_DDOWN) {
+		scroll_backlog(-1);
+	}
+	if (repeat & KEY_DRIGHT) {
+		scroll_backlog(-5);
+	}
+	if (repeat & KEY_DLEFT) {
+		scroll_backlog(5);
+	}
+	if (!ui_two_screens()) backlog_clay_input(down, hidKeysHeld());
+	else backlog_touch_input(down, hidKeysHeld());
+	if (down & (KEY_B | KEY_L)) {
+		close_panel();
+	}
+}

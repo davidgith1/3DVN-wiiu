@@ -457,19 +457,8 @@ static void draw_top(C3D_RenderTarget *target)
 		return;
 	}
 	if (mode == MODE_TITLE) {
-		if (panel == PANEL_LOAD) {
-			draw_slot_list();
-		} else if (panel == PANEL_OPTIONS) {
-			draw_options();
-		} else if (panel == PANEL_ENDINGS) {
-			draw_endings_top();
-		} else if (panel == PANEL_SYNC) {
-			draw_sync_top();
-		} else if (panel == PANEL_GUIDE) {
-			draw_guide_top();
-		} else {
-			draw_title_menu();
-		}
+		if (panel != PANEL_NONE && screens[panel].on_title) screens[panel].draw_main();
+		else draw_title_menu();
 		return;
 	}
 
@@ -490,32 +479,11 @@ static void draw_top(C3D_RenderTarget *target)
 #ifdef __ANDROID__
 	draw_drawer();   /* sideways: the side panel, after a swipe in from the right edge */
 #endif
-	if (reader_active() && (panel == PANEL_MENU || panel == PANEL_QUIT || panel == PANEL_OPTIONS)) {
-		return;   /* Reader: these are the buttons below the scene; the scene stays as it is */
+	if (panel != PANEL_NONE) {
+		if (screens[panel].draw_main) screens[panel].draw_main();
+		return;
 	}
-	if (lower_h() > 240.0f && (panel == PANEL_BACKLOG || panel == PANEL_GUIDE || panel == PANEL_QUIT)) {
-		return;   /* a phone upright: these are on the page below; the scene above stays as it is */
-	}
-	if (panel == PANEL_BACKLOG) {
-		draw_backlog();
-	} else if (panel == PANEL_QUIT) {
-		draw_quit_confirm();
-	} else if (panel == PANEL_SAVE || panel == PANEL_LOAD) {
-		draw_slot_list();
-	} else if (panel == PANEL_MENU) {
-		if (ui_one_picture()) draw_quick_menu_wide();   /* one picture: a panel at the right */
-		else if (!ui_tall()) draw_game_menu();   /* a phone upright: the menu is the sheet below */
-	} else if (panel == PANEL_GLOSSARY) {
-		draw_glossary();
-	} else if (panel == PANEL_OPTIONS) {
-		draw_options();
-	} else if (panel == PANEL_ENDINGS) {
-		draw_endings_top();
-	} else if (panel == PANEL_SYNC) {
-		draw_sync_top();
-	} else if (panel == PANEL_GUIDE) {
-		draw_guide_top();
-	} else if (ui_hidden) {
+	if (ui_hidden) {
 		return;
 	} else if (waiting == PLAY_MENU) {
 		if (!touch_layout_active()) {
@@ -553,6 +521,16 @@ static void draw_top(C3D_RenderTarget *target)
 }
 
 #define PLAY_AUTO_BUTTON 5   /* in play_buttons */
+
+/* The lower screen of a panel that has none of its own: the game, and where the menu is. */
+static void draw_panel_note(void)
+{
+	draw_line(config.title[0] != '\0' ? config.title : game_name, 14, 6, 0.55f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
+	draw_line("Menu is on the top screen", 14, 40, 0.45f, C2D_Color32(150, 170, 165, 255), Z_TEXT, 0.0f);
+	if (notice[0] != '\0') {
+		draw_line(notice, 14, 212, 0.45f, C2D_Color32(255, 200, 120, 255), Z_TEXT, BOTTOM_W - 28);
+	}
+}
 
 static void draw_bottom(C3D_RenderTarget *target)
 {
@@ -602,47 +580,12 @@ static void draw_bottom(C3D_RenderTarget *target)
 			14, 224, 0.4f, dim, Z_TEXT, 0.0f);
 		return;
 	}
-	if (panel == PANEL_ENDINGS && (mode == MODE_TITLE || mode == MODE_PLAY)) {
-		if (ui_tall()) draw_endings_clay(0);   /* a phone upright: the Clay checklist */
-		else draw_endings_list(0.0f, BOTTOM_W, 1);
-		return;
-	}
-	if (panel == PANEL_SYNC && (mode == MODE_TITLE || mode == MODE_PLAY)) {
-		draw_sync_bottom();
-		return;
-	}
-	if (panel == PANEL_GUIDE && (mode == MODE_TITLE || mode == MODE_PLAY)) {
-		draw_guide();
-		return;
-	}
-	if (panel == PANEL_OPTIONS && (mode == MODE_TITLE || mode == MODE_PLAY) && ui_tall()) {
-		draw_options_clay(BOTTOM_W, lower_h(), 0);
-		return;
-	}
-	if (panel == PANEL_OPTIONS && (mode == MODE_TITLE || mode == MODE_PLAY)) {
-		const char *labels[OPTION_ROWS];
-		int count = option_touch_labels(labels);
-		/* The header doubles as the place for "Options saved" etc., so nothing overlaps the rows. */
-		draw_touch_list(notice[0] != '\0' ? notice : HINT("Options  (tap to change)"), labels, count,
-			panel_cursor - option_first(), "Back");
-		draw_touch_scrollbar(option_first(), OPTION_VISIBLE, option_rows());
-		return;
-	}
-	if (panel == PANEL_QUIT && mode == MODE_PLAY) {
-		const char *labels[4];
-		int actions[4];
-		int count = quit_choices(labels, actions);
-		if (ui_tall()) {   /* a phone upright: the card, as on one picture */
-			labels[count] = "No, keep playing";
-			clay_choice_card(1, "Quit?", "Unsaved progress will be lost.", labels, count + 1,
-				list_extra_focus ? count : panel_cursor, NULL, NULL);
-			return;
-		}
-		draw_touch_list("Quit? Unsaved progress is lost.", labels, count, panel_cursor, "No, keep playing");
-		return;
-	}
-	if (mode == MODE_TITLE && panel == PANEL_LOAD) {
-		draw_slot_panel();
+	/* a panel's own lower screen (the title menu's panels; while playing, the ones not over
+	   the reading screen) */
+	const Screen *screen = &screens[panel];
+	if (panel != PANEL_NONE && (mode == MODE_TITLE ? screen->on_title : !screen->lower_over_play)) {
+		if (screen->draw_lower) screen->draw_lower();
+		else draw_panel_note();
 		return;
 	}
 	if (mode == MODE_TITLE && panel == PANEL_NONE) {
@@ -683,31 +626,9 @@ static void draw_bottom(C3D_RenderTarget *target)
 		return;
 	}
 
-	if (panel == PANEL_MENU && ui_tall()) {
-		draw_quick_menu(menu_cursor_item);
-		return;
-	}
-	if (panel == PANEL_MENU) {
-		const char *labels[LABEL_COUNT];
-		int count = menu_touch_labels(labels);
-		draw_touch_list(config.menu_title[0] != '\0' ? config.menu_title : "Menu", labels, count,
-			menu_cursor_item, "Close");
-		return;
-	}
-	if (panel == PANEL_BACKLOG) {
-		draw_backlog_touch();
-		return;
-	}
-	if (panel == PANEL_SAVE || panel == PANEL_LOAD) {
-		draw_slot_panel();
-		return;
-	}
 	if (panel != PANEL_NONE) {
-		draw_line(config.title[0] != '\0' ? config.title : game_name, 14, 6, 0.55f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
-		draw_line("Menu is on the top screen", 14, 40, 0.45f, dim, Z_TEXT, 0.0f);
-		if (notice[0] != '\0') {
-			draw_line(notice, 14, 212, 0.45f, C2D_Color32(255, 200, 120, 255), Z_TEXT, BOTTOM_W - 28);
-		}
+		if (screen->draw_lower) screen->draw_lower();
+		else draw_panel_note();
 		return;
 	}
 
@@ -840,67 +761,18 @@ void open_panel(Panel which)
 	panel_return = panel == PANEL_MENU ? PANEL_MENU : PANEL_NONE;
 	panel = which;
 	ui_hidden = 0;
-	if (which == PANEL_MENU) {
-		quick_focus = 2;   /* the quick menu: its first tile */
-		menu_count = 0;
-		static const int order[] = {LABEL_SAVE, LABEL_LOAD, LABEL_BACKLOG, LABEL_GLOSSARY,
-			LABEL_ENDINGS, LABEL_GUIDE, LABEL_SYNC, LABEL_OPTIONS, LABEL_QUIT};
-		for (int i = 0; i < LABEL_COUNT; ++i) {
-			int item = order[i];
-			if ((item == LABEL_GLOSSARY && glossary.count == 0) || (item == LABEL_ENDINGS && ending_count == 0)
-				|| (item == LABEL_GUIDE && guide_file[0] == '\0')) {
-				continue;
-			}
-			menu_items[menu_count++] = item;
-		}
-		menu_cursor_item = 0;
-	} else if (which == PANEL_BACKLOG) {
-		backlog_view = 0;
-	} else if (which == PANEL_QUIT) {
-#ifdef __PSP__
-		if (mode == MODE_PLAY && psp_ask_quit()) return;
-#endif
-		panel_cursor = 0;
-	} else if (which == PANEL_ENDINGS) {
-		ending_top = 0;
-	} else if (which == PANEL_SYNC) {
-		sync_open();
-	} else if (which == PANEL_GUIDE) {
-		guide_drag = 0;
-		if (!guide_load()) {
-			panel = panel_return;
-			panel_return = PANEL_NONE;
-		}
-	} else if (which == PANEL_SAVE || which == PANEL_LOAD) {
-		refresh_slots();
-		panel_cursor = last_slot;
-		saves_place = 1;   /* Saves with Clay: its row second */
-	} else if (which == PANEL_GLOSSARY) {
-		panel_cursor = 0;
-		gloss_visible_count = glossary_visible_indices(&glossary, &state, gloss_indices);
-		gloss_layout_for = -1;
-		gloss_detail = 0;
-		gloss_scroll = 0;
-	} else if (which == PANEL_OPTIONS) {
-		panel_cursor = 0;
-		opt_focus = 0;
-		opt_scroll = 0.0f;
-	}
+	if (screens[which].open) screens[which].open();
 }
 
 /* Goes back to the menu if the panel was opened from it, otherwise back to the game. */
 void close_panel(void)
 {
-	int play = panel == PANEL_SYNC && esync_then_play;   /* the sync before Play (an engine) is over */
+	Panel closing = panel;
 	slot_delete_mode = 0;
 	slot_deleting = -1;
 	panel = panel_return;
 	panel_return = PANEL_NONE;
-	if (play) {
-		esync_then_play = 0;
-		if (sync_step == SYNC_DONE) snprintf(notice, sizeof(notice), "%.90s", sync_message);
-		esync_launch();
-	}
+	if (screens[closing].close) screens[closing].close();
 }
 
 void choose_menu_item(int index)
@@ -918,259 +790,24 @@ void choose_menu_item(int index)
 	}
 }
 
+/* The panels: what each is, as screens[] lists (one entry per Panel). */
+const Screen screens[] = {
+	/*                 open           draw_main          draw_lower         input           close       on_title, lower_over_play */
+	[PANEL_MENU] =     {menu_open,     menu_draw_main,    menu_draw_lower,   menu_input,     NULL,       0, 1},
+	[PANEL_BACKLOG] =  {backlog_open,  backlog_draw_main, draw_backlog_touch, backlog_input, NULL,       0, 1},
+	[PANEL_SAVE] =     {saves_open,    draw_slot_list,    draw_slot_panel,   saves_input,    NULL,       0, 1},
+	[PANEL_LOAD] =     {saves_open,    draw_slot_list,    draw_slot_panel,   saves_input,    NULL,       1, 1},
+	[PANEL_GLOSSARY] = {glossary_open, draw_glossary,     NULL,              glossary_input, NULL,       0, 1},
+	[PANEL_QUIT] =     {quit_open,     quit_draw_main,    quit_draw_lower,   quit_input,     NULL,       0, 0},
+	[PANEL_OPTIONS] =  {options_open,  options_draw_main, options_draw_lower, options_input, NULL,       1, 0},
+	[PANEL_ENDINGS] =  {endings_open,  draw_endings_top,  endings_draw_lower, endings_input, NULL,       1, 0},
+	[PANEL_GUIDE] =    {guide_open,    guide_draw_main,   draw_guide,        guide_input,    NULL,       1, 0},
+	[PANEL_SYNC] =     {sync_open,     draw_sync_top,     draw_sync_bottom,  sync_input,     sync_close, 1, 0},
+};
+
 static void handle_panel_input(u32 down, u32 repeat)
 {
-	switch (panel) {
-	case PANEL_MENU: {
-		if (!ui_two_screens()) {
-			quick_menu_input(down, repeat);
-			break;
-		}
-		if (list_extra_chosen(down)) {
-			close_panel();
-			break;
-		}
-		list_nav_grid(&menu_cursor_item, menu_count, repeat);
-		if (down & KEY_A) {
-			choose_menu_item(menu_cursor_item);
-		} else if (down & (KEY_B | KEY_X)) {
-			close_panel();
-		} else if (down & KEY_TOUCH) {
-			touchPosition touch;
-			hidTouchRead(&touch);
-			const char *labels[LABEL_COUNT];
-			Button buttons[LABEL_COUNT + 2];
-			int count = menu_touch_labels(labels);
-			int hit = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Close"), &touch);
-			if (hit >= 0 && hit < count) {
-				menu_cursor_item = hit;
-				choose_menu_item(hit);
-			} else if (hit == count) {
-				close_panel();
-			}
-		}
-		break;
-	}
-	case PANEL_ENDINGS:
-		endings_input(down, repeat);
-		break;
-	case PANEL_SYNC:
-		sync_input(down, repeat);
-		break;
-	case PANEL_GUIDE:
-		guide_input(down, repeat);
-		break;
-	case PANEL_GLOSSARY: {
-		if (down & (KEY_B | KEY_X)) {
-			if (gloss_detail) {
-				gloss_detail = 0;
-			} else {
-				close_panel();
-			}
-			break;
-		}
-		if (gloss_detail) {
-			if ((repeat & KEY_DUP) && gloss_scroll > 0) {
-				--gloss_scroll;
-			}
-			if ((repeat & KEY_DDOWN) && gloss_scroll + GLOSSARY_VISIBLE_LINES < gloss_line_count) {
-				++gloss_scroll;
-			}
-			break;
-		}
-		if (gloss_visible_count == 0) {
-			break;
-		}
-		if (repeat & KEY_DDOWN) {
-			panel_cursor = (panel_cursor + 1) % gloss_visible_count;
-		}
-		if (repeat & KEY_DUP) {
-			panel_cursor = (panel_cursor + gloss_visible_count - 1) % gloss_visible_count;
-		}
-		if (down & KEY_A) {
-			gloss_detail = 1;
-			gloss_scroll = 0;
-		}
-		break;
-	}
-	case PANEL_OPTIONS: {
-		if (!ui_two_screens()) {
-			options_clay_input(down, repeat);
-			break;
-		}
-		if (down & (KEY_B | KEY_X)) {
-			close_panel();
-			break;
-		}
-		if (list_extra_chosen(down)) {
-			close_panel();
-			break;
-		}
-		list_nav(&panel_cursor, option_rows(), repeat);
-		int is_volume = volume_field(&display_options, option_id(panel_cursor)) != NULL;
-		u32 sideways = is_volume ? repeat : down;   /* hold Left/Right to slide a volume */
-		if (list_extra_focus) {
-			sideways &= ~(u32)(KEY_DLEFT | KEY_DRIGHT);   /* on the Back button */
-		}
-		if (down & KEY_A) {
-			toggle_display_option(1);
-		} else if (sideways & KEY_DRIGHT) {
-			toggle_display_option_ex(1, !is_volume);
-		} else if (sideways & KEY_DLEFT) {
-			toggle_display_option_ex(-1, !is_volume);
-		} else {
-			const char *labels[OPTION_ROWS];
-			Button buttons[OPTION_ROWS + 1];
-			int count = option_touch_labels(labels);
-			if (ui_tall()) touch_list_top = 80.0f;   /* below a heading */
-			int total = touch_list_buttons(buttons, labels, count, "Back");
-			touch_list_top = 34.0f;
-			int rows;
-			touchPosition touch;
-			int tapped = list_touch(down, button_pitch(buttons, count), &rows, &touch);
-			if (rows != 0) {
-				option_first();
-				scroll_list_window(&option_top, &panel_cursor, OPTION_VISIBLE, option_rows(), rows);
-			}
-			int hit = tapped ? hit_button(buttons, total, &touch) : -1;
-			if (hit >= 0 && hit < count) {
-				panel_cursor = option_first() + hit;
-				if (volume_field(&display_options, option_id(panel_cursor)) != NULL) {
-					/* left half turns down, right half turns up */
-					toggle_display_option_ex(touch.px < buttons[hit].x + buttons[hit].w / 2.0f ? -1 : 1, 0);
-				} else {
-					toggle_display_option(1);
-				}
-			} else if (hit == count) {
-				close_panel();
-			}
-		}
-		break;
-	}
-	case PANEL_BACKLOG: {
-		if (repeat & KEY_DUP) {
-			scroll_backlog(1);
-		}
-		if (repeat & KEY_DDOWN) {
-			scroll_backlog(-1);
-		}
-		if (repeat & KEY_DRIGHT) {
-			scroll_backlog(-5);
-		}
-		if (repeat & KEY_DLEFT) {
-			scroll_backlog(5);
-		}
-		if (!ui_two_screens()) backlog_clay_input(down, hidKeysHeld());
-		else backlog_touch_input(down, hidKeysHeld());
-		if (down & (KEY_B | KEY_L)) {
-			close_panel();
-		}
-		break;
-	}
-	case PANEL_SAVE:
-	case PANEL_LOAD: {
-		if (!ui_two_screens()) {   /* a phone upright, one picture: the Clay layout */
-			saves_clay_input(down, repeat);
-			break;
-		}
-		if (slot_deleting >= 0) {   /* "Delete save N?" waits: A / Delete yes, B / Cancel no */
-			int yes = (down & KEY_A) != 0, no = (down & (KEY_B | KEY_Y)) != 0;
-			if (down & KEY_TOUCH) {
-				touchPosition touch;
-				hidTouchRead(&touch);
-				const char *labels[SAVE_SLOTS];
-				Button buttons[SAVE_SLOTS + 2];
-				int slot_count;
-				int hit = hit_button(buttons, slot_panel_buttons(buttons, labels, &slot_count), &touch);
-				yes = hit == 0;
-				no = hit == 1;
-			}
-			if (yes) delete_slot(slot_deleting);
-			if (yes || no) slot_deleting = -1;
-			break;
-		}
-		if (down & KEY_B) {
-			if (slot_delete_mode) {
-				slot_delete_mode = 0;
-				break;
-			}
-			close_panel();
-			break;
-		}
-		if ((down & KEY_Y) && slots[panel_cursor].used) {
-			slot_deleting = panel_cursor;
-			break;
-		}
-		if (list_extra_chosen(down)) {
-			close_panel();
-			break;
-		}
-		list_nav(&panel_cursor, SAVE_SLOTS, repeat);
-		if (down & KEY_A) {
-			confirm_slot();
-		} else {
-			const char *labels[SAVE_SLOTS];
-			Button buttons[SAVE_SLOTS + 2];
-			int count;
-			int total = slot_panel_buttons(buttons, labels, &count);
-			int rows;
-			touchPosition touch;
-			int tapped = list_touch(down, button_pitch(buttons, count), &rows, &touch);
-			if (rows != 0) {
-				slot_first();
-				scroll_list_window(&slot_top, &panel_cursor, SLOT_VISIBLE, SAVE_SLOTS, rows);
-			}
-			int hit = tapped ? hit_button(buttons, total, &touch) : -1;
-			if (hit >= 0 && hit < count) {
-				panel_cursor = slot_first() + hit;
-				if (!slot_delete_mode) {
-					confirm_slot();
-				} else if (slots[panel_cursor].used) {
-					slot_delete_mode = 0;
-					slot_deleting = panel_cursor;
-				} else {
-					snprintf(notice, sizeof(notice), "Save %d is empty", panel_cursor + 1);
-				}
-			} else if (hit == count) {
-				slot_delete_mode = !slot_delete_mode;
-			} else if (hit == count + 1) {
-				close_panel();
-			}
-		}
-		break;
-	}
-	case PANEL_QUIT: {
-		const char *labels[4];
-		int actions[4];
-		int count = quit_choices(labels, actions);
-		if (panel_cursor < 0 || panel_cursor >= count) panel_cursor = 0;
-		if (list_extra_chosen(down)) {
-			close_panel();   /* No, keep playing */
-			break;
-		}
-		list_nav(&panel_cursor, count, repeat);
-		if (down & KEY_A) {
-			choose_quit(actions[panel_cursor]);
-		} else if (down & KEY_B) {
-			close_panel();
-		} else if (down & KEY_TOUCH) {
-			touchPosition touch;
-			hidTouchRead(&touch);
-			Button buttons[6];
-			int hit = ui_tall() ? choice_hit(&touch)   /* the card (a phone upright) */
-				: hit_button(buttons, touch_list_buttons(buttons, labels, count, "No, keep playing"), &touch);
-			if (hit >= 0 && hit < count) {
-				panel_cursor = hit;
-				choose_quit(actions[hit]);
-			} else if (hit == count) {
-				close_panel();
-			}
-		}
-		break;
-	}
-	case PANEL_NONE:
-		break;
-	}
+	if (screens[panel].input) screens[panel].input(down, repeat);
 }
 
 /* ---------- main ---------- */

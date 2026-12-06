@@ -467,3 +467,134 @@ int menu_touch_labels(const char **labels)
 	for (int index = 0; index < menu_count; ++index) labels[index] = config.labels[menu_items[index]];
 	return menu_count;
 }
+
+/* ---------- the menu as a screen (screens[PANEL_MENU]) ---------- */
+
+void menu_open(void)
+{
+	quick_focus = 2;   /* the quick menu: its first tile */
+	menu_count = 0;
+	static const int order[] = {LABEL_SAVE, LABEL_LOAD, LABEL_BACKLOG, LABEL_GLOSSARY,
+		LABEL_ENDINGS, LABEL_GUIDE, LABEL_SYNC, LABEL_OPTIONS, LABEL_QUIT};
+	for (int i = 0; i < LABEL_COUNT; ++i) {
+		int item = order[i];
+		if ((item == LABEL_GLOSSARY && glossary.count == 0) || (item == LABEL_ENDINGS && ending_count == 0)
+			|| (item == LABEL_GUIDE && guide_file[0] == '\0')) {
+			continue;
+		}
+		menu_items[menu_count++] = item;
+	}
+	menu_cursor_item = 0;
+}
+
+void menu_draw_main(void)
+{
+	if (reader_active()) return;   /* Reader: the menu is the buttons below the scene; the scene stays */
+	if (ui_one_picture()) draw_quick_menu_wide();   /* one picture: a panel at the right */
+	else if (!ui_tall()) draw_game_menu();   /* a phone upright: the menu is the sheet below */
+}
+
+void menu_draw_lower(void)
+{
+	if (ui_tall()) {
+		draw_quick_menu(menu_cursor_item);
+		return;
+	}
+	const char *labels[LABEL_COUNT];
+	int count = menu_touch_labels(labels);
+	draw_touch_list(config.menu_title[0] != '\0' ? config.menu_title : "Menu", labels, count,
+		menu_cursor_item, "Close");
+}
+
+void menu_input(u32 down, u32 repeat)
+{
+	if (!ui_two_screens()) {
+		quick_menu_input(down, repeat);
+		return;
+	}
+	if (list_extra_chosen(down)) {
+		close_panel();
+		return;
+	}
+	list_nav_grid(&menu_cursor_item, menu_count, repeat);
+	if (down & KEY_A) {
+		choose_menu_item(menu_cursor_item);
+	} else if (down & (KEY_B | KEY_X)) {
+		close_panel();
+	} else if (down & KEY_TOUCH) {
+		touchPosition touch;
+		hidTouchRead(&touch);
+		const char *labels[LABEL_COUNT];
+		Button buttons[LABEL_COUNT + 2];
+		int count = menu_touch_labels(labels);
+		int hit = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Close"), &touch);
+		if (hit >= 0 && hit < count) {
+			menu_cursor_item = hit;
+			choose_menu_item(hit);
+		} else if (hit == count) {
+			close_panel();
+		}
+	}
+}
+
+/* ---------- the quit question as a screen (screens[PANEL_QUIT]) ---------- */
+
+void quit_open(void)
+{
+#ifdef __PSP__
+	if (mode == MODE_PLAY && psp_ask_quit()) return;
+#endif
+	panel_cursor = 0;
+}
+
+void quit_draw_main(void)
+{
+	/* Reader: the question is below the scene; a phone upright: on the page below. The scene
+	   above stays as it is. */
+	if (reader_active() || ui_tall()) return;
+	draw_quit_confirm();
+}
+
+void quit_draw_lower(void)
+{
+	const char *labels[4];
+	int actions[4];
+	int count = quit_choices(labels, actions);
+	if (ui_tall()) {   /* a phone upright: the card, as on one picture */
+		labels[count] = "No, keep playing";
+		clay_choice_card(1, "Quit?", "Unsaved progress will be lost.", labels, count + 1,
+			list_extra_focus ? count : panel_cursor, NULL, NULL);
+		return;
+	}
+	draw_touch_list("Quit? Unsaved progress is lost.", labels, count, panel_cursor, "No, keep playing");
+}
+
+void quit_input(u32 down, u32 repeat)
+{
+	const char *labels[4];
+	int actions[4];
+	int count = quit_choices(labels, actions);
+	if (panel_cursor < 0 || panel_cursor >= count) panel_cursor = 0;
+	if (list_extra_chosen(down)) {
+		close_panel();   /* No, keep playing */
+		return;
+	}
+	list_nav(&panel_cursor, count, repeat);
+	if (down & KEY_A) {
+		choose_quit(actions[panel_cursor]);
+	} else if (down & KEY_B) {
+		close_panel();
+	} else if (down & KEY_TOUCH) {
+		touchPosition touch;
+		hidTouchRead(&touch);
+		Button buttons[6];
+		int hit = ui_tall() ? choice_hit(&touch)   /* the card (a phone upright) */
+			: hit_button(buttons, touch_list_buttons(buttons, labels, count, "No, keep playing"), &touch);
+		if (hit >= 0 && hit < count) {
+			panel_cursor = hit;
+			choose_quit(actions[hit]);
+		} else if (hit == count) {
+			close_panel();
+		}
+	}
+}

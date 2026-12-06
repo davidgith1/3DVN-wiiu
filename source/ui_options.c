@@ -616,3 +616,88 @@ int option_touch_labels(const char **labels)
 	}
 	return OPTION_VISIBLE;
 }
+
+/* ---------- Options as a screen (screens[PANEL_OPTIONS]) ---------- */
+
+void options_open(void)
+{
+	panel_cursor = 0;
+	opt_focus = 0;
+	opt_scroll = 0.0f;
+}
+
+void options_draw_main(void)
+{
+	/* Reader, while playing: Options are below the scene; the scene stays as it is */
+	if (mode == MODE_PLAY && reader_active()) return;
+	draw_options();
+}
+
+void options_draw_lower(void)
+{
+	if (ui_tall()) {
+		draw_options_clay(BOTTOM_W, lower_h(), 0);
+		return;
+	}
+	const char *labels[OPTION_ROWS];
+	int count = option_touch_labels(labels);
+	/* The header doubles as the place for "Options saved" etc., so nothing overlaps the rows. */
+	draw_touch_list(notice[0] != '\0' ? notice : HINT("Options  (tap to change)"), labels, count,
+		panel_cursor - option_first(), "Back");
+	draw_touch_scrollbar(option_first(), OPTION_VISIBLE, option_rows());
+}
+
+void options_input(u32 down, u32 repeat)
+{
+	if (!ui_two_screens()) {
+		options_clay_input(down, repeat);
+		return;
+	}
+	if (down & (KEY_B | KEY_X)) {
+		close_panel();
+		return;
+	}
+	if (list_extra_chosen(down)) {
+		close_panel();
+		return;
+	}
+	list_nav(&panel_cursor, option_rows(), repeat);
+	int is_volume = volume_field(&display_options, option_id(panel_cursor)) != NULL;
+	u32 sideways = is_volume ? repeat : down;   /* hold Left/Right to slide a volume */
+	if (list_extra_focus) {
+		sideways &= ~(u32)(KEY_DLEFT | KEY_DRIGHT);   /* on the Back button */
+	}
+	if (down & KEY_A) {
+		toggle_display_option(1);
+	} else if (sideways & KEY_DRIGHT) {
+		toggle_display_option_ex(1, !is_volume);
+	} else if (sideways & KEY_DLEFT) {
+		toggle_display_option_ex(-1, !is_volume);
+	} else {
+		const char *labels[OPTION_ROWS];
+		Button buttons[OPTION_ROWS + 1];
+		int count = option_touch_labels(labels);
+		if (ui_tall()) touch_list_top = 80.0f;   /* below a heading */
+		int total = touch_list_buttons(buttons, labels, count, "Back");
+		touch_list_top = 34.0f;
+		int rows;
+		touchPosition touch;
+		int tapped = list_touch(down, button_pitch(buttons, count), &rows, &touch);
+		if (rows != 0) {
+			option_first();
+			scroll_list_window(&option_top, &panel_cursor, OPTION_VISIBLE, option_rows(), rows);
+		}
+		int hit = tapped ? hit_button(buttons, total, &touch) : -1;
+		if (hit >= 0 && hit < count) {
+			panel_cursor = option_first() + hit;
+			if (volume_field(&display_options, option_id(panel_cursor)) != NULL) {
+				/* left half turns down, right half turns up */
+				toggle_display_option_ex(touch.px < buttons[hit].x + buttons[hit].w / 2.0f ? -1 : 1, 0);
+			} else {
+				toggle_display_option(1);
+			}
+		} else if (hit == count) {
+			close_panel();
+		}
+	}
+}

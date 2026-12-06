@@ -331,6 +331,24 @@ void draw_guide_top(void)
 	draw_line(HINT("Guide open on the touch screen"), SCENE_X + 8, 1, 0.42f, theme_accent(), Z_HEADER_TEXT, 0.0f);
 }
 
+/* ---------- the guide as a screen (screens[PANEL_GUIDE]) ---------- */
+
+void guide_open(void)
+{
+	guide_drag = 0;
+	if (!guide_load()) {
+		panel = panel_return;
+		panel_return = PANEL_NONE;
+	}
+}
+
+void guide_draw_main(void)
+{
+	/* a phone upright, while playing: the guide is on the page below; the scene stays as it is */
+	if (mode == MODE_PLAY && ui_tall()) return;
+	draw_guide_top();
+}
+
 static void close_guide(void)
 {
 	guide_save_position();

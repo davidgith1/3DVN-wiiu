@@ -152,6 +152,19 @@ void draw_endings_top(void)
 	draw_endings_list(SCENE_X + 30.0f, 340.0f, 0);
 }
 
+/* ---------- Endings as a screen (screens[PANEL_ENDINGS]) ---------- */
+
+void endings_open(void)
+{
+	ending_top = 0;
+}
+
+void endings_draw_lower(void)
+{
+	if (ui_tall()) draw_endings_clay(0);   /* a phone upright: the Clay checklist */
+	else draw_endings_list(0.0f, BOTTOM_W, 1);
+}
+
 static int ending_drag;
 static float ending_drag_y;
 

@@ -2223,6 +2223,7 @@ int vn_single_screen(void)
    tap on a keyboard or remote, or a key sent by adb) is otherwise missed, as the keyboard's
    state is read once a frame. As the mapping in the key reading below (Esc aside). */
 static u32 key_taps;
+static int input_seen;   /* an input event since the last frame (a quick tap is over by then) */
 static u32 key_of_scancode(SDL_Scancode code)
 {
 	switch (code) {
@@ -2249,7 +2250,7 @@ int vn_mouse_top(float *x, float *y, int *moved, int *clicked)
 	*moved = mouse_moved;
 	*clicked = mouse_clicked;
 	mouse_moved = mouse_clicked = 0;
-	if (!desktop || overlay_visible != 3) return 0;
+	if (!desktop || (overlay_visible != 3 && overlay_visible != 2)) return 0;   /* a menu or the guide on the main screen */
 	int ww, wh, ow, oh;   /* window pixels to drawing pixels (they differ on high-DPI screens) */
 	SDL_GetWindowSize(outputs[0].window, &ww, &wh);
 	SDL_GetRendererOutputSize(outputs[0].renderer, &ow, &oh);
@@ -2423,6 +2424,9 @@ bool aptMainLoop(void)
 	while (SDL_PollEvent(&e)) {
 		if (e.type == SDL_QUIT) running = 0;
 		if (e.type == SDL_KEYDOWN && !e.key.repeat) key_taps |= key_of_scancode(e.key.keysym.scancode);
+		if (e.type == SDL_KEYDOWN || e.type == SDL_FINGERDOWN || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEWHEEL
+			|| e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERAXISMOTION || e.type == SDL_JOYBUTTONDOWN)
+			input_seen = 1;   /* the screen stays awake (screen_awake_update) */
 		if (e.type == SDL_RENDER_TARGETS_RESET || e.type == SDL_RENDER_DEVICE_RESET) ++sharp_generation;
 		/* Wii U HOME (and phones): the app goes to the background */
 		if (e.type == SDL_APP_WILLENTERBACKGROUND && vn_background_hook != NULL) vn_background_hook();
@@ -2566,7 +2570,8 @@ static void screen_awake_update(u32 keys)
 	static Uint64 last_input;
 	static int kept_on = -1;
 	Uint64 now = SDL_GetTicks64();
-	if (keys != 0 || last_input == 0) last_input = now;
+	if (keys != 0 || input_seen || last_input == 0) last_input = now;
+	input_seen = 0;
 	int want = keep_awake_busy || now - last_input < AWAKE_AFTER_INPUT_MS;
 	if (want != kept_on) {
 		if (want) SDL_DisableScreenSaver();

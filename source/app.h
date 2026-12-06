@@ -141,6 +141,13 @@ typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDIN
 #else
 #define HINT(text) (text)
 #endif
+#define MAX_ENDINGS 40
+#define ENDING_VARS 6
+typedef struct {
+	char name[64];
+	char vars[ENDING_VARS][GS_NAME_LEN];
+	int var_count;
+} Ending;
 
 #define RESUME_SLOT (-1)   /* <game>_resume.3vsav: where the player left off */
 
@@ -221,7 +228,11 @@ const char *psp_hint(const char *text);
 void playtime_save(void);
 void status_text(char *out, size_t size);
 void clock_battery_text(char *out, size_t size);
+extern Ending endings[MAX_ENDINGS];
+extern int ending_count, ending_top;
+int ending_seen(const Ending *ending);
 float lower_h(void);
+int ui_two_screens(void);
 int ui_tall(void);
 int ui_one_picture(void);
 void read_save(void);
@@ -415,5 +426,11 @@ void delete_slot(int slot);
 extern int saves_place;
 void saves_clay_input(u32 down, u32 repeat);
 void confirm_slot(void);
+
+/* ui_endings.c */
+void draw_endings_clay(int wide);
+void draw_endings_list(float x, float width, int touch);
+void draw_endings_top(void);
+void endings_input(u32 down, u32 repeat);
 
 #endif

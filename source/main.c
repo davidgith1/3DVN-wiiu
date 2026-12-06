@@ -812,8 +812,8 @@ static float lower_h(void)
 	return 240.0f;
 #endif
 }
-#define GUIDE_TOP 22.0f
-#define GUIDE_BOTTOM (guide_on_main ? 206.0f : lower_h() - 34.0f)
+#define GUIDE_TOP (guide_on_main ? 30.0f : 48.0f)   /* below the heading */
+#define GUIDE_BOTTOM (guide_on_main ? TOP_H - 28.0f : lower_h() - 56.0f)   /* above the hint and Back */
 #define GUIDE_LINE_H (LINE_UNITS_MAIN * GUIDE_SCALE)
 #define LINE_UNITS_MAIN 30.0f
 
@@ -3732,7 +3732,7 @@ static void round_rect(float x, float y, float w, float h, float r, u32 color, f
 		return;
 	}
 	/* opaque: overlapping a little hides seams; see-through: an overlap would show darker */
-	float overlap = (color >> 24) == 0xFF ? 0.5f : 0.0f;
+	float overlap = (color >> 24) == 0xFF ? 1.0f : 0.0f;
 	rect(x + r - overlap, y, w - 2.0f * r + 2.0f * overlap, h, color, z);
 	if (h > 2.0f * r) {
 		rect(x, y + r - overlap, r, h - 2.0f * r + 2.0f * overlap, color, z);
@@ -7830,6 +7830,70 @@ static void draw_endings_clay(int wide)
 	if (wide) hot_add(endings_back_box.x, endings_back_box.y, endings_back_box.width, endings_back_box.height, &endings_pick, 1);
 }
 
+/* The guide laid out with Clay: the heading with how far you have read, and at the bottom a
+   hint and Back; between them the text on a card. The text itself is drawn line by line
+   (thousands of lines, wrapped once when loaded), only the lines in view. */
+static Clay_BoundingBox guide_back_box;
+static int guide_pick = -1;   /* the mouse over Back (on the main screen) */
+
+static void draw_guide_clay(void)
+{
+	const int wide = guide_on_main;
+	const float W = guide_width, H = wide ? TOP_H : lower_h(), top = GUIDE_TOP, bottom = GUIDE_BOTTOM;
+	const float dz = wide ? Z_OVERLAY - Z_BOX : 0.0f;   /* on the main screen: above the scene */
+	const float line_h = GUIDE_LINE_H;
+	rect(0, 0, W, H, LIB_BG, Z_TEXT - 0.05f + dz);
+	round_rect(8.0f, top, W - 16.0f, bottom - top, UI_RADIUS, LIB_CARD, Z_TEXT - 0.04f + dz);
+	int first = (int)(guide_scroll / line_h);
+	float y = top + 4.0f - (guide_scroll - (float)first * line_h);
+	for (int index = first; index < guide_lines && y < bottom; ++index, y += line_h) {
+		int length = guide_ends[index] - guide_starts[index];
+		if (length <= 0) continue;
+		char line[512];
+		if (length >= (int)sizeof(line)) length = (int)sizeof(line) - 1;
+		memcpy(line, guide_text + guide_starts[index], (size_t)length);
+		line[length] = '\0';
+		draw_line(line, 16, y, GUIDE_SCALE, LIB_TEXT, Z_TEXT + dz, 0.0f);
+	}
+	float max = guide_max_scroll(), track = bottom - top - 12.0f, total = (float)guide_lines * line_h;
+	if (total > bottom - top) {   /* where you are: a thin bar inside the card */
+		float thumb = fmaxf(14.0f, track * (bottom - top) / total);
+		float at = top + 6.0f + (track - thumb) * (max > 0.0f ? guide_scroll / max : 0.0f);
+		round_rect(W - 15.0f, at, 3.0f, thumb, 1.5f, UI_TRACK, Z_TEXT + 0.01f + dz);
+	}
+	static char where[24];
+	snprintf(where, sizeof(where), "%d%% read", max > 0.0f ? (int)(guide_scroll * 100.0f / max + 0.5f) : 100);
+	const char *hint = wide ? "Up / Down or the wheel scroll   Left / Right a page" : "Drag to scroll";
+	clay_setup(W, H);
+	if (!clay_ready) return;
+	const Clay_Color bg = CC(LIB_BG), fg = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
+	Clay_BeginLayout();
+	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(top - 4.0f)}, .padding = {LIB_PAD, LIB_PAD, 0, 0},
+			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
+			CLAY_TEXT(clay_str(config.labels[LABEL_GUIDE]), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = wide ? 16 : 22, .fontId = 1}));
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+			CLAY_TEXT(clay_str(where), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+		}
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(H - bottom - 4.0f)}, .padding = {LIB_PAD, LIB_PAD, 0, 0},
+			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
+			CLAY_TEXT(clay_str(hint), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+			CLAY({.id = CLAY_ID("gback"), .layout = {.sizing = {CLAY_SIZING_FIXED(wide ? 70 : 96), CLAY_SIZING_FIXED(wide ? 18 : 36)},
+				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+				.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 9 : 18)}) {
+				CLAY_TEXT(CLAY_STRING("Back"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = wide ? 11 : 15}));
+			}
+		}
+	}
+	Clay_RenderCommandArray chrome = Clay_EndLayout();
+	clay_draw(chrome, Z_TEXT + 0.02f + dz, Z_TEXT + 0.04f + dz);
+	Clay_ElementData back = Clay_GetElementData(CLAY_ID("gback"));
+	guide_back_box = back.found ? back.boundingBox : (Clay_BoundingBox){0};
+	if (wide) hot_add(guide_back_box.x, guide_back_box.y, guide_back_box.width, guide_back_box.height, &guide_pick, 1);
+}
+
 /* ---------- the backlog, laid out with Clay ----------
    One description for a phone held upright (the lower page) and one picture (TV, the PC's
    window: the main screen): an open list, the newest line at the bottom on a card of its
@@ -8420,8 +8484,14 @@ static void draw_endings_top(void)
 	draw_endings_list(SCENE_X + 30.0f, 340.0f, 0);
 }
 
+static void draw_guide_clay(void);
+
 static void draw_guide(void)
 {
+	if (options_clay_active() || guide_on_main) {   /* a phone upright, one picture: the Clay layout */
+		draw_guide_clay();
+		return;
+	}
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
 	const float line_h = GUIDE_LINE_H;
 	const float W = guide_width;
@@ -8481,12 +8551,17 @@ static void close_guide(void)
 	guide_free();
 }
 
+static int guide_pick;
+static Clay_BoundingBox guide_back_box;
+
 static void guide_input(u32 down, u32 repeat)
 {
 	const float line_h = GUIDE_LINE_H, page = GUIDE_BOTTOM - GUIDE_TOP - line_h;
 	u32 held = hidKeysHeld();
 	touchPosition touch;
-	if (down & (KEY_B | KEY_X)) {
+	int clicked_back = guide_pick >= 0 && (down & KEY_A);   /* the mouse on Back (one picture) */
+	guide_pick = -1;
+	if ((down & (KEY_B | KEY_X)) || clicked_back) {
 		close_guide();
 		close_panel();
 		return;
@@ -8506,7 +8581,9 @@ static void guide_input(u32 down, u32 repeat)
 	if (repeat & KEY_DRIGHT) { guide_scroll += page; guide_velocity = 0.0f; }
 	if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
-		if (touch.py >= GUIDE_BOTTOM && touch.px >= BOTTOM_W - 90) {
+		if (options_clay_active() ? touch.px >= guide_back_box.x && touch.py >= guide_back_box.y
+				&& touch.px < guide_back_box.x + guide_back_box.width && touch.py < guide_back_box.y + guide_back_box.height
+			: touch.py >= GUIDE_BOTTOM && touch.px >= BOTTOM_W - 90) {
 			close_guide();
 			close_panel();
 			return;

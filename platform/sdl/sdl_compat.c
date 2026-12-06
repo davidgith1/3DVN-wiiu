@@ -106,6 +106,10 @@ const char *vn_psp_confirm_button(void)
 	return psp_enter_cross ? "\xC3\x97" : "\xE2\x97\x8B";
 }
 
+#ifdef VN_DEBUG
+static void save_screenshot(const char *name);
+#endif
+
 /* A yes/no question in the PSP's own message dialog (the system draws it, in the system's
    language and with its confirm button), over the picture that is on screen. 1 yes, 0 no,
    -1 if the dialog could not be shown. Blocks until it is answered. */
@@ -154,7 +158,16 @@ int vn_psp_ask(const char *message)
 	}
 	unsigned char *draw = shown_abs == buffer0 ? buffer1 : buffer0;
 	int swaps = 0, done = 0;
+#ifdef VN_DEBUG
+	static int asked;
+	char shot[32];
+	snprintf(shot, sizeof(shot), "dialog-%d", ++asked);
+	vn_log("psp dialog %d shown", asked);   /* a test can answer it (and see it in shots/) */
+#endif
 	while (!done || (swaps & 1)) {
+#ifdef VN_DEBUG
+		if (swaps == 60) save_screenshot(shot);
+#endif
 		sceGuStart(GU_DIRECT, list);
 		sceGuCopyImage(gu_psm, 0, 0, 480, 272, width, saved, 0, 0, width,
 			(void *)((uintptr_t)draw & 0x0fffffffu));
@@ -1859,9 +1872,59 @@ static int frame_same(void)
 	return same;
 }
 
+/* When the last frame ended, drawn or not: the 60 per second pace and the slow-frame check
+   count from it (counting from the last drawn frame made every second of an unchanged screen,
+   drawn once a second, look like one slow frame). */
+static Uint64 frame_last, frame_resumed;   /* frame_resumed: performance counter, after the pause */
+
+#ifdef VN_DEBUG
+/* Frame timing for boot.log, every 2 s while something is drawn: frames, frames drawn, and the
+   time per frame making the picture (game, layout, queue) and drawing it (replay, present).
+   drawn: 1 drawn, 0 unchanged (skipped), -1 drawn with a screenshot (left out: saving is slow). */
+static void frame_stats(int drawn, Uint64 start)
+{
+	static Uint64 window_start;
+	static unsigned loops, draws, work_max, draw_max, logged;
+	static Uint64 work_sum, draw_sum, skip_sum;
+	Uint64 freq = SDL_GetPerformanceFrequency(), end = SDL_GetPerformanceCounter();
+	unsigned work = frame_resumed != 0 ? (unsigned)((start - frame_resumed) * 1000000 / freq) : 0;
+	unsigned draw = (unsigned)((end - start) * 1000000 / freq);
+	if (window_start == 0) window_start = end;
+	++loops;
+	work_sum += work;
+	if (work > work_max && drawn >= 0) work_max = work;
+	if (drawn < 0) work_sum -= work;   /* a screenshot's frame (saving it is slow): not counted */
+	if (drawn == 0) skip_sum += draw;
+	if (drawn > 0) {
+		++draws;
+		draw_sum += draw;
+		if (draw > draw_max) draw_max = draw;
+	}
+	if ((end - window_start) * 1000 / freq < 2000) return;
+#ifdef __PSP__
+	const unsigned log_limit = 400;
+#else
+	const unsigned log_limit = 2000;
+#endif
+	if (draws > 1 && logged < log_limit) {
+		++logged;
+		boot_log("%u ms: fps %u/%u drawn; make %u/%u us, draw %u/%u us (avg/max), unchanged %u us (%s)",
+			(unsigned)SDL_GetTicks(), loops / 2, draws / 2, (unsigned)(work_sum / loops), work_max,
+			(unsigned)(draw_sum / draws), draw_max, loops > draws ? (unsigned)(skip_sum / (loops - draws)) : 0u, frame_note);
+	}
+	window_start = end;
+	loops = draws = work_max = draw_max = 0;
+	work_sum = draw_sum = skip_sum = 0;
+}
+#else
+#define frame_stats(drawn, start) ((void)0)
+#endif
+
 void C3D_FrameEnd(u8 flags)
 {
 	(void)flags;
+	Uint64 frame_start = SDL_GetPerformanceCounter();
+	(void)frame_start;
 #if !defined(__WIIU__) && !defined(__PSP__)
 	/* every frame: turned back sideways, the lower screen must be 240 tall again (otherwise the
 	   menus over the scene showed the tall portrait screen squeezed) */
@@ -1879,10 +1942,11 @@ void C3D_FrameEnd(u8 flags)
 			q->count = 0;
 		}
 		current_target = NULL;
-		static Uint64 idle_last;
+		frame_stats(0, frame_start);
 		Uint64 idle_now = SDL_GetTicks64();
-		if (idle_last != 0 && idle_now - idle_last < 16) SDL_Delay((Uint32)(16 - (idle_now - idle_last)));
-		idle_last = SDL_GetTicks64();
+		if (frame_last != 0 && idle_now - frame_last < 16) SDL_Delay((Uint32)(16 - (idle_now - frame_last)));
+		frame_last = SDL_GetTicks64();   /* the slow-frame check below counts from here too */
+		frame_resumed = SDL_GetPerformanceCounter();
 		return;
 	}
 	for (int i = 0; i < 2; ++i) {
@@ -1922,7 +1986,8 @@ void C3D_FrameEnd(u8 flags)
 			}
 		}
 	}
-	if (pending_shot != NULL) {
+	int shot = pending_shot != NULL;
+	if (shot) {
 		save_screenshot(pending_shot);
 		pending_shot = NULL;
 	}
@@ -1930,9 +1995,10 @@ void C3D_FrameEnd(u8 flags)
 		SDL_RenderPresent(outputs[o].renderer);
 	}
 	current_target = NULL;
+	frame_stats(shot ? -1 : 1, frame_start);
 	/* Hold to 60 frames per second when the renderer has no vsync (e.g. off-screen tests). */
-	static Uint64 last;
 	Uint64 now = SDL_GetTicks64();
+	Uint64 last = frame_last;
 #ifdef VN_DEBUG
 	static int slow_logged;
 #ifdef __PSP__
@@ -1940,13 +2006,14 @@ void C3D_FrameEnd(u8 flags)
 #else
 	const int slow_log_limit = 300;
 #endif
-	if (last != 0 && now - last > 50 && slow_logged < slow_log_limit) {   /* diagnosing hitches on console */
+	if (last != 0 && now - last > 50 && !shot && slow_logged < slow_log_limit) {   /* diagnosing hitches on console */
 		++slow_logged;
 		boot_log("%u ms: slow frame %u ms (%s)", (unsigned)now, (unsigned)(now - last), frame_note);
 	}
 #endif
 	if (last != 0 && now - last < 16) SDL_Delay((Uint32)(16 - (now - last)));
-	last = SDL_GetTicks64();
+	frame_last = SDL_GetTicks64();
+	frame_resumed = SDL_GetPerformanceCounter();
 }
 
 /* ---------------------------------------------------------------- input */

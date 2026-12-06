@@ -814,7 +814,7 @@ static void sync_slot_cell(const SyncItem *item, char *out, size_t size)
 /* Sync Saves on one picture (TV, the PC's window, PSP), laid out with Clay: the step's text at
    the left, its controls at the right (the address keypad, or Pull / Push / Newest / Auto sync /
    Cancel beside the table of slots). The D-pad and A work as before (sync_cursor); the mouse
-   moves the cursor and clicks (hot_rows). */
+   moves the cursor and clicks (the targets, hot_add). */
 #define SYNC_WARN C2D_Color32(255, 170, 140, 255)
 static void draw_sync_clay(void)
 {

@@ -5,8 +5,7 @@
 /* Endings laid out with Clay (a phone upright, one picture): a heading with how many are seen,
    the endings as a checklist in a card, and Back. Up / Down and drags scroll a row at a time. */
 static int endings_fit = 8;   /* rows the screen shows (set when drawn) */
-static int endings_pick = -1;   /* the mouse over Back */
-static Clay_BoundingBox endings_back_box;
+static UiTargets endings_targets;   /* Back, as last drawn */
 
 typedef struct { int wide, seen; float row_h; } EndingsPage;
 
@@ -75,14 +74,14 @@ static void endings_list_drawn(UiScroll *s)
 static void endings_chrome_drawn(UiScroll *s)
 {
 	const EndingsPage *p = s->user;
-	Clay_ElementData back = Clay_GetElementData(CLAY_ID("eback"));
-	endings_back_box = back.found ? back.boundingBox : (Clay_BoundingBox){0};
+	endings_targets = ui_targets_begin();
+	ui_target_from(CLAY_ID("eback"), 0.0f, 1, UI_TAP | (p->wide ? UI_POINT : 0));
+	ui_targets_end(&endings_targets);
 	if (ending_count > endings_fit) {
 		float band = s->bottom - s->top;
 		float bar = band * (float)endings_fit / (float)ending_count, pos = band * (float)ending_top / (float)ending_count;
 		rect(s->width - 5.0f, s->top + pos, 3.0f, bar, UI_TRACK, p->wide ? Z_HEADER : Z_OVERLAY);
 	}
-	if (p->wide) hot_add(endings_back_box.x, endings_back_box.y, endings_back_box.width, endings_back_box.height, &endings_pick, 1);
 }
 
 void draw_endings_clay(int wide)
@@ -164,18 +163,15 @@ void endings_draw_lower(void)
 static int ending_drag;
 static float ending_drag_y;
 
-static int endings_fit, endings_pick;
-static Clay_BoundingBox endings_back_box;
-
 void endings_input(u32 down, u32 repeat)
 {
 	int clay = !ui_two_screens();
 	int shown = clay ? endings_fit : ENDING_ROWS;
 	int last_top = ending_count > shown ? ending_count - shown : 0;
 	touchPosition touch;
-	if (clay && endings_pick >= 0) {   /* the mouse over Back (one picture) */
-		endings_pick = -1;
-		if (down & KEY_A) { close_panel(); return; }
+	if (clay && ui_pointed_in(endings_targets) >= 0 && (down & KEY_A)) {   /* a click on Back (one picture) */
+		close_panel();
+		return;
 	}
 	if (down & (KEY_B | KEY_X)) {
 		close_panel();
@@ -185,8 +181,7 @@ void endings_input(u32 down, u32 repeat)
 	if ((repeat & KEY_DDOWN) && ending_top < last_top) ++ending_top;
 	if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
-		if (clay ? (touch.px >= endings_back_box.x && touch.py >= endings_back_box.y && touch.px < endings_back_box.x + endings_back_box.width
-				&& touch.py < endings_back_box.y + endings_back_box.height)
+		if (clay ? ui_target_at(endings_targets, (float)touch.px, (float)touch.py, 0.0f) >= 0
 			: (touch.py >= LIST_EXTRA_Y && touch.py < LIST_EXTRA_Y + 34.0f)) {
 			close_panel();
 			return;

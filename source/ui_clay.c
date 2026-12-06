@@ -255,9 +255,8 @@ void ui_scroll_screen(UiScroll *s)
 
 /* A question or a short menu on one picture (TV, the PC's window), laid out with Clay: a card
    over the dimmed scene with a heading, a line of text, the choices as buttons (the cursor's
-   in the accent colour; the mouse answers them, hot_rows) and a hint. */
-static Clay_BoundingBox choice_box[12];   /* the card's buttons as last drawn (taps) */
-static int choice_box_count;
+   in the accent colour; taps and the mouse answer them: targets) and a hint. */
+static UiTargets choice_targets;   /* the card's buttons as last drawn */
 
 /* The card itself: on one picture's main screen (lower 0: over the dimmed scene, the mouse
    moves *cursor) or a phone's tall lower page (lower 1: wider, bigger buttons for fingers).
@@ -272,7 +271,7 @@ void clay_choice_card(int lower, const char *title, const char *text, const char
 	const float zb = lower ? Z_BOX : Z_OVERLAY, zt = lower ? Z_TEXT : Z_OVERLAY_TEXT;
 	if (lower) rect(0, 0, W, H, LIB_BG, Z_BG + 0.02f);
 	else rect(0, 0, W, H, UI_BG_A(200), Z_OVERLAY - 0.02f);
-	choice_box_count = 0;
+	choice_targets = ui_targets_begin();
 	clay_setup(W, H);
 	if (!clay_ready) return;
 	Clay_BeginLayout();
@@ -295,12 +294,13 @@ void clay_choice_card(int lower, const char *title, const char *text, const char
 	}
 	Clay_RenderCommandArray commands = Clay_EndLayout();
 	clay_draw(commands, zb, zt);
-	for (int i = 0; i < count && i < (int)(sizeof(choice_box) / sizeof(choice_box[0])); ++i) {
+	/* taps; the mouse on the main screen moves *cursor */
+	choice_targets = ui_targets_begin();
+	for (int i = 0; i < count; ++i) {
 		Clay_ElementData data = Clay_GetElementData(CLAY_IDI("dchoice", i));
-		choice_box[i] = data.found ? data.boundingBox : (Clay_BoundingBox){0};
-		choice_box_count = i + 1;
-		if (!lower && cursor != NULL && data.found) hot_add(data.boundingBox.x, data.boundingBox.y, data.boundingBox.width, data.boundingBox.height, cursor, i);
+		if (data.found) ui_target(data.boundingBox, i, lower ? NULL : cursor, UI_TAP | (!lower && cursor != NULL ? UI_POINT : 0));
 	}
+	ui_targets_end(&choice_targets);
 }
 
 /* The card on one picture's main screen. */
@@ -312,9 +312,6 @@ void clay_choice_panel(const char *title, const char *text, const char *const *l
 /* Which of the card's buttons a tap is on, or -1. */
 int choice_hit(const touchPosition *touch)
 {
-	for (int i = 0; i < choice_box_count; ++i) {
-		Clay_BoundingBox b = choice_box[i];
-		if (touch->px >= b.x && touch->py >= b.y && touch->px < b.x + b.width && touch->py < b.y + b.height) return i;
-	}
-	return -1;
+	int t = ui_target_at(choice_targets, (float)touch->px, (float)touch->py, 0.0f);
+	return t >= 0 ? ui_targets[t].what : -1;
 }

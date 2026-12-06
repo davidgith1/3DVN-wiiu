@@ -1,15 +1,143 @@
-/* Pieces shared by 3DVN's own screens: mouse rows, backdrops, list rows and list navigation,
-   touch buttons and lists, scroll bars. */
+/* Pieces shared by 3DVN's own screens: the targets (taps, the mouse, the D-pad), backdrops,
+   list rows and list navigation, touch buttons and lists, scroll bars. */
 
 #include "app.h"
 
-HotRow hot_rows[40];
-int hot_count;
+/* ---------- targets ----------
+   Each frame, while its screens are drawn, what can be chosen on them is noted here: a box
+   and what it is (the screen's own number), and what it answers (taps, the mouse, the
+   D-pad). Until the next frame is drawn, input looks them up: a screen keeps the span of
+   targets it noted (UiTargets) and asks which is at a tap or under the mouse, or which is
+   next in a direction. */
+UiTarget ui_targets[UI_TARGETS_MAX];
+int ui_target_count;
+int ui_target_frame;
+int ui_pointed = -1;
 
+void ui_targets_clear(void)
+{
+	ui_target_count = 0;
+	++ui_target_frame;
+	ui_pointed = -1;
+}
+
+int ui_target(Clay_BoundingBox box, int what, int *cursor, unsigned flags)
+{
+	if (ui_target_count >= UI_TARGETS_MAX) return -1;
+	ui_targets[ui_target_count] = (UiTarget){box, -1e9f, 1e9f, what, cursor, (unsigned char)flags};
+	return ui_target_count++;
+}
+
+int ui_target_from(Clay_ElementId id, float dy, int what, unsigned flags)
+{
+	Clay_ElementData data = Clay_GetElementData(id);
+	if (!data.found) return -1;
+	data.boundingBox.y += dy;
+	return ui_target(data.boundingBox, what, NULL, flags);
+}
+
+/* A menu row on the main screen: the mouse over it moves *cursor to index (a click is A). */
 void hot_add(float x, float y, float w, float h, int *cursor, int index)
 {
-	if (hot_count < (int)(sizeof(hot_rows) / sizeof(hot_rows[0])))
-		hot_rows[hot_count++] = (HotRow){x, y, w, h, cursor, index};
+	ui_target((Clay_BoundingBox){x, y, w, h}, index, cursor, UI_POINT);
+}
+
+UiTargets ui_targets_begin(void)
+{
+	return (UiTargets){ui_target_count, 0, ui_target_frame};
+}
+
+void ui_targets_end(UiTargets *span)
+{
+	span->count = ui_target_count - span->first;
+}
+
+/* Whether the span's targets are this frame's (an older span has none left). */
+int ui_targets_live(UiTargets span)
+{
+	return span.frame == ui_target_frame && span.first + span.count <= ui_target_count;
+}
+
+static int target_has(const UiTarget *t, float x, float y, float slack)
+{
+	const Clay_BoundingBox *b = &t->box;
+	return x >= b->x && x < b->x + b->width && y >= b->y - slack && y < b->y + b->height + slack
+		&& y >= t->clip0 && y < t->clip1;
+}
+
+/* The first of the span's targets that answers taps at (x, y) (slack: pixels more above and
+   below), or -1. */
+int ui_target_at(UiTargets span, float x, float y, float slack)
+{
+	if (!ui_targets_live(span)) return -1;
+	for (int i = span.first; i < span.first + span.count; ++i)
+		if ((ui_targets[i].flags & UI_TAP) && target_has(&ui_targets[i], x, y, slack)) return i;
+	return -1;
+}
+
+/* The span's target that is `what`, or -1. */
+int ui_target_find(UiTargets span, int what)
+{
+	if (!ui_targets_live(span)) return -1;
+	for (int i = span.first; i < span.first + span.count; ++i)
+		if (ui_targets[i].what == what) return i;
+	return -1;
+}
+
+/* The target the mouse points at this frame if it is one of the span's, or -1. */
+int ui_pointed_in(UiTargets span)
+{
+	return ui_targets_live(span) && ui_pointed >= span.first && ui_pointed < span.first + span.count ? ui_pointed : -1;
+}
+
+/* The first target the mouse answers at (x, y) on the main screen, or -1. */
+int ui_target_under(float x, float y)
+{
+	for (int i = 0; i < ui_target_count; ++i)
+		if ((ui_targets[i].flags & UI_POINT) && target_has(&ui_targets[i], x, y, 0.0f)) return i;
+	return -1;
+}
+
+/* The mouse at (x, y) on the main screen (PC, a TV, a phone sideways): moved over a target or
+   clicking it, that target is pointed at (ui_pointed) and moves its cursor there. Returns 1
+   for a click on one (it acts as A). */
+int ui_mouse(float x, float y, int moved, int clicked)
+{
+	int i = ui_target_under(x, y);
+	if (i < 0) return 0;
+	if (moved || clicked) {
+		ui_pointed = i;
+		if (ui_targets[i].cursor != NULL) *ui_targets[i].cursor = ui_targets[i].what;
+	}
+	return clicked;
+}
+
+/* The D-pad between the span's targets (those that take the focus): from target `from`, the
+   nearest in the pressed direction. One in line (sharing a row when moving across, a column
+   when moving up or down) wins over a nearer one off to the side: Right from the quick menu's
+   Back goes to Quit, not to the slider. in_line_only: only those in line. Returns the target,
+   or -1 when there is none that way. */
+int ui_nearest(UiTargets span, int from, u32 keys, int in_line_only)
+{
+	if (!ui_targets_live(span) || from < span.first || from >= span.first + span.count) return -1;
+	const Clay_BoundingBox *at = &ui_targets[from].box;
+	float dx = (keys & KEY_DRIGHT) ? 1.0f : (keys & KEY_DLEFT) ? -1.0f : 0.0f;
+	float dy = (keys & KEY_DDOWN) ? 1.0f : (keys & KEY_DUP) ? -1.0f : 0.0f;
+	float cx = at->x + at->width / 2.0f, cy = at->y + at->height / 2.0f, best = 1e9f;
+	int pick = -1;
+	for (int i = span.first; i < span.first + span.count; ++i) {
+		if (i == from || !(ui_targets[i].flags & UI_FOCUS)) continue;
+		const Clay_BoundingBox *it = &ui_targets[i].box;
+		float ox = it->x + it->width / 2.0f - cx, oy = it->y + it->height / 2.0f - cy;
+		float along = ox * dx + oy * dy, across = dx != 0.0f ? fabsf(oy) : fabsf(ox);
+		if (along <= 1.0f) continue;
+		int in_line = dx != 0.0f ? it->y < at->y + at->height && it->y + it->height > at->y
+			: it->x < at->x + at->width && it->x + it->width > at->x;
+		if (in_line_only && !in_line) continue;
+		float score = along + (in_line ? 0.0f : 1000.0f + across * 2.5f);
+		if (score < best) { best = score; pick = i; }
+	}
+	return pick;
 }
 
 /* The game's full-screen image if it has one, otherwise a dark tint over the scene. */

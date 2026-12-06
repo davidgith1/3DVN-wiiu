@@ -432,7 +432,6 @@ static void draw_exit_bottom(C3D_RenderTarget *target)
 static void draw_top(C3D_RenderTarget *target)
 {
 	++frame_counter;
-	hot_count = 0;
 	C2D_TargetClear(target, C2D_Color32(0, 0, 0, 255));
 	C2D_SceneBegin(target);
 	C2D_TextBufClear(text_buf);
@@ -891,15 +890,7 @@ int main(int argc, char **argv)
 			   a click chooses it */
 			float mx, my;
 			int moved, clicked;
-			if (vn_mouse_top(&mx, &my, &moved, &clicked)) {
-				for (int i = 0; i < hot_count; ++i) {
-					const HotRow *row = &hot_rows[i];
-					if (mx < row->x || my < row->y || mx >= row->x + row->w || my >= row->y + row->h) continue;
-					if (moved || clicked) *row->cursor = row->index;
-					if (clicked) down |= KEY_A;
-					break;
-				}
-			}
+			if (vn_mouse_top(&mx, &my, &moved, &clicked) && ui_mouse(mx, my, moved, clicked)) down |= KEY_A;
 		}
 #endif
 #ifdef OFF_TV
@@ -1019,7 +1010,7 @@ int main(int argc, char **argv)
 			if (down & KEY_TOUCH) {
 				touchPosition touch;
 				hidTouchRead(&touch);
-				if (!ui_two_screens() ? lib_in(lib_exit_box, (float)touch.px, (float)touch.py)
+				if (!ui_two_screens() ? library_exit_at((float)touch.px, (float)touch.py)
 					: touch.py >= SELECT_EXIT_Y && touch.py < SELECT_EXIT_Y + 34.0f) {
 					start_requested = 1;   /* the Exit button */
 					down &= ~(u32)KEY_TOUCH;
@@ -1133,7 +1124,7 @@ int main(int argc, char **argv)
 		if (!vn_phone_portrait())   /* a TV, a phone held sideways: one picture, as on the PC */
 #endif
 		/* PC: the menus, slots, options, choices, backlog... are on the main screen and answer
-		   the mouse (hot_rows); the overlay only where its controls exist nowhere else (the
+		   the mouse (their targets); the overlay only where its controls exist nowhere else (the
 		   game list, Sync Saves, the gallery) */
 		if (lower_screen_shown && !(mode == MODE_SELECT || (mode == MODE_ERROR && !ui_one_picture()) || (panel == PANEL_SYNC && !ui_one_picture())
 			|| waiting == PLAY_GALLERY || (mode == MODE_PLAY && touch_layout_active()))) {
@@ -1207,6 +1198,7 @@ int main(int argc, char **argv)
 		frame_mark = cache_clock;   /* see free_unused_pictures */
 #endif
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+		ui_targets_clear();   /* noted again as the screens are drawn */
 #ifdef OFF_TV
 		if (off_tv) {
 			C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));

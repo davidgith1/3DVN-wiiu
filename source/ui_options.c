@@ -265,11 +265,16 @@ void draw_options(void)
    from the boxes Clay reports. */
 enum { OK_SEG, OK_SLIDER, OK_SWITCH, OK_BACK };
 typedef struct { int id, kind, count, section; const char *name; const char *values[4]; } OptRow;
-typedef struct { Clay_BoundingBox box; int row, value; } OptTarget;   /* value -1: -, -2: +, -3: switch */
-int opt_focus, opt_pick = -1;
+int opt_focus;
 float opt_scroll;
-static OptTarget opt_targets[96];
-static int opt_target_count;
+/* The controls as last drawn (targets): each one's what is OPT_TARGET(row, value), value 0-3
+   a choice, -1 minus, -2 plus, -3 the switch, -4 a slider's track; the rows themselves
+   (OPT_ROW_TARGET + row) take the D-pad's focus only. */
+#define OPT_TARGET(row, value) ((row) * 8 + (value) + 4)
+#define OPT_TARGET_ROW(what) ((what) / 8)
+#define OPT_TARGET_VALUE(what) ((what) % 8 - 4)
+#define OPT_ROW_TARGET 1000
+static UiTargets opt_targets;
 static int opt_dragging, opt_drag_moved;
 static float opt_drag_y, opt_drag_x, opt_drag_start;
 
@@ -409,12 +414,14 @@ static void opt_layout_chrome(UiScroll *s)
 	}
 }
 
-static void opt_add_target(Clay_ElementId id, int row, int value, float dy)
+/* A control as a target: taps; the mouse (one picture) when it is wholly in view, or Back. */
+static void opt_add_target(UiScroll *s, Clay_ElementId id, int row, int value, float dy)
 {
-	Clay_ElementData data = Clay_GetElementData(id);
-	if (!data.found || opt_target_count >= (int)(sizeof(opt_targets) / sizeof(opt_targets[0]))) return;
-	data.boundingBox.y += dy;
-	opt_targets[opt_target_count++] = (OptTarget){data.boundingBox, row, value};
+	const OptPage *p = s->user;
+	int t = ui_target_from(id, dy, OPT_TARGET(row, value), UI_TAP);
+	if (t < 0) return;
+	Clay_BoundingBox b = ui_targets[t].box;
+	if (p->wide && (row == p->count - 1 || (b.y >= s->top && b.y + b.height <= s->bottom))) ui_targets[t].flags |= UI_POINT;
 }
 
 /* The cards laid out: scrolled so the focused row is in view. */
@@ -439,41 +446,36 @@ static void opt_placed(UiScroll *s)
 	s->scroll = opt_scroll;
 }
 
-/* The cards drawn: what taps and clicks can choose in them. */
+/* The cards drawn: what taps and clicks can choose in them, and the rows for the D-pad. */
 static void opt_drawn(UiScroll *s)
 {
 	const OptPage *p = s->user;
-	opt_target_count = 0;
+	opt_targets = ui_targets_begin();
 	for (int r = 0; r < p->count - 1; ++r) {
 		const OptRow *row = &p->rows[r];
-		if (row->kind == OK_SEG) for (int v = 0; v < row->count; ++v) opt_add_target(CLAY_IDI("chip", r * 16 + v), r, v, s->dy);
+		if (row->kind == OK_SEG) for (int v = 0; v < row->count; ++v) opt_add_target(s, CLAY_IDI("chip", r * 16 + v), r, v, s->dy);
 		else if (row->kind == OK_SLIDER) {
-			opt_add_target(CLAY_IDI("minus", r), r, -1, s->dy);
-			opt_add_target(CLAY_IDI("plus", r), r, -2, s->dy);
-			opt_add_target(CLAY_IDI("track", r), r, -4, s->dy);
-		} else if (row->kind == OK_SWITCH) opt_add_target(CLAY_IDI("row", r), r, -3, s->dy);
+			opt_add_target(s, CLAY_IDI("minus", r), r, -1, s->dy);
+			opt_add_target(s, CLAY_IDI("plus", r), r, -2, s->dy);
+			opt_add_target(s, CLAY_IDI("track", r), r, -4, s->dy);
+		} else if (row->kind == OK_SWITCH) opt_add_target(s, CLAY_IDI("row", r), r, -3, s->dy);
 	}
+	for (int r = 0; r < p->count - 1; ++r) ui_target_from(CLAY_IDI("row", r), s->dy, OPT_ROW_TARGET + r, UI_FOCUS);
 }
 
-/* Back, the sliders' knobs and the mouse. */
+/* Back and the sliders' knobs. */
 static void opt_chrome_drawn(UiScroll *s)
 {
 	const OptPage *p = s->user;
-	opt_add_target(CLAY_ID("back"), p->count - 1, 0, 0.0f);
-	for (int t = 0; t < opt_target_count; ++t) {
-		if (opt_targets[t].value != -4) continue;
-		Clay_BoundingBox b = opt_targets[t].box;
+	opt_add_target(s, CLAY_ID("back"), p->count - 1, 0, 0.0f);
+	ui_targets_end(&opt_targets);
+	for (int t = opt_targets.first; t < opt_targets.first + opt_targets.count; ++t) {
+		int what = ui_targets[t].what;
+		if (what >= OPT_ROW_TARGET || OPT_TARGET_VALUE(what) != -4) continue;
+		Clay_BoundingBox b = ui_targets[t].box;
 		if (b.y < s->top - 6.0f || b.y > s->bottom) continue;
-		ui_knob(b.x + b.width * (float)opt_value(p->rows[opt_targets[t].row].id) / 10.0f, b.y + b.height / 2.0f, 6.0f,
-			opt_targets[t].row == opt_focus, Z_TEXT - 0.002f);
-	}
-	/* the mouse (one-picture layouts): rows answer it as menus do (hot_rows) */
-	if (p->wide) {
-		for (int t = 0; t < opt_target_count; ++t) {
-			Clay_BoundingBox b = opt_targets[t].box;
-			if (opt_targets[t].row != p->count - 1 && (b.y < s->top || b.y + b.height > s->bottom)) continue;
-			hot_add(b.x, b.y, b.width, b.height, &opt_pick, t);
-		}
+		ui_knob(b.x + b.width * (float)opt_value(p->rows[OPT_TARGET_ROW(what)].id) / 10.0f, b.y + b.height / 2.0f, 6.0f,
+			OPT_TARGET_ROW(what) == opt_focus, Z_TEXT - 0.002f);
 	}
 }
 
@@ -492,16 +494,28 @@ void draw_options_clay(float width, float height, int wide)
 }
 
 /* A target chosen (tap, click): what it does. */
-static void opt_choose(const OptRow *rows, int count, const OptTarget *t, float x)
+static void opt_choose(const OptRow *rows, int count, const UiTarget *t, float x)
 {
-	const OptRow *row = &rows[t->row];
-	opt_focus = t->row;
-	if (t->row == count - 1) { close_panel(); return; }
-	if (row->kind == OK_SEG) opt_set(row, t->value);
+	int r = OPT_TARGET_ROW(t->what), value = OPT_TARGET_VALUE(t->what);
+	const OptRow *row = &rows[r];
+	opt_focus = r;
+	if (r == count - 1) { close_panel(); return; }
+	if (row->kind == OK_SEG) opt_set(row, value);
 	else if (row->kind == OK_SWITCH) opt_set(row, !opt_value(row->id));
-	else if (t->value == -1) opt_set(row, opt_value(row->id) - 1);
-	else if (t->value == -2) opt_set(row, opt_value(row->id) + 1);
-	else if (t->value == -4) opt_set(row, (int)lroundf((x - t->box.x) / t->box.width * 10.0f));
+	else if (value == -1) opt_set(row, opt_value(row->id) - 1);
+	else if (value == -2) opt_set(row, opt_value(row->id) + 1);
+	else if (value == -4) opt_set(row, (int)lroundf((x - t->box.x) / t->box.width * 10.0f));
+}
+
+/* Up / Down: the row above or below in its column (ui_nearest, in line only); past either
+   end of a column, the row before or after in order (the other column, Back). */
+static int opt_step(int focus, int count, u32 key)
+{
+	int from = ui_target_find(opt_targets, OPT_ROW_TARGET + focus);
+	int t = from >= 0 ? ui_nearest(opt_targets, from, key, 1) : -1;
+	if (t >= 0) return ui_targets[t].what - OPT_ROW_TARGET;
+	if (key == KEY_DUP) return focus > 0 ? focus - 1 : focus;
+	return focus < count - 1 ? focus + 1 : focus;
 }
 
 void options_clay_input(u32 down, u32 repeat)
@@ -509,19 +523,18 @@ void options_clay_input(u32 down, u32 repeat)
 	OptRow rows[16];
 	int count = opt_rows(rows);
 	if (opt_focus < 0 || opt_focus >= count) opt_focus = 0;
-	if (opt_pick >= 0 && opt_pick < opt_target_count) {   /* the mouse over a control (one picture) */
-		opt_focus = opt_targets[opt_pick].row;
+	int pick = ui_pointed_in(opt_targets);
+	if (pick >= 0) {   /* the mouse over a control (one picture) */
+		const UiTarget *t = &ui_targets[pick];
+		opt_focus = OPT_TARGET_ROW(t->what);
 		if (down & KEY_A) {
-			const OptTarget *t = &opt_targets[opt_pick];
 			opt_choose(rows, count, t, t->box.x + t->box.width / 2.0f);
-			opt_pick = -1;
 			return;
 		}
-		opt_pick = -1;
 	}
 	if (down & (KEY_B | KEY_X)) { close_panel(); return; }
-	if (repeat & KEY_DUP) { if (opt_focus > 0) --opt_focus; notice[0] = '\0'; }
-	if (repeat & KEY_DDOWN) { if (opt_focus < count - 1) ++opt_focus; notice[0] = '\0'; }
+	if (repeat & KEY_DUP) { opt_focus = opt_step(opt_focus, count, KEY_DUP); notice[0] = '\0'; }
+	if (repeat & KEY_DDOWN) { opt_focus = opt_step(opt_focus, count, KEY_DDOWN); notice[0] = '\0'; }
 	const OptRow *row = &rows[opt_focus];
 	if (repeat & (KEY_DLEFT | KEY_DRIGHT)) {
 		int step = (repeat & KEY_DRIGHT) ? 1 : -1;
@@ -556,14 +569,8 @@ void options_clay_input(u32 down, u32 repeat)
 	if (opt_dragging) {   /* lifted */
 		opt_dragging = 0;
 		if (opt_drag_moved) return;
-		for (int i = 0; i < opt_target_count; ++i) {
-			const OptTarget *t = &opt_targets[i];
-			if (opt_drag_x >= t->box.x && opt_drag_x < t->box.x + t->box.width
-				&& opt_drag_start >= t->box.y - 3.0f && opt_drag_start < t->box.y + t->box.height + 3.0f) {
-				opt_choose(rows, count, t, opt_drag_x);
-				return;
-			}
-		}
+		int t = ui_target_at(opt_targets, opt_drag_x, opt_drag_start, 3.0f);
+		if (t >= 0) opt_choose(rows, count, &ui_targets[t], opt_drag_x);
 	}
 }
 

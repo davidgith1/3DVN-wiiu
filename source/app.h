@@ -199,14 +199,6 @@ typedef struct {
 
 #define RESUME_SLOT (-1)   /* <game>_resume.3vsav: where the player left off */
 
-/* PC: the menus on the main screen answer the mouse. Each frame their rows note where they
-   were drawn and which cursor they belong to; the mouse over a row moves that cursor there,
-   a click also chooses it (A). */
-typedef struct {
-	float x, y, w, h;
-	int *cursor, index;
-} HotRow;
-
 #if defined(__WIIU__) || (defined(VN_SDL) && !defined(__PSP__))
 #define OPTION_ROWS 10   /* + TV screen (Wii U) / Pictures (PC, Android) */
 #else
@@ -517,8 +509,7 @@ void write_resume_thumb(void);
 void scan_games(void);
 void draw_picture_cover(Picture *thumb, float x, float y, float w, float h, float z);
 void draw_library_top(void);
-extern Clay_BoundingBox lib_hero_box, lib_play_box, lib_exit_box, lib_tile_box[MAX_GAMES];
-int lib_in(Clay_BoundingBox b, float x, float y);
+int library_exit_at(float x, float y);
 void draw_library_bottom(void);
 u32 library_wide_pointer(u32 down);
 u32 library_input(u32 down);
@@ -554,7 +545,7 @@ int option_rows(void);
 int option_id(int row);
 int option_first(void);
 void draw_options(void);
-extern int opt_focus, opt_pick;
+extern int opt_focus;
 extern float opt_scroll;
 void draw_options_clay(float width, float height, int wide);
 void options_clay_input(u32 down, u32 repeat);
@@ -611,9 +602,35 @@ void draw_text_reveal(const char *text, float x, float y, float scale, u32 color
 void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
 
 /* ui_common.c */
-extern HotRow hot_rows[40];
-extern int hot_count;
+/* What can be chosen on screen, noted each frame while it is drawn (ui_common.c): taps, the
+   mouse (PC, a TV, a phone sideways: over a target moves its cursor, a click is A) and the
+   D-pad use the same boxes. */
+enum { UI_TAP = 1, UI_POINT = 2, UI_FOCUS = 4 };   /* what a target answers: taps, the mouse, the D-pad */
+#define UI_TARGETS_MAX 128
+typedef struct {
+	Clay_BoundingBox box;
+	float clip0, clip1;    /* only its part between these y answers taps and the mouse (a card under a band) */
+	int what;              /* what it is: the screen's own number (a row, a slot, an action) */
+	int *cursor;           /* the mouse over it moves *cursor to what (NULL: none) */
+	unsigned char flags;   /* UI_TAP, UI_POINT, UI_FOCUS */
+} UiTarget;
+typedef struct { int first, count, frame; } UiTargets;   /* the targets one screen noted, in order */
+extern UiTarget ui_targets[UI_TARGETS_MAX];
+extern int ui_target_count, ui_target_frame;
+extern int ui_pointed;   /* the target the mouse moved over or clicked this frame, or -1 */
+void ui_targets_clear(void);
+int ui_target(Clay_BoundingBox box, int what, int *cursor, unsigned flags);
+int ui_target_from(Clay_ElementId id, float dy, int what, unsigned flags);
 void hot_add(float x, float y, float w, float h, int *cursor, int index);
+UiTargets ui_targets_begin(void);
+void ui_targets_end(UiTargets *span);
+int ui_targets_live(UiTargets span);
+int ui_target_at(UiTargets span, float x, float y, float slack);
+int ui_target_find(UiTargets span, int what);
+int ui_pointed_in(UiTargets span);
+int ui_target_under(float x, float y);
+int ui_mouse(float x, float y, int moved, int clicked);
+int ui_nearest(UiTargets span, int from, u32 keys, int in_line_only);
 void draw_backdrop(int image, u8 tint_alpha);
 int list_first(int cursor, int total);
 void draw_list_row(float y, const char *label, int selected);

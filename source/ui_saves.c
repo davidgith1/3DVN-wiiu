@@ -172,9 +172,8 @@ void delete_slot(int slot)
    the D-pad), then the big button acts (or a second tap, or A). Pictures are drawn after the
    layout into the boxes Clay gave them. */
 enum { SV_TAB_SAVE = 100, SV_TAB_LOAD, SV_AUTO, SV_ACTION, SV_DELETE, SV_YES, SV_NO };   /* below 100: a slot */
-typedef struct { Clay_BoundingBox box; int what; } SvTarget;
-static SvTarget sv_targets[32];
-static int sv_target_count, sv_pick = -1;
+static UiTargets sv_targets;        /* the slots and buttons as last drawn; what: a slot or SV_... */
+static int sv_wide;                 /* drawn on one picture's main screen (the mouse) */
 static int sv_columns = 2;          /* the grid's columns, as last laid out (the D-pad follows them) */
 static float sv_top, sv_bottom;     /* the band the grid shows in */
 static float saves_scroll;          /* pixels of the grid scrolled away */
@@ -230,12 +229,18 @@ static void sv_text_in(Clay_ElementId id, const char *text, float size, u32 colo
 	if (data.found) sv_text_box(data.boundingBox, text, size, color, z, align);
 }
 
+/* A target: taps, the mouse on one picture; a slot's card also the D-pad's, and only its part
+   in view (between the bands) answers taps and the mouse. While "Delete save N?" waits, only
+   its buttons answer. */
 static void sv_add_target(Clay_ElementId id, int what, float dy)
 {
-	Clay_ElementData data = Clay_GetElementData(id);
-	if (!data.found || sv_target_count >= (int)(sizeof(sv_targets) / sizeof(sv_targets[0]))) return;
-	data.boundingBox.y += dy;
-	sv_targets[sv_target_count++] = (SvTarget){data.boundingBox, what};
+	if (slot_deleting >= 0 && what != SV_YES && what != SV_NO) return;
+	int slot = what < SV_TAB_SAVE;
+	int t = ui_target_from(id, dy, what, UI_TAP | (sv_wide ? UI_POINT : 0) | (slot ? UI_FOCUS : 0));
+	if (t >= 0 && slot) {
+		ui_targets[t].clip0 = sv_top;
+		ui_targets[t].clip1 = sv_bottom;
+	}
 }
 
 /* What draw_saves_clay hands its steps (ui_scroll_screen). */
@@ -521,38 +526,24 @@ static void draw_saves_clay(float width, float height, int wide)
 	if (notice[0] != '\0') snprintf(action, sizeof(action), "%s", notice);
 	else if (panel == PANEL_SAVE) snprintf(action, sizeof(action), slots[panel_cursor].used ? "Save over slot %d" : "Save in slot %d", panel_cursor + 1);
 	else snprintf(action, sizeof(action), can ? "Load slot %d" : "Slot %d is empty", panel_cursor + 1);
-	sv_target_count = 0;
+	sv_wide = wide;
+	sv_targets = ui_targets_begin();
 	SavesPage page = {wide, used_line, action, auto_line, auto_when};
 	UiScroll s = {.width = width, .height = height, .chrome = saves_layout_chrome, .content = saves_layout_slots,
 		.placed = saves_placed, .drawn = saves_grid_drawn, .chrome_drawn = saves_chrome_drawn, .whole = 1,
 		.bg_z = wide ? Z_SPRITE + 0.05f : Z_BG, .z_box = Z_BOX, .z_text = Z_TEXT, .chrome_z_box = Z_OVERLAY,
 		.chrome_z_text = Z_OVERLAY_TEXT, .user = &page};
 	ui_scroll_screen(&s);
-	if (!clay_ready) return;
-
-	if (slot_deleting >= 0) {   /* the question, over it all; only its buttons answer */
+	if (clay_ready && slot_deleting >= 0) {   /* the question, over it all; only its buttons answer */
 		snprintf(title, sizeof(title), "Delete save %d?", slot_deleting + 1);
 		Clay_BeginLayout();
 		saves_layout_dialog(width, height, wide, title);
 		Clay_RenderCommandArray dialog = Clay_EndLayout();
 		clay_draw(dialog, Z_HEADER, Z_HEADER_TEXT);
-		sv_target_count = 0;
 		sv_add_target(CLAY_ID("svyes"), SV_YES, 0.0f);
 		sv_add_target(CLAY_ID("svno"), SV_NO, 0.0f);
 	}
-	/* the mouse (one-picture layouts): the targets answer it as menus' rows do (hot_rows) */
-	if (wide) {
-		for (int t = 0; t < sv_target_count; ++t) {
-			Clay_BoundingBox b = sv_targets[t].box;
-			if (sv_targets[t].what < SV_TAB_SAVE) {   /* a card: only its part in view */
-				float y0 = b.y > sv_top ? b.y : sv_top, y1 = b.y + b.height < sv_bottom ? b.y + b.height : sv_bottom;
-				if (y1 <= y0) continue;
-				b.y = y0;
-				b.height = y1 - y0;
-			}
-			hot_add(b.x, b.y, b.width, b.height, &sv_pick, t);
-		}
-	}
+	ui_targets_end(&sv_targets);
 }
 
 /* A target chosen (a tap, a click). */
@@ -584,15 +575,21 @@ static void saves_choose(int what)
 	}
 }
 
+/* The slot next to the chosen one on the grid as drawn, that way and in line (the same row
+   or column; ui_nearest), or -1. */
+static int saves_next(u32 key)
+{
+	int t = ui_nearest(sv_targets, ui_target_find(sv_targets, panel_cursor), key, 1);
+	return t >= 0 ? ui_targets[t].what : -1;
+}
+
 void saves_clay_input(u32 down, u32 repeat)
 {
-	if (sv_pick >= 0 && sv_pick < sv_target_count && (down & KEY_A)) {   /* a click (one picture) */
-		int what = sv_targets[sv_pick].what;
-		sv_pick = -1;
-		saves_choose(what);
+	int pick = ui_pointed_in(sv_targets);
+	if (pick >= 0 && (down & KEY_A)) {   /* a click (one picture) */
+		saves_choose(ui_targets[pick].what);
 		return;
 	}
-	sv_pick = -1;
 	if (slot_deleting >= 0) {   /* "Delete save N?": A yes, B / Y no */
 		if (down & KEY_A) { saves_choose(SV_YES); return; }
 		if (down & (KEY_B | KEY_Y)) { saves_choose(SV_NO); return; }
@@ -616,15 +613,17 @@ void saves_clay_input(u32 down, u32 repeat)
 			if (down & KEY_A) saves_choose(SV_AUTO);
 			return;
 		}
-		int before = panel_cursor;
-		if ((repeat & KEY_DRIGHT) && panel_cursor % columns < columns - 1 && panel_cursor + 1 < SAVE_SLOTS) ++panel_cursor;
-		if ((repeat & KEY_DLEFT) && panel_cursor % columns > 0) --panel_cursor;
+		/* the grid: the next card in line; past its edges, the autosave above (Load), the last
+		   slot (from above a shorter last row) or the buttons below */
+		int before = panel_cursor, next;
+		if ((repeat & KEY_DRIGHT) && (next = saves_next(KEY_DRIGHT)) >= 0) panel_cursor = next;
+		if ((repeat & KEY_DLEFT) && (next = saves_next(KEY_DLEFT)) >= 0) panel_cursor = next;
 		if (repeat & KEY_DUP) {
-			if (panel_cursor >= columns) panel_cursor -= columns;
+			if ((next = saves_next(KEY_DUP)) >= 0) panel_cursor = next;
 			else if (resume_info.used && panel == PANEL_LOAD) list_extra_focus = SV_FOCUS_AUTO;
 		}
 		if (repeat & KEY_DDOWN) {
-			if (panel_cursor + columns < SAVE_SLOTS) panel_cursor += columns;
+			if ((next = saves_next(KEY_DDOWN)) >= 0) panel_cursor = next;
 			else if (panel_cursor / columns < (SAVE_SLOTS - 1) / columns) panel_cursor = SAVE_SLOTS - 1;   /* the last, shorter row */
 			else list_extra_focus = SV_FOCUS_ACTION;
 		}
@@ -651,15 +650,8 @@ void saves_clay_input(u32 down, u32 repeat)
 	if (saves_dragging) {   /* lifted: a tap where it went down */
 		saves_dragging = 0;
 		if (saves_drag_moved) return;
-		float x = saves_drag_x, y = saves_drag_start;
-		for (int i = 0; i < sv_target_count; ++i) {
-			const SvTarget *t = &sv_targets[i];
-			if (t->what < SV_TAB_SAVE && (y < sv_top || y >= sv_bottom)) continue;   /* a card under the bands */
-			if (x >= t->box.x && x < t->box.x + t->box.width && y >= t->box.y && y < t->box.y + t->box.height) {
-				saves_choose(t->what);
-				return;
-			}
-		}
+		int t = ui_target_at(sv_targets, saves_drag_x, saves_drag_start, 0.0f);
+		if (t >= 0) saves_choose(ui_targets[t].what);
 	}
 }
 

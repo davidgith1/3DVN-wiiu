@@ -159,7 +159,7 @@ void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
    (Quit is the round button by Back to the story); text speed and voice sliders. The D-pad
    moves to the nearest control in its direction (the boxes Clay reports). */
 enum { QK_AUTO, QK_SKIP, QK_TILE, QK_SPEED, QK_VOICE, QK_BACK, QK_QUIT };
-typedef struct { float x, y, w, h; int kind, item; float tx, tw; } QuickItem;   /* item: the menu's index; tx, tw: a slider's track */
+typedef struct { int kind, item; float tx, tw; } QuickItem;   /* item: the menu's index; tx, tw: a slider's track */
 int quick_focus;   /* which of the items has the D-pad focus */
 
 static const char *quick_tile_label(int label)
@@ -181,24 +181,27 @@ static const char *quick_tile_label(int label)
    of the main screen, the scene left of it. */
 #define QW_W 250.0f
 
+/* The controls as last drawn: targets (taps, the mouse on one picture, the D-pad), each
+   target's what its index in quick_items. */
 static QuickItem quick_items[LABEL_COUNT + 8];
-static int quick_count;
+static UiTargets quick_targets;
 
-static void quick_item_from(Clay_ElementId id, int kind, int item, Clay_ElementId track)
+static void quick_item_from(Clay_ElementId id, int kind, int item, Clay_ElementId track, int wide)
 {
+	int count = ui_target_count - quick_targets.first;
+	if (count >= (int)(sizeof(quick_items) / sizeof(quick_items[0]))) return;
 	Clay_ElementData data = Clay_GetElementData(id);
-	if (!data.found || quick_count >= (int)(sizeof(quick_items) / sizeof(quick_items[0]))) return;
-	Clay_BoundingBox b = data.boundingBox;
-	QuickItem it = {b.x, b.y, b.width, b.height, kind, item, 0.0f, 0.0f};
+	if (!data.found || ui_target(data.boundingBox, count, wide ? &quick_focus : NULL, UI_TAP | UI_FOCUS | (wide ? UI_POINT : 0)) < 0) return;
+	QuickItem it = {kind, item, 0.0f, 0.0f};
 	if (track.id != 0) {
 		Clay_ElementData t = Clay_GetElementData(track);
 		if (t.found) { it.tx = t.boundingBox.x; it.tw = t.boundingBox.width; }
 	}
-	quick_items[quick_count++] = it;
+	quick_items[count] = it;
 }
 
-/* Lays the quick menu out (and draws it when draw is set); fills quick_items. */
-static void quick_clay(int draw)
+/* Lays the quick menu out and draws it; notes its controls (quick_targets). */
+static void quick_clay(void)
 {
 	const int wide = ui_one_picture();
 	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
@@ -313,56 +316,48 @@ static void quick_clay(int draw)
 		}
 	}
 	Clay_RenderCommandArray commands = Clay_EndLayout();
-	quick_count = 0;
-	quick_item_from(CLAY_IDI("qtoggle", 0), QK_AUTO, -1, (Clay_ElementId){0});
-	quick_item_from(CLAY_IDI("qtoggle", 1), QK_SKIP, -1, (Clay_ElementId){0});
-	for (int t = 0; t < tiles; ++t) quick_item_from(CLAY_IDI("qtile", t), QK_TILE, tile_items[t], (Clay_ElementId){0});
-	quick_item_from(CLAY_IDI("qslider", 0), QK_SPEED, -1, CLAY_IDI("qtrack", 0));
-	quick_item_from(CLAY_IDI("qslider", 1), QK_VOICE, -1, CLAY_IDI("qtrack", 1));
-	quick_item_from(CLAY_ID("qback"), QK_BACK, -1, (Clay_ElementId){0});
-	quick_item_from(CLAY_ID("qquit"), QK_QUIT, -1, (Clay_ElementId){0});
-	if (quick_focus >= quick_count) quick_focus = quick_count - 1;
-	if (!draw) return;
+	quick_targets = ui_targets_begin();
+	quick_item_from(CLAY_IDI("qtoggle", 0), QK_AUTO, -1, (Clay_ElementId){0}, wide);
+	quick_item_from(CLAY_IDI("qtoggle", 1), QK_SKIP, -1, (Clay_ElementId){0}, wide);
+	for (int t = 0; t < tiles; ++t) quick_item_from(CLAY_IDI("qtile", t), QK_TILE, tile_items[t], (Clay_ElementId){0}, wide);
+	quick_item_from(CLAY_IDI("qslider", 0), QK_SPEED, -1, CLAY_IDI("qtrack", 0), wide);
+	quick_item_from(CLAY_IDI("qslider", 1), QK_VOICE, -1, CLAY_IDI("qtrack", 1), wide);
+	quick_item_from(CLAY_ID("qback"), QK_BACK, -1, (Clay_ElementId){0}, wide);
+	quick_item_from(CLAY_ID("qquit"), QK_QUIT, -1, (Clay_ElementId){0}, wide);
+	ui_targets_end(&quick_targets);
+	if (quick_focus >= quick_targets.count) quick_focus = quick_targets.count - 1;
 	const float zb = wide ? Z_OVERLAY : Z_BOX, zt = wide ? Z_OVERLAY_TEXT : Z_TEXT;
 	if (wide) rect(0, 0, W - QW_W, H, UI_BG_A(110), Z_OVERLAY - 0.02f);   /* the scene, a little dimmed */
 	else rect(0, 0, W, H, LIB_BG, Z_BG);
 	clay_draw(commands, zb, zt);
-	/* what Clay leaves room for: icons, knobs; and the mouse (hot rows) */
-	for (int i = 0; i < quick_count; ++i) {
+	/* what Clay leaves room for: icons, knobs */
+	for (int i = 0; i < quick_targets.count; ++i) {
 		const QuickItem *it = &quick_items[i];
+		const Clay_BoundingBox *b = &ui_targets[quick_targets.first + i].box;
 		int focused = i == quick_focus;
-		if (wide) hot_add(it->x, it->y, it->w, it->h, &quick_focus, i);
 		if (it->kind == QK_TILE) {
 			Clay_ElementData icon = Clay_GetElementData(CLAY_IDI("qicon", i - 2));
 			if (icon.found) draw_menu_icon(menu_items[it->item], icon.boundingBox.x + icon.boundingBox.width / 2.0f,
 				icon.boundingBox.y + icon.boundingBox.height / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
 		} else if (it->kind == QK_QUIT) {
-			draw_menu_icon(LABEL_QUIT, it->x + it->w / 2.0f, it->y + it->h / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
+			draw_menu_icon(LABEL_QUIT, b->x + b->width / 2.0f, b->y + b->height / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
 		} else if (it->kind == QK_SPEED || it->kind == QK_VOICE) {
 			int value = it->kind == QK_SPEED ? display_options.text_speed : display_options.voice_volume;
-			ui_knob(it->tx + it->tw * (float)value / (it->kind == QK_SPEED ? 3.0f : 10.0f), it->y + it->h / 2.0f, wide ? 5.0f : 6.0f,
+			ui_knob(it->tx + it->tw * (float)value / (it->kind == QK_SPEED ? 3.0f : 10.0f), b->y + b->height / 2.0f, wide ? 5.0f : 6.0f,
 				focused, zt + 0.008f);
 		}
 	}
 }
 
-static int quick_layout(QuickItem *out, float *sheet_top)
-{
-	quick_clay(0);
-	memcpy(out, quick_items, sizeof(QuickItem) * (size_t)quick_count);
-	*sheet_top = 0.0f;
-	return quick_count;
-}
-
 void draw_quick_menu(int cursor)
 {
 	(void)cursor;
-	quick_clay(1);
+	quick_clay();
 }
 
 void draw_quick_menu_wide(void)
 {
-	quick_clay(1);
+	quick_clay();
 }
 
 /* Does what a control does (A or a tap); step: -1 / +1 for a slider (0: a tap at slider_x). */
@@ -390,38 +385,24 @@ static void quick_activate(const QuickItem *it, int step, float slider_x)
 	}
 }
 
-/* The D-pad between the controls: the nearest one in the pressed direction. */
+/* The D-pad between the controls: the nearest one in the pressed direction (ui_nearest). */
 void quick_menu_input(u32 down, u32 repeat)
 {
-	QuickItem items[LABEL_COUNT + 8];
-	float sheet_top;
-	int count = quick_layout(items, &sheet_top);
+	int count = ui_targets_live(quick_targets) ? quick_targets.count : 0;
+	if (count == 0) {   /* not drawn yet */
+		if (down & (KEY_B | KEY_X)) close_panel();
+		return;
+	}
 	if (quick_focus < 0 || quick_focus >= count) quick_focus = 0;
-	const QuickItem *at = &items[quick_focus];
+	const QuickItem *at = &quick_items[quick_focus];
 	int slider = at->kind == QK_SPEED || at->kind == QK_VOICE;
 	if (slider && (repeat & (KEY_DLEFT | KEY_DRIGHT))) {
 		quick_activate(at, (repeat & KEY_DRIGHT) ? 1 : -1, 0.0f);
 		return;
 	}
 	if (repeat & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)) {
-		float dx = (repeat & KEY_DRIGHT) ? 1.0f : (repeat & KEY_DLEFT) ? -1.0f : 0.0f;
-		float dy = (repeat & KEY_DDOWN) ? 1.0f : (repeat & KEY_DUP) ? -1.0f : 0.0f;
-		float cx = at->x + at->w / 2.0f, cy = at->y + at->h / 2.0f, best = 1e9f;
-		int pick = -1;
-		for (int i = 0; i < count; ++i) {
-			if (i == quick_focus) continue;
-			const QuickItem *it = &items[i];
-			float ox = it->x + it->w / 2.0f - cx, oy = it->y + it->h / 2.0f - cy;
-			float along = ox * dx + oy * dy, across = dx != 0.0f ? fabsf(oy) : fabsf(ox);
-			if (along <= 1.0f) continue;
-			/* in line (sharing a row when moving across, a column when moving up / down) wins
-			   over nearer but off to the side: Right from Back goes to Quit, not the slider */
-			int in_line = dx != 0.0f ? it->y < at->y + at->h && it->y + it->h > at->y
-				: it->x < at->x + at->w && it->x + it->w > at->x;
-			float score = along + (in_line ? 0.0f : 1000.0f + across * 2.5f);
-			if (score < best) { best = score; pick = i; }
-		}
-		if (pick >= 0) quick_focus = pick;
+		int pick = ui_nearest(quick_targets, quick_targets.first + quick_focus, repeat, 0);
+		if (pick >= 0) quick_focus = ui_targets[pick].what;
 		return;
 	}
 	if (down & KEY_A) {
@@ -435,12 +416,10 @@ void quick_menu_input(u32 down, u32 repeat)
 	if (down & KEY_TOUCH) {
 		touchPosition touch;
 		hidTouchRead(&touch);
-		for (int i = 0; i < count; ++i) {
-			const QuickItem *it = &items[i];
-			if (touch.px < it->x || touch.py < it->y - 6.0f || touch.px >= it->x + it->w || touch.py >= it->y + it->h + 6.0f) continue;
-			quick_focus = i;
-			quick_activate(it, 0, (float)touch.px);
-			return;
+		int t = ui_target_at(quick_targets, (float)touch.px, (float)touch.py, 6.0f);
+		if (t >= 0) {
+			quick_focus = ui_targets[t].what;
+			quick_activate(&quick_items[quick_focus], 0, (float)touch.px);
 		}
 	}
 }

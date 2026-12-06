@@ -270,9 +270,8 @@ void backlog_touch_input(u32 down, u32 held)
    again; a heading with where you are, and Back to the story. Up / Down (or a drag) go
    back through it; A or a tap plays a line's voice again. Lines are wrapped by wrap.c. */
 #define LOG_SHOWN 14   /* lines laid out at once (enough to fill a tall screen) */
-static int log_pick = -1;   /* the mouse over a line (one picture) */
 static int log_entry_age[LOG_SHOWN], log_entry_count;
-static Clay_BoundingBox log_entry_box[LOG_SHOWN], log_back_box;
+static UiTargets log_targets;   /* the lines as last drawn (what: k, their index) and Back */
 
 static void log_play_voice(int age)
 {
@@ -357,29 +356,25 @@ static void log_layout_list(UiScroll *s)
 	}
 }
 
-/* The list drawn: where its lines are (taps). */
+/* The list drawn: its lines as targets (a tap or a click plays one; the mouse on one picture
+   only those wholly in view). */
 static void log_list_drawn(UiScroll *s)
 {
+	log_targets = ui_targets_begin();
 	for (int k = 0; k < log_entry_count; ++k) {
-		Clay_ElementData data = Clay_GetElementData(CLAY_IDI("lentry", k));
-		log_entry_box[k] = data.found ? data.boundingBox : (Clay_BoundingBox){0};
-		log_entry_box[k].y += s->dy;
+		int t = ui_target_from(CLAY_IDI("lentry", k), s->dy, k, UI_TAP);
+		if (t < 0) continue;
+		Clay_BoundingBox b = ui_targets[t].box;
+		if (ui_one_picture() && b.y >= s->top && b.y + b.height <= s->bottom) ui_targets[t].flags |= UI_POINT;
 	}
 }
 
-/* Back; the mouse: a click on a line plays it, on Back closes. */
+/* Back (a tap or a click closes). */
 static void log_chrome_drawn(UiScroll *s)
 {
-	Clay_ElementData back = Clay_GetElementData(CLAY_ID("lback"));
-	log_back_box = back.found ? back.boundingBox : (Clay_BoundingBox){0};
-	if (ui_one_picture()) {
-		for (int k = 0; k < log_entry_count; ++k) {
-			Clay_BoundingBox b = log_entry_box[k];
-			if (b.y < s->top || b.y + b.height > s->bottom) continue;
-			hot_add(b.x, b.y, b.width, b.height, &log_pick, k);
-		}
-		hot_add(log_back_box.x, log_back_box.y, log_back_box.width, log_back_box.height, &log_pick, LOG_SHOWN);
-	}
+	(void)s;
+	ui_target_from(CLAY_ID("lback"), 0.0f, LOG_SHOWN, UI_TAP | (ui_one_picture() ? UI_POINT : 0));
+	ui_targets_end(&log_targets);
 }
 
 static void draw_backlog_clay(void)
@@ -392,23 +387,21 @@ static void draw_backlog_clay(void)
 	ui_scroll_screen(&s);
 }
 
-static int log_in_box(Clay_BoundingBox b, float x, float y)
+/* A line or Back chosen (a tap, a click). */
+static void log_choose(int what)
 {
-	return x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height;
+	if (what == LOG_SHOWN) close_panel();
+	else if (what < log_entry_count) log_play_voice(log_entry_age[what]);
 }
 
 /* The keys are handled as before (Up / Down, Left / Right by five, B / L close); this adds A,
    the mouse and touch. */
 void backlog_clay_input(u32 down, u32 held)
 {
-	if (log_pick >= 0) {   /* the mouse over a line or Back (one picture) */
-		int pick = log_pick;
-		log_pick = -1;
-		if (down & KEY_A) {
-			if (pick == LOG_SHOWN) close_panel();
-			else if (pick < log_entry_count) log_play_voice(log_entry_age[pick]);
-			return;
-		}
+	int pick = ui_pointed_in(log_targets);
+	if (pick >= 0 && (down & KEY_A)) {   /* a click on a line or Back (one picture) */
+		log_choose(ui_targets[pick].what);
+		return;
 	}
 	if (down & KEY_A) {
 		log_play_voice(backlog_view);
@@ -436,9 +429,8 @@ void backlog_clay_input(u32 down, u32 held)
 	if (log_drag && !(held & KEY_TOUCH)) {   /* lifted: a tap */
 		log_drag = 0;
 		if (log_drag_moved) return;
-		if (log_in_box(log_back_box, log_drag_x, log_drag_start)) { close_panel(); return; }
-		for (int k = 0; k < log_entry_count; ++k)
-			if (log_in_box(log_entry_box[k], log_drag_x, log_drag_start)) { log_play_voice(log_entry_age[k]); return; }
+		int t = ui_target_at(log_targets, log_drag_x, log_drag_start, 0.0f);
+		if (t >= 0) log_choose(ui_targets[t].what);
 	}
 }
 

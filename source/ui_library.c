@@ -260,7 +260,8 @@ static void scan_games_in(const char *base)
 /* One picture (TV, PC desktop mode, PSP, Android landscape): the whole library on the main
    screen, a row of covers under the chosen game, no lower-screen overlay. */
 
-static int wide_pick = -1;   /* the mouse / a tap: the tile (or -2 Exit, -3 Play) under it */
+enum { LIB_EXIT = -2, LIB_PLAY = -3, LIB_HERO = -4 };   /* targets besides the games (their index) */
+static UiTargets lib_targets;
 
 /* The game's name for the library: its title without the engine note. */
 static void library_title(int i, char *out, size_t size)
@@ -405,13 +406,13 @@ static void library_frame(float x, float y, float w, float h, float t, float z);
    (TV, the PC's window) the chosen game across the top, a row of covers and Exit. Pictures,
    engine chips, progress bars and the frame round the chosen game are drawn into the boxes
    Clay leaves for them; taps and clicks use the same boxes. */
-Clay_BoundingBox lib_hero_box, lib_play_box, lib_exit_box, lib_tile_box[MAX_GAMES];
-static int lib_tile_shown[MAX_GAMES];
 static float lib_scroll;   /* the grid (down) or the row (across), in pixels */
 
-int lib_in(Clay_BoundingBox b, float x, float y)
+/* Whether (x, y) is on the Exit button (a tap). */
+int library_exit_at(float x, float y)
 {
-	return b.width > 0.0f && x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height;
+	int t = ui_target_at(lib_targets, x, y, 0.0f);
+	return t >= 0 && ui_targets[t].what == LIB_EXIT;
 }
 
 static Clay_BoundingBox lib_box(Clay_ElementId id)
@@ -490,25 +491,28 @@ static void draw_library_clay(int wide)
 	Clay_BeginLayout();
 	lib_layout_chrome(W, H, wide);
 	Clay_RenderCommandArray chrome = Clay_EndLayout();
-	lib_hero_box = lib_box(CLAY_ID("lhero"));
-	lib_play_box = lib_box(CLAY_ID("lplay"));
-	lib_exit_box = lib_box(CLAY_ID("lexit"));
+	Clay_BoundingBox hero = lib_box(CLAY_ID("lhero")), play = lib_box(CLAY_ID("lplay")), exit_box = lib_box(CLAY_ID("lexit"));
 	Clay_BoundingBox band = lib_box(CLAY_ID("lmid"));
 	clay_draw(chrome, Z_BOX, Z_TEXT);
-	if (wide) hot_add(lib_exit_box.x, lib_exit_box.y, lib_exit_box.width, lib_exit_box.height, &wide_pick, -2);
-	memset(lib_tile_shown, 0, sizeof(lib_tile_shown));
-	if (game_count == 0) return;
+	/* the targets: Exit, the big card and its button (taps: the chosen game), the games */
+	lib_targets = ui_targets_begin();
+	ui_target(exit_box, LIB_EXIT, NULL, UI_TAP | (wide ? UI_POINT : 0));
+	if (game_count == 0) {
+		ui_targets_end(&lib_targets);
+		return;
+	}
 	int i = select_cursor < game_count ? select_cursor : 0;
-	draw_library_hero(lib_hero_box.x, lib_hero_box.y, lib_hero_box.width, lib_hero_box.height, wide ? 0.8f : 0.72f);
+	draw_library_hero(hero.x, hero.y, hero.width, hero.height, wide ? 0.8f : 0.72f);
+	ui_target(hero, LIB_HERO, NULL, UI_TAP);
 	if (wide) {   /* the Play / Continue pill on the card, at the right */
 		int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
-		float pill_w = resume ? 92.0f : 64.0f, px = lib_hero_box.x + lib_hero_box.width - LIB_PAD - pill_w;
-		float py = lib_hero_box.y + lib_hero_box.height - 34.0f;
+		float pill_w = resume ? 92.0f : 64.0f, px = hero.x + hero.width - LIB_PAD - pill_w;
+		float py = hero.y + hero.height - 34.0f;
 		round_rect(px, py, pill_w, 24.0f, 12.0f, list_extra_focus ? lighten(LIB_CARD, 22) : LIB_ACCENT, Z_TEXT - 0.01f);
 		draw_centered(resume ? "A  Continue" : "A  Play", px, py, pill_w, 24.0f, 0.45f, list_extra_focus ? LIB_TEXT : LIB_ON_ACCENT, Z_TEXT);
-		lib_play_box = (Clay_BoundingBox){px, py, pill_w, 24.0f};
-		hot_add(px, py, pill_w, 24.0f, &wide_pick, -3);
+		play = (Clay_BoundingBox){px, py, pill_w, 24.0f};
 	}
+	ui_target(play, LIB_PLAY, NULL, UI_TAP | (wide ? UI_POINT : 0));
 	/* the games: a grid of three (down) or one row (across) */
 	const float gap = wide ? 8.0f : LIB_GAP;
 	const float tile_w = wide ? 46.5f : (W - 2.0f * LIB_PAD - 2.0f * LIB_GAP) / 3.0f, tile_h = tile_w * 4.0f / 3.0f;
@@ -547,8 +551,7 @@ static void draw_library_clay(int wide)
 		b.y += oy;
 		if (wide ? (b.x < band.x + LIB_PAD - 0.5f || b.x + b.width > band.x + band.width - LIB_PAD + 0.5f)
 			: (b.y < band.y - 0.5f || b.y + b.height + title_h > band.y + band.height + 0.5f)) continue;
-		lib_tile_box[g] = b;
-		lib_tile_shown[g] = 1;
+		ui_target(b, g, NULL, UI_TAP | (wide ? UI_POINT : 0));
 		library_picture(g, b.x, b.y, b.width, b.height, Z_BOX, 1);
 		if (!wide && (game_is_kirikiri[g] || game_is_onscripter[g])) {
 			rect(b.x + 3, b.y + 3, game_is_kirikiri[g] ? 38.0f : 24.0f, 11, C2D_Color32(0, 0, 0, 150), Z_BOX + 0.01f);
@@ -560,10 +563,9 @@ static void draw_library_clay(int wide)
 			char name[64];
 			library_title(g, name, sizeof(name));
 			draw_line(name, b.x, b.y + b.height + 5.0f, 0.38f, g == select_cursor ? LIB_TEXT : LIB_DIM, Z_TEXT, b.width);
-		} else {
-			hot_add(b.x, b.y, b.width, b.height, &wide_pick, g);
 		}
 	}
+	ui_targets_end(&lib_targets);
 	if (full > room) {   /* more than fits: a thin bar (down) or arrows (across) */
 		if (wide) {
 			if (lib_scroll > 0.5f) draw_line("<", 3, band.y + tile_h / 2.0f - 8.0f, 0.6f, LIB_DIM, Z_TEXT, 0.0f);
@@ -600,24 +602,25 @@ static void draw_library_wide(void)
 u32 library_wide_pointer(u32 down)
 {
 	if (!ui_one_picture()) return down;
+	int pick = ui_pointed_in(lib_targets);
 #ifdef __ANDROID__
 	float mx, my;
 	int moved, clicked;
 	if (vn_mouse_top(&mx, &my, &moved, &clicked) && clicked) {
-		for (int i = 0; i < hot_count; ++i) {
-			const HotRow *row = &hot_rows[i];
-			if (mx < row->x || my < row->y || mx >= row->x + row->w || my >= row->y + row->h) continue;
-			*row->cursor = row->index;
+		int t = ui_target_under(mx, my);
+		if (t >= 0) {   /* a tap: the target under it is chosen at once */
+			if (ui_targets[t].cursor != NULL) *ui_targets[t].cursor = ui_targets[t].what;
+			ui_pointed = t;
+			pick = ui_pointed_in(lib_targets);
 			down |= KEY_A;
-			break;
 		}
 	}
 #endif
-	if (wide_pick != -1) {
-		if (wide_pick == -2) list_extra_focus = 1;
-		else if (wide_pick == -3) list_extra_focus = 0;   /* the Play pill: the chosen game */
-		else { select_cursor = wide_pick; list_extra_focus = 0; }
-		wide_pick = -1;
+	if (pick >= 0) {
+		int what = ui_targets[pick].what;
+		if (what == LIB_EXIT) list_extra_focus = 1;
+		else if (what == LIB_PLAY) list_extra_focus = 0;   /* the Play pill: the chosen game */
+		else if (what >= 0) { select_cursor = what; list_extra_focus = 0; }
 	}
 	return down;
 }
@@ -652,16 +655,13 @@ u32 library_input(u32 down)
 	if (down & KEY_TOUCH) {
 		touchPosition touch;
 		hidTouchRead(&touch);
-		float tx = (float)touch.px, ty = (float)touch.py;
-		if (lib_in(lib_hero_box, tx, ty) || lib_in(lib_play_box, tx, ty)) {
+		int t = ui_target_at(lib_targets, (float)touch.px, (float)touch.py, 0.0f);
+		int what = t >= 0 ? ui_targets[t].what : LIB_EXIT;
+		if (what == LIB_HERO || what == LIB_PLAY) {
 			down |= KEY_A;   /* the big button: the chosen game */
-		} else {
-			for (int g = 0; g < game_count; ++g) {
-				if (!lib_tile_shown[g] || !lib_in(lib_tile_box[g], tx, ty)) continue;
-				if (g == select_cursor) down |= KEY_A;   /* a second tap plays it */
-				select_cursor = g;
-				break;
-			}
+		} else if (what >= 0) {
+			if (what == select_cursor) down |= KEY_A;   /* a second tap plays it */
+			select_cursor = what;
 		}
 		down &= ~(u32)KEY_TOUCH;
 	}

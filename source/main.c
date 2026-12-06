@@ -4619,8 +4619,15 @@ static void draw_backdrop(int image, u8 tint_alpha)
 	}
 }
 
+static int options_clay_wide(void);
+static void draw_backlog_clay(void);
+
 static void draw_backlog(void)
 {
+	if (options_clay_wide()) {   /* one picture (TV, the PC's window): the Clay layout */
+		draw_backlog_clay();
+		return;
+	}
 	draw_backdrop(IMG_BACKLOG_BG, 244);
 
 	float bottom = TOP_H - 4.0f;
@@ -4665,7 +4672,7 @@ static void draw_backlog(void)
 static float log_row_h(void) { return lower_h() > 240.0f ? 62.0f : 36.0f; }   /* a phone upright: two lines */
 static float log_top(void) { return lower_h() > 240.0f ? 70.0f : 24.0f; }
 static int log_drag, log_drag_moved;   /* touch drag state */
-static float log_drag_y;
+static float log_drag_y, log_drag_x, log_drag_start;
 
 static int log_rows(void)   /* 5 on a 240-tall screen, more on a taller one (Reader) */
 {
@@ -4719,65 +4726,11 @@ static size_t fit_prefix(const char *text, float width, float scale, int at_spac
 	return length;
 }
 
-/* A phone upright: the backlog as a heading, rows of two lines, a round voice button, and a
-   wide Back to the story. */
-static void draw_backlog_cards(void)
-{
-	draw_heading("Backlog", LIB_PAD, 14, 0.8f, theme_text(), Z_TEXT, 0.0f);
-	char where[80];
-	snprintf(where, sizeof(where), "%d / %d  \xc2\xb7  swipe to scroll, tap a line to hear it",
-		backlog.count - backlog_view, backlog.count);
-	draw_line(where, LIB_PAD, 46, 0.4f, LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
-	for (int row = 0; row < LOG_ROWS; ++row) {
-		int age = backlog_row_age(row);
-		if (age < 0 || age >= backlog.count) continue;
-		int slot = backlog_slot(age);
-		const BacklogEntry *entry = &backlog.entries[slot];
-		float y = LOG_TOP + row * LOG_ROW_H, h = LOG_ROW_H - 6.0f;
-		int voiced = log_voice[slot][0] != '\0';
-		round_rect(LIB_PAD, y, BOTTOM_W - 2 * LIB_PAD, h, UI_RADIUS, lighten(theme_item(), age == 0 ? 22 : 12), Z_BOX);
-		float text_x = LIB_PAD + 12.0f, text_w = BOTTOM_W - 2 * LIB_PAD - 24.0f - (voiced ? 36.0f : 0.0f);
-		float line_y = y + 6.0f;
-		if (entry->speaker[0]) {
-			draw_line(entry->speaker, text_x, line_y, 0.38f, speaker_color(entry->color), Z_TEXT, text_w);
-			line_y += 15.0f;
-		}
-		char shown[GS_TEXT_LEN];
-		const char *text = entry->text;
-		while (*text == '\n' || *text == ' ') ++text;
-		snprintf(shown, sizeof(shown), "%s", text);
-		for (char *c = shown; *c; ++c) if (*c == '\n') *c = ' ';
-		int lines = entry->speaker[0] ? 2 : 3;
-		const char *rest = shown;
-		for (int line = 0; line < lines && *rest; ++line) {
-			char part[GS_TEXT_LEN];
-			int last = line == lines - 1;
-			size_t length = fit_prefix(rest, text_w, 0.4f, !last);
-			memcpy(part, rest, length);
-			part[length] = '\0';
-			if (last && length < strlen(rest) && length > 3) strcpy(part + length - 3, "...");
-			draw_line(part, text_x, line_y, 0.4f, theme_text(), Z_TEXT, 0.0f);
-			rest += length;
-			while (*rest == ' ') ++rest;
-			line_y += 14.0f;
-		}
-		if (voiced) {   /* a round play button */
-			float d = 28.0f, bx = BOTTOM_W - LIB_PAD - 10.0f - d, by = y + (h - d) / 2.0f;
-			round_rect(bx, by, d, d, d / 2.0f, theme_accent(), Z_BOX + 0.01f);
-			float cx = bx + d * 0.54f, cy = by + d / 2.0f, t = d * 0.22f;
-			C2D_DrawTriangle(cx - t * 0.8f, cy - t, theme_dark_text(), cx - t * 0.8f, cy + t, theme_dark_text(),
-				cx + t, cy, theme_dark_text(), Z_BOX + 0.02f);
-		}
-	}
-	Button close = log_close_button();
-	round_rect(close.x, close.y, close.w, close.h, UI_RADIUS_CARD, lighten(theme_item(), 8), Z_BOX);
-	draw_centered(close.label, close.x, close.y, close.w, close.h, 0.5f, theme_text(), Z_TEXT);
-}
 
 static void draw_backlog_touch(void)
 {
-	if (lower_h() > 240.0f) {
-		draw_backlog_cards();
+	if (lower_h() > 240.0f) {   /* a phone upright: the Clay layout */
+		draw_backlog_clay();
 		return;
 	}
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
@@ -7634,6 +7587,202 @@ static void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
 		break;
 	}
 #undef L
+}
+
+/* ---------- the backlog, laid out with Clay ----------
+   One description for a phone held upright (the lower page) and one picture (TV, the PC's
+   window: the main screen): an open list, the newest line at the bottom on a card of its
+   own, each line with who said it (in their colour) and a Voice tag when it can be heard
+   again; a heading with where you are, and Back to the story. Up / Down (or a drag) go
+   back through it; A or a tap plays a line's voice again. Lines are wrapped by wrap.c. */
+#define LOG_SHOWN 14   /* lines laid out at once (enough to fill a tall screen) */
+static int log_pick = -1;   /* the mouse over a line (one picture) */
+static int log_entry_age[LOG_SHOWN], log_entry_count;
+static Clay_BoundingBox log_entry_box[LOG_SHOWN], log_back_box;
+
+static int backlog_clay_active(void)
+{
+	return options_clay_active();
+}
+
+static void log_play_voice(int age)
+{
+	if (age < 0 || age >= backlog.count) return;
+	const char *voice = log_voice[backlog_slot(age)];
+	if (!voice[0]) return;
+	GsEvent replay;
+	memset(&replay, 0, sizeof(replay));
+	snprintf(replay.asset, sizeof(replay.asset), "%s", voice);
+	audio_stop_sfx();
+	play_audio_event(&replay, 0);
+}
+
+static void log_layout_chrome(float W, float H, int wide)
+{
+	const Clay_Color bg = CC(LIB_BG), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
+	static char where[32];
+	snprintf(where, sizeof(where), "%d / %d", backlog.count - backlog_view, backlog.count);
+	CLAY({.id = CLAY_ID("lscreen"), .layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, wide ? 8 : 12, 8},
+			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
+			CLAY_TEXT(CLAY_STRING("Backlog"), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 18 : 24, .fontId = 1}));
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+			CLAY_TEXT(clay_str(where), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+		}
+		CLAY({.id = CLAY_ID("lmiddle"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 6, wide ? 6 : 12},
+			.childGap = 10, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}, .layoutDirection = wide ? CLAY_LEFT_TO_RIGHT : CLAY_TOP_TO_BOTTOM},
+			.backgroundColor = bg}) {
+			CLAY_TEXT(clay_str(wide ? "Up / Down: earlier and later   A: hear it again" : "Drag for earlier lines; tap one to hear it again"),
+				CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+			if (wide) CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+			CLAY({.id = CLAY_ID("lback"), .layout = {.sizing = {wide ? CLAY_SIZING_FIXED(130) : CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 26 : 40)},
+				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+				.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 13 : 20)}) {
+				CLAY_TEXT(CLAY_STRING("Back to the story"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = wide ? 12 : 15}));
+			}
+		}
+	}
+}
+
+static void draw_backlog_clay(void)
+{
+	const int wide = options_clay_wide();
+	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
+	const float zb = wide ? Z_OVERLAY : Z_BOX, zt = wide ? Z_OVERLAY_TEXT : Z_TEXT;
+	const uint16_t f_text = wide ? 13 : 14, f_who = wide ? 11 : 12;
+	clay_setup(W, H);
+	if (!clay_ready) return;
+	Clay_BeginLayout();
+	log_layout_chrome(W, H, wide);
+	Clay_EndLayout();
+	Clay_ElementData middle = Clay_GetElementData(CLAY_ID("lmiddle"));
+	float top = middle.found ? middle.boundingBox.y : 40.0f, band = middle.found ? middle.boundingBox.height : H - 90.0f;
+	/* the lines, wrapped here (wrap.c knows Japanese line breaking) */
+	static char lines[LOG_SHOWN][8][160];
+	int line_counts[LOG_SHOWN];
+	log_entry_count = 0;
+	for (int age = backlog_view; age < backlog.count && log_entry_count < LOG_SHOWN; ++age) {
+		int k = log_entry_count++;
+		log_entry_age[k] = age;
+		const BacklogEntry *entry = &backlog.entries[backlog_slot(age)];
+		char shown[GS_TEXT_LEN];
+		const char *source = entry->text;
+		while (*source == '\n' || *source == ' ') ++source;
+		snprintf(shown, sizeof(shown), "%s", source);
+		unsigned short starts[16], ends[16];
+		float previous = measure_scale;
+		measure_scale = (float)f_text / 30.0f;
+		int count = wrap_text_lines(shown, W - 2.0f * LIB_PAD - 24.0f, measure_text, NULL, starts, ends, 16);
+		measure_scale = previous;
+		line_counts[k] = 0;
+		for (int l = 0; l < count && l < 8; ++l) {
+			size_t length = (size_t)(ends[l] - starts[l]);
+			if (length >= sizeof(lines[k][l])) length = sizeof(lines[k][l]) - 1;
+			memcpy(lines[k][l], shown + starts[l], length);
+			lines[k][l][length] = '\0';
+			++line_counts[k];
+		}
+	}
+	Clay_BeginLayout();
+	CLAY({.id = CLAY_ID("llist"), .layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(band)}, .padding = {LIB_PAD, LIB_PAD, 4, 6},
+		.childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM, .childAlignment = {.y = CLAY_ALIGN_Y_BOTTOM}}}) {
+		for (int k = log_entry_count - 1; k >= 0; --k) {   /* oldest at the top, the newest shown at the bottom */
+			int age = log_entry_age[k], slot = backlog_slot(age), current = age == backlog_view;
+			const BacklogEntry *entry = &backlog.entries[slot];
+			CLAY({.id = CLAY_IDI("lentry", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {12, 12, 8, 8},
+				.childGap = 2, .layoutDirection = CLAY_TOP_TO_BOTTOM},
+				.backgroundColor = current ? CC(LIB_CARD) : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
+				int voiced = log_voice[slot][0] != '\0';
+				if (entry->speaker[0] || voiced) {
+					CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
+						CLAY_TEXT(clay_str(entry->speaker[0] ? entry->speaker : " "), CLAY_TEXT_CONFIG({.textColor = CC(speaker_color(entry->color)),
+							.fontSize = f_who, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+						CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+						if (voiced) CLAY_TEXT(CLAY_STRING("Voice"), CLAY_TEXT_CONFIG({.textColor = CC(LIB_ACCENT), .fontSize = f_who}));
+					}
+				}
+				for (int l = 0; l < line_counts[k]; ++l)
+					CLAY_TEXT(clay_str(lines[k][l]), CLAY_TEXT_CONFIG({.textColor = current || age == 0 ? CC(LIB_TEXT) : CC(LIB_DIM),
+						.fontSize = f_text, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+			}
+		}
+	}
+	Clay_RenderCommandArray list = Clay_EndLayout();
+	for (int k = 0; k < log_entry_count; ++k) {
+		Clay_ElementData data = Clay_GetElementData(CLAY_IDI("lentry", k));
+		log_entry_box[k] = data.found ? data.boundingBox : (Clay_BoundingBox){0};
+		log_entry_box[k].y += top;
+	}
+	for (int32_t i = 0; i < list.length; ++i) Clay_RenderCommandArray_Get(&list, i)->boundingBox.y += top;
+	if (wide) rect(0, 0, W, H, LIB_BG, Z_SPRITE + 0.05f);   /* over the scene */
+	else rect(0, 0, W, H, LIB_BG, Z_BG + 0.02f);
+	clay_draw(list, zb, zt);
+	/* the heading and Back over the list (laid out again: commands live until the next layout) */
+	Clay_BeginLayout();
+	log_layout_chrome(W, H, wide);
+	Clay_RenderCommandArray chrome = Clay_EndLayout();
+	Clay_ElementData back = Clay_GetElementData(CLAY_ID("lback"));
+	log_back_box = back.found ? back.boundingBox : (Clay_BoundingBox){0};
+	clay_draw(chrome, wide ? Z_HEADER : Z_OVERLAY, wide ? Z_HEADER_TEXT : Z_OVERLAY_TEXT);
+	if (wide) {   /* the mouse: a click on a line plays it, on Back closes */
+		for (int k = 0; k < log_entry_count; ++k) {
+			Clay_BoundingBox b = log_entry_box[k];
+			if (b.y < top || b.y + b.height > top + band) continue;
+			hot_add(b.x, b.y, b.width, b.height, &log_pick, k);
+		}
+		hot_add(log_back_box.x, log_back_box.y, log_back_box.width, log_back_box.height, &log_pick, LOG_SHOWN);
+	}
+}
+
+static int log_in_box(Clay_BoundingBox b, float x, float y)
+{
+	return x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height;
+}
+
+/* The keys are handled as before (Up / Down, Left / Right by five, B / L close); this adds A,
+   the mouse and touch. */
+static void backlog_clay_input(u32 down, u32 held)
+{
+	if (log_pick >= 0) {   /* the mouse over a line or Back (one picture) */
+		int pick = log_pick;
+		log_pick = -1;
+		if (down & KEY_A) {
+			if (pick == LOG_SHOWN) close_panel();
+			else if (pick < log_entry_count) log_play_voice(log_entry_age[pick]);
+			return;
+		}
+	}
+	if (down & KEY_A) {
+		log_play_voice(backlog_view);
+		return;
+	}
+	touchPosition touch;
+	if (down & KEY_TOUCH) {
+		hidTouchRead(&touch);
+		log_drag = 1;
+		log_drag_moved = 0;
+		log_drag_y = touch.py;
+		log_drag_x = touch.px;
+		log_drag_start = touch.py;
+		return;
+	}
+	if (log_drag && (held & KEY_TOUCH)) {
+		hidTouchRead(&touch);
+		float delta = (float)touch.py - log_drag_y;
+		const float step = 28.0f;   /* a drag down shows older lines, like scrolling a list */
+		while (delta >= step) { scroll_backlog(1); log_drag_y += step; delta -= step; log_drag_moved = 1; }
+		while (delta <= -step) { scroll_backlog(-1); log_drag_y -= step; delta += step; log_drag_moved = 1; }
+		if (fabsf((float)touch.py - log_drag_start) > 8.0f) log_drag_moved = 1;
+		return;
+	}
+	if (log_drag && !(held & KEY_TOUCH)) {   /* lifted: a tap */
+		log_drag = 0;
+		if (log_drag_moved) return;
+		if (log_in_box(log_back_box, log_drag_x, log_drag_start)) { close_panel(); return; }
+		for (int k = 0; k < log_entry_count; ++k)
+			if (log_in_box(log_entry_box[k], log_drag_x, log_drag_start)) { log_play_voice(log_entry_age[k]); return; }
+	}
 }
 
 /* ---------- the quick menu, laid out with Clay ----------
@@ -11673,7 +11822,8 @@ static void handle_panel_input(u32 down, u32 repeat)
 		if (repeat & KEY_DLEFT) {
 			scroll_backlog(5);
 		}
-		backlog_touch_input(down, hidKeysHeld());
+		if (backlog_clay_active()) backlog_clay_input(down, hidKeysHeld());
+		else backlog_touch_input(down, hidKeysHeld());
 		if (down & (KEY_B | KEY_L)) {
 			close_panel();
 		}

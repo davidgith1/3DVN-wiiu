@@ -6231,8 +6231,14 @@ static void slot_label(int slot, char *label, size_t size, size_t preview_chars)
 
 static const char *slot_panel_header(void);
 
+static void draw_saves_clay(float width, float height, int wide);
+
 static void draw_slot_list(void)
 {
+	if (options_clay_wide()) {   /* one picture (TV, the PC's window): the Clay layout */
+		draw_saves_clay(TOP_W, TOP_H, 1);
+		return;
+	}
 	draw_backdrop(IMG_MENU_BG, 225);
 	draw_line(slot_panel_header(), 40, 6, 0.55f,
 		theme_accent(), Z_OVERLAY_TEXT, TOP_W - 80);
@@ -6484,19 +6490,10 @@ static int slot_panel_buttons(Button *out, const char **labels, int *slot_count)
 		snprintf(ask, sizeof(ask), "Delete save %d", slot_deleting + 1);
 		labels[0] = ask;
 		*slot_count = 0;
-		if (lower_h() > 240.0f) {   /* a dialog over the Saves screen: Delete and Cancel side by side */
-			float w = BOTTOM_W - 2.0f * LIB_PAD - 24.0f, y = lower_h() / 2.0f + 18.0f, half = (w - 10.0f) / 2.0f;
-			out[0] = (Button){LIB_PAD + 12.0f, y, half, 40.0f, "Delete"};
-			out[1] = (Button){LIB_PAD + 12.0f + half + 10.0f, y, half, 40.0f, "Cancel"};
-			return 2;
-		}
 		return touch_list_buttons(out, labels, 1, "Cancel");
 	}
 	int count = slot_touch_labels(labels);
 	touch_list_buttons(out, labels, count, "Back");
-	if (lower_h() > 240.0f) {   /* a phone upright: cards below the heading */
-		for (int i = 0; i < count; ++i) out[i] = (Button){LIB_PAD, 74.0f + (float)i * 62.0f, BOTTOM_W - 2.0f * LIB_PAD - 8.0f, 54.0f, labels[i]};
-	}
 	Button back = out[count];
 	float half = (back.w - 6.0f) / 2.0f;
 	out[count] = (Button){back.x, back.y, half, back.h, slot_delete_mode ? "Delete: tap a save" : "Delete"};
@@ -6537,271 +6534,16 @@ static void slot_when(long long at, char *out, size_t size)
 }
 
 
-/* ---------- Saves on a tall lower screen (a phone upright) ----------
-   Save / Load tabs, the autosave, the slots as a two-column grid of cards (the scene's
-   picture on top), and at the bottom "Save in slot N" / "Load slot N" with a delete button.
-   A slot is chosen first (a tap, the D-pad), then the big button acts (or a second tap, or A). */
-typedef struct { float x, y, w, h; } Box;
-static void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
-static void confirm_slot(void);
-enum { SV_TABS_Y = 46, SV_TABS_H = 34 };
-static int saves_scroll;      /* first row of the grid in view */
-static float saves_drag_y, saves_drag_x;   /* a drag on the grid scrolls it; where it went down */
-static int saves_dragging, saves_drag_moved;
-static float saves_tap_y;
-
-static int saves_tabs(void) { return mode == MODE_PLAY; }   /* the title screen only loads */
-static float saves_auto_y(void) { return SV_TABS_Y + (saves_tabs() ? SV_TABS_H + 14.0f : 0.0f) + 18.0f; }
-static int saves_show_auto(void) { return resume_info.used; }
-static float saves_grid_y(void) { return saves_auto_y() + (saves_show_auto() ? 62.0f + 12.0f : 0.0f) + 20.0f; }
-static float saves_bar_y(void) { return lower_h() - 58.0f; }
-static float saves_card_w(void) { return (BOTTOM_W - 2.0f * LIB_PAD - 10.0f) / 2.0f; }
-static float saves_card_h(void) { return saves_card_w() * 9.0f / 16.0f + 38.0f; }
-static float saves_pitch(void) { return saves_card_h() + 10.0f; }
-static int saves_rows_shown(void)
-{
-	int rows = (int)((saves_bar_y() - 10.0f - saves_grid_y() + 10.0f) / saves_pitch());
-	return rows < 1 ? 1 : rows;
-}
-static int saves_rows(void) { return (SAVE_SLOTS + 1) / 2; }
-static void saves_keep_visible(void)
-{
-	int row = panel_cursor / 2, shown = saves_rows_shown();
-	if (row < saves_scroll) saves_scroll = row;
-	if (row >= saves_scroll + shown) saves_scroll = row - shown + 1;
-	if (saves_scroll > saves_rows() - shown) saves_scroll = saves_rows() - shown;
-	if (saves_scroll < 0) saves_scroll = 0;
-}
-static Box saves_card(int slot)
-{
-	float w = saves_card_w();
-	int row = slot / 2 - saves_scroll, column = slot % 2;
-	return (Box){LIB_PAD + (float)column * (w + 10.0f), saves_grid_y() + (float)row * saves_pitch(), w, saves_card_h()};
-}
-static Box saves_action(void) { return (Box){LIB_PAD, saves_bar_y(), BOTTOM_W - 2.0f * LIB_PAD - 54.0f, 44.0f}; }
-static Box saves_delete(void) { return (Box){BOTTOM_W - LIB_PAD - 44.0f, saves_bar_y(), 44.0f, 44.0f}; }
-
-static void slot_when(long long at, char *out, size_t size);
-
-/* A save's picture in a box: the saved scene's background, or a + for an empty slot. */
-static void saves_picture(const SlotInfo *info, float x, float y, float w, float h, float z)
-{
-	Picture *picture = info->used && info->bg[0] ? get_picture("bg", info->bg) : NULL;
-	if (picture != NULL) draw_picture_cover(picture, x, y, w, h, z);
-	else {
-		rect(x, y, w, h, C2D_Color32(17, 28, 36, 255), z);
-		if (!info->used) draw_centered("+", x, y, w, h, 0.7f, C2D_Color32(90, 110, 122, 255), z + 0.002f);
-	}
-}
-
-static void draw_saves_tall(void)
-{
-	rect(0, 0, BOTTOM_W, lower_h(), LIB_BG, Z_BG);
-	draw_heading("Saves", LIB_PAD, 8.0f, 0.8f, LIB_TEXT, Z_TEXT, 0.0f);
-	const char *game_title = config.title[0] != '\0' ? config.title : game_name;
-	float prev = measure_scale;
-	measure_scale = 0.38f;
-	float gw = measure_text(game_title, strlen(game_title), NULL);
-	measure_scale = prev;
-	if (gw > 150.0f) gw = 150.0f;
-	draw_line(game_title, BOTTOM_W - LIB_PAD - gw, 18.0f, 0.38f, LIB_DIM, Z_TEXT, 150.0f);
-	if (saves_tabs()) {   /* Save here | Load */
-		float tw = BOTTOM_W - 2.0f * LIB_PAD;
-		round_rect(LIB_PAD, SV_TABS_Y, tw, SV_TABS_H, SV_TABS_H / 2.0f, LIB_CARD, Z_BOX);
-		int saving = panel == PANEL_SAVE;
-		round_rect(LIB_PAD + 3.0f + (saving ? 0.0f : tw / 2.0f), SV_TABS_Y + 3.0f, tw / 2.0f - 6.0f, SV_TABS_H - 6.0f,
-			(SV_TABS_H - 6.0f) / 2.0f, LIB_TEXT, Z_BOX + 0.005f);
-		draw_centered("Save here", LIB_PAD, SV_TABS_Y, tw / 2.0f, SV_TABS_H, 0.44f, saving ? LIB_ON_ACCENT : LIB_DIM, Z_TEXT);
-		draw_centered("Load", LIB_PAD + tw / 2.0f, SV_TABS_Y, tw / 2.0f, SV_TABS_H, 0.44f, saving ? LIB_DIM : LIB_ON_ACCENT, Z_TEXT);
-	}
-	char line[96], when[32];
-	if (saves_show_auto()) {
-		float ay = saves_auto_y();
-		draw_line("Automatic", LIB_PAD, ay - 18.0f, 0.38f, LIB_DIM, Z_TEXT, 0.0f);
-		round_rect(LIB_PAD, ay, BOTTOM_W - 2.0f * LIB_PAD, 62.0f, 12.0f, LIB_CARD, Z_BOX);
-		saves_picture(&resume_info, LIB_PAD + 8.0f, ay + 8.0f, 82.0f, 46.0f, Z_BOX + 0.005f);
-		slot_when(resume_info.saved_at, when, sizeof(when));
-		snprintf(line, sizeof(line), "Autosave  \xc2\xb7  %s", when);
-		draw_line(line, LIB_PAD + 100.0f, ay + 11.0f, 0.44f, LIB_TEXT, Z_TEXT, BOTTOM_W - 2 * LIB_PAD - 110.0f);
-		draw_line(resume_info.preview, LIB_PAD + 100.0f, ay + 32.0f, 0.36f, LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD - 110.0f);
-	}
-	int used = 0;
-	for (int i = 0; i < SAVE_SLOTS; ++i) used += slots[i].used;
-	float gy = saves_grid_y();
-	draw_line("Slots", LIB_PAD, gy - 18.0f, 0.38f, LIB_DIM, Z_TEXT, 0.0f);
-	snprintf(line, sizeof(line), "%d of %d used", used, SAVE_SLOTS);
-	prev = measure_scale;
-	measure_scale = 0.36f;
-	float uw = measure_text(line, strlen(line), NULL);
-	measure_scale = prev;
-	draw_line(line, BOTTOM_W - LIB_PAD - uw, gy - 18.0f, 0.36f, LIB_DIM, Z_TEXT, 0.0f);
-	if (saves_scroll > saves_rows() - saves_rows_shown()) saves_scroll = saves_rows() - saves_rows_shown();
-	if (saves_scroll < 0) saves_scroll = 0;
-	int first = saves_scroll * 2, last = first + saves_rows_shown() * 2;
-	for (int slot = first; slot < SAVE_SLOTS && slot < last; ++slot) {
-		Box c = saves_card(slot);
-		int chosen = slot == panel_cursor && !list_extra_focus;
-		if (slot == panel_cursor) round_rect(c.x - 2.0f, c.y - 2.0f, c.w + 4.0f, c.h + 4.0f, 14.0f, LIB_ACCENT, Z_BOX - 0.002f);
-		round_rect(c.x, c.y, c.w, c.h, 12.0f, LIB_CARD, Z_BOX);
-		float ph = c.w * 9.0f / 16.0f;
-		saves_picture(&slots[slot], c.x + 4.0f, c.y + 4.0f, c.w - 8.0f, ph - 4.0f, Z_BOX + 0.005f);
-		if (slots[slot].used) {
-			snprintf(line, sizeof(line), "Slot %d", slot + 1);
-			slot_when(slots[slot].saved_at, when, sizeof(when));
-		} else {
-			snprintf(line, sizeof(line), "Slot %d  \xc2\xb7  empty", slot + 1);
-			snprintf(when, sizeof(when), "%s", panel == PANEL_SAVE ? "Tap to choose" : "Nothing saved");
-		}
-		draw_line(line, c.x + 10.0f, c.y + ph + 4.0f, 0.42f, LIB_TEXT, Z_TEXT, c.w - 20.0f);
-		draw_line(when, c.x + 10.0f, c.y + ph + 20.0f, 0.36f, LIB_DIM, Z_TEXT, c.w - 20.0f);
-		(void)chosen;
-	}
-	if (saves_rows() > saves_rows_shown()) {   /* a thin scrollbar */
-		float track = (float)saves_rows_shown() * saves_pitch() - 10.0f;
-		float bar = track * (float)saves_rows_shown() / (float)saves_rows();
-		float at = track * (float)saves_scroll / (float)saves_rows();
-		rect(BOTTOM_W - 5.0f, gy + at, 3.0f, bar, C2D_Color32(90, 110, 122, 255), Z_TEXT);
-	}
-	/* the bar: the big button and delete */
-	rect(0, saves_bar_y() - 10.0f, BOTTOM_W, lower_h() - saves_bar_y() + 10.0f, LIB_BG, Z_TEXT - 0.02f);
-	Box a = saves_action(), d = saves_delete();
-	int can = panel == PANEL_SAVE || slots[panel_cursor].used;
-	if (notice[0] != '\0') snprintf(line, sizeof(line), "%s", notice);
-	else if (panel == PANEL_SAVE) snprintf(line, sizeof(line), slots[panel_cursor].used ? "Save over slot %d" : "Save in slot %d", panel_cursor + 1);
-	else snprintf(line, sizeof(line), can ? "Load slot %d" : "Slot %d is empty", panel_cursor + 1);
-	if (list_extra_focus == 1) round_rect(a.x - 2.0f, a.y - 2.0f, a.w + 4.0f, a.h + 4.0f, 24.0f, LIB_TEXT, Z_TEXT - 0.012f);
-	round_rect(a.x, a.y, a.w, a.h, 22.0f, can ? LIB_ACCENT : LIB_CARD, Z_TEXT - 0.01f);
-	draw_centered(line, a.x, a.y, a.w, a.h, 0.5f, can ? LIB_ON_ACCENT : LIB_DIM, Z_TEXT);
-	int del = slots[panel_cursor].used;
-	round_rect(d.x, d.y, d.w, d.h, 22.0f, list_extra_focus == 2 ? LIB_ACCENT : LIB_CARD, Z_TEXT - 0.01f);
-	u32 ink = !del ? C2D_Color32(80, 98, 110, 255) : list_extra_focus == 2 ? LIB_ON_ACCENT : LIB_TEXT;
-	{   /* a bin */
-		float cx = d.x + d.w / 2.0f, cy = d.y + d.h / 2.0f;
-		draw_stroke(cx - 8, cy - 6, cx + 8, cy - 6, 1.8f, ink, Z_TEXT);
-		draw_stroke(cx - 3, cy - 6, cx - 3, cy - 9, 1.8f, ink, Z_TEXT);
-		draw_stroke(cx - 3, cy - 9, cx + 3, cy - 9, 1.8f, ink, Z_TEXT);
-		draw_stroke(cx + 3, cy - 9, cx + 3, cy - 6, 1.8f, ink, Z_TEXT);
-		draw_stroke(cx - 6, cy - 6, cx - 5, cy + 9, 1.8f, ink, Z_TEXT);
-		draw_stroke(cx - 5, cy + 9, cx + 5, cy + 9, 1.8f, ink, Z_TEXT);
-		draw_stroke(cx + 5, cy + 9, cx + 6, cy - 6, 1.8f, ink, Z_TEXT);
-	}
-}
-
-static int in_box(Box b, float x, float y) { return x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h; }
-
-/* The tall Saves screen's input. Returns 1 when it handled the keys. */
-static int saves_tall_input(u32 down, u32 repeat)
-{
-	if (lower_h() <= 240.0f || slot_deleting >= 0) return 0;
-	if (down & KEY_B) { close_panel(); return 1; }
-	if (saves_tabs() && (down & (KEY_L | KEY_R))) {   /* shoulders: the other tab */
-		panel = panel == PANEL_SAVE ? PANEL_LOAD : PANEL_SAVE;
-		notice[0] = '\0';
-		return 1;
-	}
-	if ((down & KEY_Y) && slots[panel_cursor].used) { slot_deleting = panel_cursor; return 1; }
-	if (list_extra_focus) {   /* the bar: 1 the big button, 2 delete */
-		if (repeat & KEY_DUP) list_extra_focus = 0;
-		if (repeat & KEY_DRIGHT) list_extra_focus = 2;
-		if (repeat & KEY_DLEFT) list_extra_focus = 1;
-		if (down & KEY_A) {
-			if (list_extra_focus == 2) { if (slots[panel_cursor].used) slot_deleting = panel_cursor; }
-			else confirm_slot();
-		}
-		return 1;
-	}
-	if ((repeat & KEY_DRIGHT) && panel_cursor % 2 == 0 && panel_cursor + 1 < SAVE_SLOTS) ++panel_cursor;
-	if ((repeat & KEY_DLEFT) && panel_cursor % 2 == 1) --panel_cursor;
-	if (repeat & KEY_DUP) { if (panel_cursor >= 2) panel_cursor -= 2; }
-	if (repeat & KEY_DDOWN) {
-		if (panel_cursor + 2 < SAVE_SLOTS) panel_cursor += 2;
-		else list_extra_focus = 1;
-	}
-	if (repeat & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)) {
-		notice[0] = '\0';
-		saves_keep_visible();
-	}
-	if (down & KEY_A) { confirm_slot(); return 1; }
-	touchPosition t;
-	if (down & KEY_TOUCH) {
-		hidTouchRead(&t);
-		saves_dragging = 1;
-		saves_drag_moved = 0;
-		saves_drag_y = (float)t.py;
-		saves_tap_y = (float)t.py;
-		saves_drag_x = (float)t.px;
-		return 1;
-	}
-	if (saves_dragging && (hidKeysHeld() & KEY_TOUCH)) {   /* a drag on the grid scrolls it */
-		hidTouchRead(&t);
-		float delta = (float)t.py - saves_drag_y;
-		if (delta > 8.0f || delta < -8.0f) saves_drag_moved = 1;
-		while (delta <= -saves_pitch() * 0.6f && saves_scroll < saves_rows() - saves_rows_shown()) {
-			++saves_scroll; saves_drag_y -= saves_pitch() * 0.6f; delta += saves_pitch() * 0.6f;
-		}
-		while (delta >= saves_pitch() * 0.6f && saves_scroll > 0) {
-			--saves_scroll; saves_drag_y += saves_pitch() * 0.6f; delta -= saves_pitch() * 0.6f;
-		}
-		/* keep the cursor in view without scrolling back */
-		int shown = saves_rows_shown();
-		if (panel_cursor / 2 < saves_scroll) panel_cursor = saves_scroll * 2 + panel_cursor % 2;
-		if (panel_cursor / 2 >= saves_scroll + shown) panel_cursor = (saves_scroll + shown - 1) * 2 + panel_cursor % 2;
-		return 1;
-	}
-	if (saves_dragging && !(hidKeysHeld() & KEY_TOUCH)) {   /* lifted: a tap where it went down */
-		saves_dragging = 0;
-		if (saves_drag_moved) return 1;
-		float x = saves_drag_x, y = saves_tap_y;
-		notice[0] = '\0';
-		if (saves_tabs() && y >= SV_TABS_Y && y < SV_TABS_Y + SV_TABS_H) {
-			panel = x < BOTTOM_W / 2.0f ? PANEL_SAVE : PANEL_LOAD;
-			return 1;
-		}
-		if (saves_show_auto() && panel == PANEL_LOAD && y >= saves_auto_y() && y < saves_auto_y() + 62.0f) {
-			if (load_slot(RESUME_SLOT)) { panel = panel_return = PANEL_NONE; mode = MODE_PLAY; }
-			return 1;
-		}
-		if (in_box(saves_action(), x, y)) { list_extra_focus = 0; confirm_slot(); return 1; }
-		if (in_box(saves_delete(), x, y)) {
-			if (slots[panel_cursor].used) slot_deleting = panel_cursor;
-			return 1;
-		}
-		int first = saves_scroll * 2, last = first + saves_rows_shown() * 2;
-		for (int slot = first; slot < SAVE_SLOTS && slot < last; ++slot) {
-			if (!in_box(saves_card(slot), x, y)) continue;
-			list_extra_focus = 0;
-			if (slot == panel_cursor) confirm_slot();   /* a second tap acts */
-			else panel_cursor = slot;
-			return 1;
-		}
-	}
-	return 1;
-}
-
 static void draw_slot_panel(void)
 {
+	if (lower_h() > 240.0f) {   /* a phone upright: the Clay layout */
+		draw_saves_clay(BOTTOM_W, lower_h(), 0);
+		return;
+	}
 	const char *labels[SAVE_SLOTS];
 	Button buttons[SAVE_SLOTS + 2];
 	int slot_count;
 	int total = slot_panel_buttons(buttons, labels, &slot_count);
-	if (lower_h() > 240.0f) {
-		draw_saves_tall();
-		if (slot_deleting >= 0) {   /* the question, over it */
-			rect(0, 0, BOTTOM_W, lower_h(), C2D_Color32(4, 10, 14, 190), Z_OVERLAY - 0.01f);
-			float cy = lower_h() / 2.0f - 70.0f;
-			round_rect(LIB_PAD, cy, BOTTOM_W - 2.0f * LIB_PAD, 148.0f, 18.0f, C2D_Color32(24, 38, 48, 255), Z_OVERLAY);
-			char title[48];
-			snprintf(title, sizeof(title), "Delete save %d?", slot_deleting + 1);
-			draw_heading(title, LIB_PAD + 14.0f, cy + 14.0f, 0.6f, LIB_TEXT, Z_OVERLAY_TEXT, 0.0f);
-			draw_line("It can't be undone.", LIB_PAD + 14.0f, cy + 46.0f, 0.42f, LIB_DIM, Z_OVERLAY_TEXT, 0.0f);
-			round_rect(buttons[0].x, buttons[0].y, buttons[0].w, buttons[0].h, 20.0f, C2D_Color32(214, 84, 84, 255), Z_OVERLAY + 0.01f);
-			draw_centered("Delete", buttons[0].x, buttons[0].y, buttons[0].w, buttons[0].h, 0.48f, LIB_TEXT, Z_OVERLAY_TEXT);
-			round_rect(buttons[1].x, buttons[1].y, buttons[1].w, buttons[1].h, 20.0f, C2D_Color32(40, 58, 70, 255), Z_OVERLAY + 0.01f);
-			draw_centered("Cancel", buttons[1].x, buttons[1].y, buttons[1].w, buttons[1].h, 0.48f, LIB_TEXT, Z_OVERLAY_TEXT);
-		}
-		(void)total;
-		return;
-	}
 	draw_touch_buttons(slot_panel_header(), buttons, total,
 		slot_deleting >= 0 ? -1 : list_extra_focus ? slot_count + 1 : panel_cursor - slot_first());
 	if (slot_deleting < 0) draw_touch_scrollbar(slot_first(), SLOT_VISIBLE, SAVE_SLOTS);
@@ -7263,6 +7005,505 @@ static void options_clay_input(u32 down, u32 repeat)
 	}
 }
 
+
+/* ---------- Saves, laid out with Clay ----------
+   One description for a phone held upright (the lower screen) and a TV or the PC's window
+   (the main screen): "Saves" and the game, Save here | Load tabs (in a game), the autosave,
+   the slots as a grid of cards (the scene's picture on top) and the big "Save in slot N" /
+   "Load slot N" button with a delete button. On a phone all of it is stacked and the grid
+   has two columns; on a wide screen the heading, tabs, autosave and buttons are a column at
+   the left and the grid takes as many columns as fit. A slot is chosen first (a tap, a click,
+   the D-pad), then the big button acts (or a second tap, or A). Pictures are drawn after the
+   layout into the boxes Clay gave them. */
+enum { SV_TAB_SAVE = 100, SV_TAB_LOAD, SV_AUTO, SV_ACTION, SV_DELETE, SV_YES, SV_NO };   /* below 100: a slot */
+typedef struct { Clay_BoundingBox box; int what; } SvTarget;
+static SvTarget sv_targets[32];
+static int sv_target_count, sv_pick = -1;
+static int sv_columns = 2;          /* the grid's columns, as last laid out (the D-pad follows them) */
+static float sv_top, sv_bottom;     /* the band the grid shows in */
+static float saves_scroll;          /* pixels of the grid scrolled away */
+static int saves_place;             /* just opened: the cursor's row second */
+static int saves_follow;            /* the cursor moved: bring it into view */
+static int saves_dragging, saves_drag_moved;
+static float saves_drag_y, saves_drag_x, saves_drag_start;
+enum { SV_FOCUS_GRID, SV_FOCUS_ACTION, SV_FOCUS_DELETE, SV_FOCUS_AUTO };   /* list_extra_focus */
+#define SV_SIDE_W 160   /* a wide screen: the column at the left */
+#define SV_RED C2D_Color32(214, 84, 84, 255)
+
+static void confirm_slot(void);
+static void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
+
+static int saves_tabs(void) { return mode == MODE_PLAY; }   /* the title screen only loads */
+
+static int saves_clay_active(void) { return options_clay_active(); }
+
+/* A save's picture in a box: the saved scene's background, or a + for an empty slot. */
+static void saves_picture(const SlotInfo *info, float x, float y, float w, float h, float z)
+{
+	Picture *picture = info->used && info->bg[0] ? get_picture("bg", info->bg) : NULL;
+	if (picture != NULL) draw_picture_cover(picture, x, y, w, h, z);
+	else {
+		rect(x, y, w, h, C2D_Color32(17, 28, 36, 255), z);
+		if (!info->used) draw_centered("+", x, y, w, h, 0.7f, C2D_Color32(90, 110, 122, 255), z + 0.002f);
+	}
+}
+
+/* A line of text in a box: a little too wide, shrunk to fit; much too wide, cut with "...".
+   align: 0 left, 1 right, 2 centred. */
+static void sv_text_box(Clay_BoundingBox b, const char *text, float size, u32 color, float z, int align)
+{
+	if (text[0] == '\0' || b.width <= 0.0f) return;
+	char line[160];
+	snprintf(line, sizeof(line), "%s", text);
+	float previous = measure_scale, scale = size / 30.0f;
+	measure_scale = scale;
+	float width = measure_text(line, strlen(line), NULL);
+	if (width > b.width * 1.15f) {   /* cut at a character, "..." after it */
+		size_t length = strlen(line);
+		while (length > 0) {
+			do --length; while (length > 0 && ((unsigned char)line[length] & 0xC0) == 0x80);
+			snprintf(line + length, sizeof(line) - length, "...");
+			width = measure_text(line, strlen(line), NULL);
+			if (width <= b.width) break;
+		}
+	}
+	measure_scale = previous;
+	if (width > b.width) { scale *= b.width / width; width = b.width; }
+	float x = align == 1 ? b.x + b.width - width : align == 2 ? b.x + (b.width - width) / 2.0f : b.x;
+	draw_line(line, x, b.y + (b.height - 30.0f * scale) / 2.0f, scale, color, z, 0.0f);
+}
+
+static void sv_text_in(Clay_ElementId id, const char *text, float size, u32 color, float z, int align)
+{
+	Clay_ElementData data = Clay_GetElementData(id);
+	if (data.found) sv_text_box(data.boundingBox, text, size, color, z, align);
+}
+
+static void sv_add_target(Clay_ElementId id, int what, float dy)
+{
+	Clay_ElementData data = Clay_GetElementData(id);
+	if (!data.found || sv_target_count >= (int)(sizeof(sv_targets) / sizeof(sv_targets[0]))) return;
+	data.boundingBox.y += dy;
+	sv_targets[sv_target_count++] = (SvTarget){data.boundingBox, what};
+}
+
+/* A ring around a focused control: a box with 2 px of padding, coloured when focused. */
+#define SV_RING(name, focused, color, radius) \
+	CLAY({.id = CLAY_ID(name), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(2)}, \
+		.backgroundColor = (focused) ? (color) : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(radius)})
+
+/* Heading, tabs, autosave, "Slots" and the buttons; "middle" is where the grid shows. */
+static void saves_layout_chrome(float width, float height, int wide, const char *used_line)
+{
+	const Clay_Color bg = CC(LIB_BG), card = CC(LIB_CARD), text = CC(LIB_TEXT), dim = CC(LIB_DIM),
+		accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT), none = {0};
+	const uint16_t small = wide ? 10 : 11;
+	int saving = panel == PANEL_SAVE, focus = list_extra_focus;
+	int can = saving || slots[panel_cursor].used;
+	const float bar_h = wide ? 28 : 44, tabs_h = wide ? 22 : 34;
+	CLAY({.id = CLAY_ID("screen"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(height)},
+		.layoutDirection = wide ? CLAY_LEFT_TO_RIGHT : CLAY_TOP_TO_BOTTOM}}) {
+		/* phone: the top band; wide: the column at the left (with the buttons at its foot) */
+		CLAY({.id = CLAY_ID("svside"), .layout = {.sizing = {wide ? CLAY_SIZING_FIXED(SV_SIDE_W) : CLAY_SIZING_GROW(0),
+			wide ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIT(0)}, .padding = {wide ? 10 : LIB_PAD, wide ? 0 : LIB_PAD, 8, wide ? 10 : 6},
+			.childGap = wide ? 6 : 8, .layoutDirection = CLAY_TOP_TO_BOTTOM}, .backgroundColor = bg}) {
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = wide ? 0 : 12,
+				.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}, .layoutDirection = wide ? CLAY_TOP_TO_BOTTOM : CLAY_LEFT_TO_RIGHT}}) {
+				CLAY_TEXT(CLAY_STRING("Saves"), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 18 : 24, .fontId = 1}));
+				CLAY({.id = CLAY_ID("svgame"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(small + 2)}}}) {}
+			}
+			if (saves_tabs()) {   /* Save here | Load */
+				CLAY({.id = CLAY_ID("svtabs"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(tabs_h)}, .padding = CLAY_PADDING_ALL(3)},
+					.backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(tabs_h / 2.0f)}) {
+					for (int t = 0; t < 2; ++t) {
+						int on = (t == 0) == saving;
+						CLAY({.id = CLAY_IDI("svtab", t), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},
+							.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+							.backgroundColor = on ? text : none, .cornerRadius = CLAY_CORNER_RADIUS((tabs_h - 6.0f) / 2.0f)}) {
+							CLAY_TEXT(t == 0 ? CLAY_STRING("Save here") : CLAY_STRING("Load"), CLAY_TEXT_CONFIG({
+								.textColor = on ? on_accent : dim, .fontSize = wide ? 11 : 13, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+						}
+					}
+				}
+			}
+			if (resume_info.used) {   /* the autosave */
+				CLAY_TEXT(CLAY_STRING("Automatic"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = small}));
+				CLAY({.id = CLAY_ID("svautoring"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(2)},
+					.backgroundColor = focus == SV_FOCUS_AUTO ? accent : none, .cornerRadius = CLAY_CORNER_RADIUS(14)}) {
+					CLAY({.id = CLAY_ID("svauto"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+						.padding = CLAY_PADDING_ALL(wide ? 5 : 8), .childGap = wide ? 4 : 10,
+						.layoutDirection = wide ? CLAY_TOP_TO_BOTTOM : CLAY_LEFT_TO_RIGHT}, .backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
+						CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = wide ? 6 : 10,
+							.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+							CLAY({.id = CLAY_ID("svautopic"), .layout = {.sizing = {CLAY_SIZING_FIXED(wide ? 56 : 82), CLAY_SIZING_FIXED(wide ? 32 : 46)}}}) {}
+							CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+								CLAY({.id = CLAY_ID("svautoline"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 13 : 16)}}}) {}
+								CLAY({.id = wide ? CLAY_ID("svautowhen") : CLAY_ID("svautoprev"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(small + 2)}}}) {}
+							}
+						}
+						if (wide) CLAY({.id = CLAY_ID("svautoprev"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(small + 2)}}}) {}
+					}
+				}
+			}
+			if (wide) CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+			else CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 6, 0}}}) {
+				CLAY_TEXT(CLAY_STRING("Slots"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = small}));
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+				CLAY_TEXT(clay_str(used_line), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = small}));
+			}
+			if (wide) {   /* the buttons, at the column's foot */
+				CLAY({.id = CLAY_ID("svbar"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 4,
+					.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+					SV_RING("svactionring", focus == SV_FOCUS_ACTION, text, bar_h / 2.0f + 2.0f) {
+						CLAY({.id = CLAY_ID("svaction"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(bar_h)}},
+							.backgroundColor = can ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(bar_h / 2.0f)}) {}
+					}
+					CLAY({.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(2)}}) {
+						CLAY({.id = CLAY_ID("svdelete"), .layout = {.sizing = {CLAY_SIZING_FIXED(bar_h), CLAY_SIZING_FIXED(bar_h)}},
+							.backgroundColor = focus == SV_FOCUS_DELETE ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(bar_h / 2.0f)}) {}
+					}
+				}
+			}
+		}
+		/* wide: the grid's column ("Slots" over it); phone: the grid's band */
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}, .padding = {wide ? 10 : 0, wide ? 10 : 0, 0, 0},
+			.layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+			if (wide) CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {2, 2, 12, 6},
+				.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
+				CLAY_TEXT(CLAY_STRING("Slots"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = small}));
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+				CLAY_TEXT(clay_str(used_line), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = small}));
+			}
+			CLAY({.id = CLAY_ID("middle"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+		}
+		if (!wide) {   /* phone: the bar at the bottom */
+			CLAY({.id = CLAY_ID("svbar"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+				.padding = {LIB_PAD - 2, LIB_PAD - 2, 8, 10}, .childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+				.backgroundColor = bg}) {
+				SV_RING("svactionring", focus == SV_FOCUS_ACTION, text, bar_h / 2.0f + 2.0f) {
+					CLAY({.id = CLAY_ID("svaction"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(bar_h)}},
+						.backgroundColor = can ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(bar_h / 2.0f)}) {}
+				}
+				CLAY({.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(2)}}) {
+					CLAY({.id = CLAY_ID("svdelete"), .layout = {.sizing = {CLAY_SIZING_FIXED(bar_h), CLAY_SIZING_FIXED(bar_h)}},
+						.backgroundColor = focus == SV_FOCUS_DELETE ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(bar_h / 2.0f)}) {}
+				}
+			}
+		}
+	}
+}
+
+/* The slots: rows of `columns` cards, `card_w` wide, from x = left. */
+static void saves_layout_grid(float width, float left, int columns, float card_w, float gap, int wide)
+{
+	const Clay_Color card = CC(LIB_CARD), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), none = {0};
+	static char lines[SAVE_SLOTS][2][40];
+	const float pic_h = (card_w - 4.0f - 8.0f) * 9.0f / 16.0f;
+	CLAY({.id = CLAY_ID("svgrid"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIT(0)},
+		.padding = {(uint16_t)left, 0, 4, 12}, .childGap = (uint16_t)gap, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+		for (int first = 0; first < SAVE_SLOTS; first += columns) {
+			CLAY({.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)}, .childGap = (uint16_t)gap}}) {
+				for (int slot = first; slot < first + columns && slot < SAVE_SLOTS; ++slot) {
+					const SlotInfo *info = &slots[slot];
+					if (info->used) {
+						snprintf(lines[slot][0], sizeof(lines[slot][0]), "Slot %d", slot + 1);
+						slot_when(info->saved_at, lines[slot][1], sizeof(lines[slot][1]));
+					} else {
+						snprintf(lines[slot][0], sizeof(lines[slot][0]), wide ? "Slot %d" : "Slot %d  \xc2\xb7  empty", slot + 1);
+						snprintf(lines[slot][1], sizeof(lines[slot][1]), "%s", wide ? "Empty"
+							: panel == PANEL_SAVE ? "Tap to choose" : "Nothing saved");
+					}
+					int chosen = slot == panel_cursor;
+					CLAY({.id = CLAY_IDI("svring", slot), .layout = {.sizing = {CLAY_SIZING_FIXED(card_w), CLAY_SIZING_FIT(0)},
+						.padding = CLAY_PADDING_ALL(2)}, .backgroundColor = chosen ? accent : none, .cornerRadius = CLAY_CORNER_RADIUS(14)}) {
+						CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {4, 4, 4, wide ? 5 : 6},
+							.childGap = wide ? 3 : 4, .layoutDirection = CLAY_TOP_TO_BOTTOM},
+							.backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
+							CLAY({.id = CLAY_IDI("svpic", slot), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(pic_h)}}}) {}
+							CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {wide ? 3 : 6, 0, 0, 0},
+								.childGap = 1, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+								CLAY_TEXT(clay_str(lines[slot][0]), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 11 : 13,
+									.wrapMode = CLAY_TEXT_WRAP_NONE}));
+								CLAY_TEXT(clay_str(lines[slot][1]), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = wide ? 10 : 11,
+									.wrapMode = CLAY_TEXT_WRAP_NONE}));
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+/* "Delete save N?" over the screen: Delete (red) and Cancel. */
+static void saves_layout_dialog(float width, float height, int wide, const char *title)
+{
+	const Clay_Color text = CC(LIB_TEXT), dim = CC(LIB_DIM);
+	float w = width - 2.0f * LIB_PAD;
+	if (w > 300.0f) w = 300.0f;
+	const float button_h = wide ? 30 : 40;
+	CLAY({.id = CLAY_ID("svdim"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(height)},
+		.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}, .backgroundColor = CC(C2D_Color32(4, 10, 14, 190))}) {
+		CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(w), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(14),
+			.childGap = 6, .layoutDirection = CLAY_TOP_TO_BOTTOM}, .backgroundColor = CC(C2D_Color32(24, 38, 48, 255)),
+			.cornerRadius = CLAY_CORNER_RADIUS(18)}) {
+			CLAY_TEXT(clay_str(title), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 16 : 18, .fontId = 1}));
+			CLAY_TEXT(CLAY_STRING("It can't be undone."), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = wide ? 12 : 13}));
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, wide ? 8 : 14, 0}, .childGap = 10}}) {
+				CLAY({.id = CLAY_ID("svyes"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(button_h)},
+					.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}, .backgroundColor = CC(SV_RED),
+					.cornerRadius = CLAY_CORNER_RADIUS(button_h / 2.0f)}) {
+					CLAY_TEXT(CLAY_STRING("Delete"), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 13 : 14}));
+				}
+				CLAY({.id = CLAY_ID("svno"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(button_h)},
+					.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}, .backgroundColor = CC(C2D_Color32(40, 58, 70, 255)),
+					.cornerRadius = CLAY_CORNER_RADIUS(button_h / 2.0f)}) {
+					CLAY_TEXT(CLAY_STRING("Cancel"), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 13 : 14}));
+				}
+			}
+		}
+	}
+}
+
+/* A bin, centred in a box. */
+static void draw_bin(Clay_BoundingBox d, u32 ink, float z)
+{
+	float cx = d.x + d.width / 2.0f, cy = d.y + d.height / 2.0f, s = d.height < 40.0f ? 0.75f : 1.0f;
+#define B(a, b, c, e) draw_stroke(cx + (a) * s, cy + (b) * s, cx + (c) * s, cy + (e) * s, 1.8f, ink, z)
+	B(-8, -6, 8, -6); B(-3, -6, -3, -9); B(-3, -9, 3, -9); B(3, -9, 3, -6);
+	B(-6, -6, -5, 9); B(-5, 9, 5, 9); B(5, 9, 6, -6);
+#undef B
+}
+
+static void draw_saves_clay(float width, float height, int wide)
+{
+	static char auto_line[64], auto_when[32], used_line[32], action[48], title[48];
+	clay_setup(width, height);
+	if (!clay_ready) return;
+	if (panel_cursor < 0 || panel_cursor >= SAVE_SLOTS) panel_cursor = 0;
+	if (!saves_tabs() && panel == PANEL_SAVE) panel = PANEL_LOAD;
+	int used = 0;
+	for (int i = 0; i < SAVE_SLOTS; ++i) used += slots[i].used;
+	snprintf(used_line, sizeof(used_line), "%d of %d used", used, SAVE_SLOTS);
+	slot_when(resume_info.saved_at, auto_when, sizeof(auto_when));
+	snprintf(auto_line, sizeof(auto_line), wide ? "Autosave" : "Autosave  \xc2\xb7  %s", auto_when);
+	int can = panel == PANEL_SAVE || slots[panel_cursor].used;
+	if (notice[0] != '\0') snprintf(action, sizeof(action), "%s", notice);
+	else if (panel == PANEL_SAVE) snprintf(action, sizeof(action), slots[panel_cursor].used ? "Save over slot %d" : "Save in slot %d", panel_cursor + 1);
+	else snprintf(action, sizeof(action), can ? "Load slot %d" : "Slot %d is empty", panel_cursor + 1);
+	sv_target_count = 0;
+	rect(0, 0, width, height, LIB_BG, wide ? Z_SPRITE + 0.05f : Z_BG);   /* over the scene's pictures (one picture) */
+
+	/* heading, autosave, buttons: drawn at once (a layout's commands last until the next) */
+	Clay_BeginLayout();
+	saves_layout_chrome(width, height, wide, used_line);
+	Clay_RenderCommandArray chrome = Clay_EndLayout();
+	clay_draw(chrome, Z_OVERLAY, Z_OVERLAY_TEXT);
+	const float small = wide ? 10.0f : 11.0f;
+	sv_text_in(CLAY_ID("svgame"), config.title[0] != '\0' ? config.title : game_name, small, LIB_DIM, Z_OVERLAY_TEXT, wide ? 0 : 1);
+	if (resume_info.used) {
+		Clay_ElementData pic = Clay_GetElementData(CLAY_ID("svautopic"));
+		if (pic.found) saves_picture(&resume_info, pic.boundingBox.x, pic.boundingBox.y, pic.boundingBox.width, pic.boundingBox.height, Z_OVERLAY + 0.05f);
+		sv_text_in(CLAY_ID("svautoline"), auto_line, wide ? 12.0f : 13.0f, LIB_TEXT, Z_OVERLAY_TEXT, 0);
+		if (wide) sv_text_in(CLAY_ID("svautowhen"), auto_when, small, LIB_DIM, Z_OVERLAY_TEXT, 0);
+		sv_text_in(CLAY_ID("svautoprev"), resume_info.preview, small, LIB_DIM, Z_OVERLAY_TEXT, 0);
+	}
+	Clay_ElementData box = Clay_GetElementData(CLAY_ID("svaction"));
+	if (box.found) {   /* the big button's label */
+		Clay_BoundingBox b = box.boundingBox;
+		b.x += 10.0f;
+		b.width -= 20.0f;
+		sv_text_box(b, action, wide ? 12.0f : 15.0f, can ? LIB_ON_ACCENT : LIB_DIM, Z_OVERLAY_TEXT, 2);
+	}
+	box = Clay_GetElementData(CLAY_ID("svdelete"));
+	if (box.found) draw_bin(box.boundingBox, !slots[panel_cursor].used ? C2D_Color32(80, 98, 110, 255)
+		: list_extra_focus == SV_FOCUS_DELETE ? LIB_ON_ACCENT : LIB_TEXT, Z_OVERLAY_TEXT);
+	if (saves_tabs()) {
+		sv_add_target(CLAY_IDI("svtab", 0), SV_TAB_SAVE, 0.0f);
+		sv_add_target(CLAY_IDI("svtab", 1), SV_TAB_LOAD, 0.0f);
+	}
+	if (resume_info.used) sv_add_target(CLAY_ID("svauto"), SV_AUTO, 0.0f);
+	sv_add_target(CLAY_ID("svaction"), SV_ACTION, 0.0f);
+	sv_add_target(CLAY_ID("svdelete"), SV_DELETE, 0.0f);
+	Clay_ElementData middle = Clay_GetElementData(CLAY_ID("middle"));
+	sv_top = middle.found ? middle.boundingBox.y : 120.0f;
+	sv_bottom = middle.found ? middle.boundingBox.y + middle.boundingBox.height : height - 60.0f;
+	float left = wide && middle.found ? middle.boundingBox.x : LIB_PAD;
+	float grid_w = wide && middle.found ? middle.boundingBox.width : width - 2.0f * LIB_PAD;
+
+	/* the grid: as many columns as fit, scrolled to keep the chosen slot in view */
+	const float gap = wide ? 6.0f : 10.0f, min_card = wide ? 76.0f : 120.0f;
+	int columns = (int)((grid_w + gap) / (min_card + gap));
+	if (columns < 1) columns = 1;
+	if (columns > SAVE_SLOTS) columns = SAVE_SLOTS;
+	sv_columns = columns;
+	float card_w = (grid_w - gap * (float)(columns - 1)) / (float)columns;
+	Clay_SetCullingEnabled(false);   /* the grid is taller than the screen: all of it, moved after */
+	Clay_BeginLayout();
+	saves_layout_grid(width, left, columns, card_w, gap, wide);
+	Clay_RenderCommandArray grid = Clay_EndLayout();
+	Clay_SetCullingEnabled(true);
+	Clay_ElementData all = Clay_GetElementData(CLAY_ID("svgrid")), cursor = Clay_GetElementData(CLAY_IDI("svring", panel_cursor));
+	float room = sv_bottom - sv_top, full = all.found ? all.boundingBox.height : room;
+	float max_scroll = full > room ? full - room : 0.0f;
+	if (cursor.found && (saves_place || saves_follow) && !saves_dragging) {
+		float cy = cursor.boundingBox.y, ch = cursor.boundingBox.height;
+		if (saves_place) saves_scroll = cy - ch - gap - 4.0f;   /* the row before it shows above */
+		else if (cy - saves_scroll < 4.0f) saves_scroll = cy - 4.0f;
+		else if (cy + ch - saves_scroll > room - 4.0f) saves_scroll = cy + ch - room + 4.0f;
+	}
+	saves_place = saves_follow = 0;
+	if (saves_scroll > max_scroll) saves_scroll = max_scroll;
+	if (saves_scroll < 0.0f) saves_scroll = 0.0f;
+	float dy = sv_top - saves_scroll;
+	for (int slot = 0; slot < SAVE_SLOTS; ++slot) {
+		Clay_ElementData pic = Clay_GetElementData(CLAY_IDI("svpic", slot));
+		if (!pic.found) continue;
+		Clay_BoundingBox b = pic.boundingBox;
+		b.y += dy;
+		if (b.y + b.height > sv_top && b.y < sv_bottom)
+			saves_picture(&slots[slot], b.x, b.y, b.width, b.height, Z_BOX + 0.05f);
+		sv_add_target(CLAY_IDI("svring", slot), slot, dy);
+	}
+	for (int32_t i = 0; i < grid.length; ++i) Clay_RenderCommandArray_Get(&grid, i)->boundingBox.y += dy;
+	clay_draw(grid, Z_BOX, Z_TEXT);
+	if (max_scroll > 0.0f) {   /* a thin scrollbar */
+		float bar = room * room / full, at = room * saves_scroll / full;
+		rect(width - 5.0f, sv_top + at, 3.0f, bar, C2D_Color32(90, 110, 122, 255), Z_TEXT + 0.01f);
+	}
+
+	if (slot_deleting >= 0) {   /* the question, over it all; only its buttons answer */
+		snprintf(title, sizeof(title), "Delete save %d?", slot_deleting + 1);
+		Clay_BeginLayout();
+		saves_layout_dialog(width, height, wide, title);
+		Clay_RenderCommandArray dialog = Clay_EndLayout();
+		clay_draw(dialog, Z_HEADER, Z_HEADER_TEXT);
+		sv_target_count = 0;
+		sv_add_target(CLAY_ID("svyes"), SV_YES, 0.0f);
+		sv_add_target(CLAY_ID("svno"), SV_NO, 0.0f);
+	}
+	/* the mouse (one-picture layouts): the targets answer it as menus' rows do (hot_rows) */
+	if (wide) {
+		for (int t = 0; t < sv_target_count; ++t) {
+			Clay_BoundingBox b = sv_targets[t].box;
+			if (sv_targets[t].what < SV_TAB_SAVE) {   /* a card: only its part in view */
+				float y0 = b.y > sv_top ? b.y : sv_top, y1 = b.y + b.height < sv_bottom ? b.y + b.height : sv_bottom;
+				if (y1 <= y0) continue;
+				b.y = y0;
+				b.height = y1 - y0;
+			}
+			hot_add(b.x, b.y, b.width, b.height, &sv_pick, t);
+		}
+	}
+}
+
+/* A target chosen (a tap, a click). */
+static void saves_choose(int what)
+{
+	notice[0] = '\0';
+	if (what == SV_YES) { int slot = slot_deleting; slot_deleting = -1; delete_slot(slot); return; }
+	if (what == SV_NO) { slot_deleting = -1; return; }
+	if (what == SV_TAB_SAVE || what == SV_TAB_LOAD) {
+		panel = what == SV_TAB_SAVE ? PANEL_SAVE : PANEL_LOAD;
+		if (panel == PANEL_SAVE && list_extra_focus == SV_FOCUS_AUTO) list_extra_focus = SV_FOCUS_GRID;
+		return;
+	}
+	if (what == SV_AUTO) {
+		if (panel == PANEL_LOAD && resume_info.used && load_slot(RESUME_SLOT)) { panel = panel_return = PANEL_NONE; mode = MODE_PLAY; }
+		return;
+	}
+	if (what == SV_ACTION) { list_extra_focus = SV_FOCUS_GRID; confirm_slot(); return; }
+	if (what == SV_DELETE) {
+		if (slots[panel_cursor].used) slot_deleting = panel_cursor;
+		return;
+	}
+	if (what >= 0 && what < SAVE_SLOTS) {
+		int again = what == panel_cursor && list_extra_focus == SV_FOCUS_GRID;
+		list_extra_focus = SV_FOCUS_GRID;
+		panel_cursor = what;
+		saves_follow = 1;
+		if (again) confirm_slot();   /* a second tap acts */
+	}
+}
+
+static void saves_clay_input(u32 down, u32 repeat)
+{
+	if (sv_pick >= 0 && sv_pick < sv_target_count && (down & KEY_A)) {   /* a click (one picture) */
+		int what = sv_targets[sv_pick].what;
+		sv_pick = -1;
+		saves_choose(what);
+		return;
+	}
+	sv_pick = -1;
+	if (slot_deleting >= 0) {   /* "Delete save N?": A yes, B / Y no */
+		if (down & KEY_A) { saves_choose(SV_YES); return; }
+		if (down & (KEY_B | KEY_Y)) { saves_choose(SV_NO); return; }
+	} else {
+		if (down & KEY_B) { close_panel(); return; }
+		if (saves_tabs() && (down & (KEY_L | KEY_R))) {   /* shoulders: the other tab */
+			saves_choose(panel == PANEL_SAVE ? SV_TAB_LOAD : SV_TAB_SAVE);
+			return;
+		}
+		if (down & KEY_Y) { saves_choose(SV_DELETE); return; }
+		int columns = sv_columns > 0 ? sv_columns : 2, focus = list_extra_focus;
+		if (focus == SV_FOCUS_ACTION || focus == SV_FOCUS_DELETE) {   /* the buttons */
+			if (repeat & KEY_DUP) { list_extra_focus = SV_FOCUS_GRID; saves_follow = 1; }
+			if (repeat & KEY_DRIGHT) list_extra_focus = SV_FOCUS_DELETE;
+			if (repeat & KEY_DLEFT) list_extra_focus = SV_FOCUS_ACTION;
+			if (down & KEY_A) saves_choose(focus == SV_FOCUS_DELETE ? SV_DELETE : SV_ACTION);
+			return;
+		}
+		if (focus == SV_FOCUS_AUTO) {
+			if (repeat & KEY_DDOWN) { list_extra_focus = SV_FOCUS_GRID; saves_follow = 1; }
+			if (down & KEY_A) saves_choose(SV_AUTO);
+			return;
+		}
+		int before = panel_cursor;
+		if ((repeat & KEY_DRIGHT) && panel_cursor % columns < columns - 1 && panel_cursor + 1 < SAVE_SLOTS) ++panel_cursor;
+		if ((repeat & KEY_DLEFT) && panel_cursor % columns > 0) --panel_cursor;
+		if (repeat & KEY_DUP) {
+			if (panel_cursor >= columns) panel_cursor -= columns;
+			else if (resume_info.used && panel == PANEL_LOAD) list_extra_focus = SV_FOCUS_AUTO;
+		}
+		if (repeat & KEY_DDOWN) {
+			if (panel_cursor + columns < SAVE_SLOTS) panel_cursor += columns;
+			else if (panel_cursor / columns < (SAVE_SLOTS - 1) / columns) panel_cursor = SAVE_SLOTS - 1;   /* the last, shorter row */
+			else list_extra_focus = SV_FOCUS_ACTION;
+		}
+		if (panel_cursor != before) { notice[0] = '\0'; saves_follow = 1; }
+		if (down & KEY_A) { confirm_slot(); return; }
+	}
+	/* touch (a phone upright): a drag scrolls the grid, a tap chooses */
+	touchPosition touch;
+	if (down & KEY_TOUCH) {
+		hidTouchRead(&touch);
+		saves_dragging = 1;
+		saves_drag_moved = 0;
+		saves_drag_y = saves_drag_start = (float)touch.py;
+		saves_drag_x = (float)touch.px;
+		return;
+	}
+	if (saves_dragging && (hidKeysHeld() & KEY_TOUCH)) {
+		hidTouchRead(&touch);
+		if (fabsf((float)touch.py - saves_drag_start) > 8.0f) saves_drag_moved = 1;
+		if (saves_drag_moved && slot_deleting < 0) saves_scroll -= (float)touch.py - saves_drag_y;
+		saves_drag_y = (float)touch.py;
+		return;
+	}
+	if (saves_dragging) {   /* lifted: a tap where it went down */
+		saves_dragging = 0;
+		if (saves_drag_moved) return;
+		float x = saves_drag_x, y = saves_drag_start;
+		for (int i = 0; i < sv_target_count; ++i) {
+			const SvTarget *t = &sv_targets[i];
+			if (t->what < SV_TAB_SAVE && (y < sv_top || y >= sv_bottom)) continue;   /* a card under the bands */
+			if (x >= t->box.x && x < t->box.x + t->box.width && y >= t->box.y && y < t->box.y + t->box.height) {
+				saves_choose(t->what);
+				return;
+			}
+		}
+	}
+}
 
 /* Bottom-screen buttons for the Options rows in view (same window as the top screen). */
 static int option_touch_labels(const char **labels)
@@ -11037,7 +11278,7 @@ static void open_panel(Panel which)
 	} else if (which == PANEL_SAVE || which == PANEL_LOAD) {
 		refresh_slots();
 		panel_cursor = last_slot;
-		saves_scroll = panel_cursor / 2 > 0 ? panel_cursor / 2 - 1 : 0;   /* tall Saves: its row second */
+		saves_place = 1;   /* Saves with Clay: its row second */
 	} else if (which == PANEL_GLOSSARY) {
 		panel_cursor = 0;
 		gloss_visible_count = glossary_visible_indices(&glossary, &state, gloss_indices);
@@ -11411,6 +11652,10 @@ static void handle_panel_input(u32 down, u32 repeat)
 	}
 	case PANEL_SAVE:
 	case PANEL_LOAD: {
+		if (saves_clay_active()) {   /* a phone upright, one picture: the Clay layout */
+			saves_clay_input(down, repeat);
+			break;
+		}
 		if (slot_deleting >= 0) {   /* "Delete save N?" waits: A / Delete yes, B / Cancel no */
 			int yes = (down & KEY_A) != 0, no = (down & (KEY_B | KEY_Y)) != 0;
 			if (down & KEY_TOUCH) {
@@ -11427,7 +11672,6 @@ static void handle_panel_input(u32 down, u32 repeat)
 			if (yes || no) slot_deleting = -1;
 			break;
 		}
-		if (saves_tall_input(down, repeat)) break;
 		if (down & KEY_B) {
 			if (slot_delete_mode) {
 				slot_delete_mode = 0;

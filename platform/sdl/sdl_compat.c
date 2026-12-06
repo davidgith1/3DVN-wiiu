@@ -1720,6 +1720,65 @@ static void replay(C3D_RenderTarget *t)
 
 static void save_screenshot(const char *name);
 static const char *pending_shot;
+#ifdef __WIIU__
+/* SDL's Wii U renderer reads pixels back with the surface's pitch in pixels taken as bytes:
+   each row it returns starts a quarter row on, so a read gives only the top quarter (seen in
+   Cemu, which also has a window's pixels only as shown a frame or few before, and a texture's
+   not at all). So a screenshot takes several frames, each showing another part of the screen
+   at the top under a marker row naming the part, read as one stream (rows a quarter apart
+   overlap with the same pixels); each part is kept when its marker comes back. For test
+   scripts in Cemu (VN_DEBUG); a real Wii U's buffers are tiled, not readable like this. */
+#define SHOT_PARTS 5
+static int shot_frame, shot_got[2], shot_serial;   /* the marker's green: this shot's, not an earlier one's */
+static SDL_Surface *shot_surfaces[2];
+
+static int shot_part_rows(int o) { return outputs[o].height / 4 - 1; }
+
+/* Frame composing: where the screens go while a shot is taken, and the marker row on top. */
+static int shot_shift(int o) { return pending_shot != NULL ? (shot_frame % SHOT_PARTS) * shot_part_rows(o) - 1 : 0; }
+
+static void shot_marker(int o)
+{
+	if (pending_shot == NULL) return;
+	SDL_Renderer *r = outputs[o].renderer;
+	SDL_SetRenderDrawColor(r, (Uint8)(16 * (shot_frame % SHOT_PARTS + 1)), (Uint8)(128 + shot_serial % 128), 0x5a, 255);
+	SDL_Rect row = {0, 0, outputs[o].width, 1};
+	SDL_RenderFillRect(r, &row);
+}
+
+static void wiiu_shot_part(void)
+{
+	int done = 1;
+	for (int o = 0; o < output_count; ++o) {
+		int w = outputs[o].width, h = outputs[o].height, rows = shot_part_rows(o);
+		int pitch_px = (w + 63) & ~63;
+		if (shot_surfaces[o] == NULL) shot_surfaces[o] = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_RGBA8888);
+		u8 *stream = malloc((size_t)pitch_px * (size_t)h + (size_t)w * 4);
+		SDL_Rect all = {0, 0, w, h};
+		if (shot_surfaces[o] != NULL && stream != NULL
+			&& SDL_RenderReadPixels(outputs[o].renderer, &all, SDL_PIXELFORMAT_RGBA8888, stream, pitch_px) == 0) {
+			/* RGBA8888 in a big-endian word: R, G, B, A in memory */
+			int part = stream[0] / 16 - 1;
+			if (stream[0] % 16 == 0 && stream[1] == 128 + shot_serial % 128 && stream[2] == 0x5a && part >= 0 && part < SHOT_PARTS
+				&& !(shot_got[o] & 1 << part)) {
+				shot_got[o] |= 1 << part;
+				for (int y = part * rows; y < (part + 1) * rows && y < h; ++y) {
+					memcpy((u8 *)shot_surfaces[o]->pixels + (size_t)y * shot_surfaces[o]->pitch,
+						stream + (size_t)(y - part * rows + 1) * pitch_px * 4, (size_t)w * 4);
+				}
+			}
+		}
+		free(stream);
+		if (shot_got[o] != (1 << SHOT_PARTS) - 1) done = 0;
+	}
+	if (!done && ++shot_frame < 60) return;
+	if (!done) boot_log("screenshot %s: parts missing (%x %x)", pending_shot, shot_got[0], shot_got[1]);
+	save_screenshot(pending_shot);
+	pending_shot = NULL;
+	shot_frame = shot_got[0] = shot_got[1] = 0;
+	++shot_serial;
+}
+#endif
 static char frame_note[64] = "";
 
 void vn_frame_note(const char *note)
@@ -1849,10 +1908,23 @@ void C3D_FrameEnd(u8 flags)
 				if (crop.h > targets[i].tex_h) crop.h = targets[i].tex_h;
 				SDL_RenderCopy(r, targets[i].texture, &crop, &targets[i].place);
 			} else {
-				SDL_RenderCopy(r, targets[i].texture, NULL, &targets[i].place);
+				SDL_Rect at = targets[i].place;
+#ifdef __WIIU__
+				at.y -= shot_shift(o);
+#endif
+				SDL_RenderCopy(r, targets[i].texture, NULL, &at);
 			}
 		}
+#ifdef __WIIU__
+		shot_marker(o);
+#endif
 	}
+#ifdef __WIIU__
+	for (int o = 0; o < output_count; ++o) {
+		SDL_RenderPresent(outputs[o].renderer);
+	}
+	if (pending_shot != NULL) wiiu_shot_part();
+#else
 	if (pending_shot != NULL) {
 		save_screenshot(pending_shot);
 		pending_shot = NULL;
@@ -1860,6 +1932,7 @@ void C3D_FrameEnd(u8 flags)
 	for (int o = 0; o < output_count; ++o) {
 		SDL_RenderPresent(outputs[o].renderer);
 	}
+#endif
 	current_target = NULL;
 	/* Hold to 60 frames per second when the renderer has no vsync (e.g. off-screen tests). */
 	Uint64 last = frame_last;
@@ -1939,6 +2012,9 @@ static u32 script_step(void)
 			return 0;
 		}
 	}
+#ifdef __WIIU__
+	if (pending_shot != NULL) return 0;   /* a screenshot takes frames here: the script waits */
+#endif
 	if (script_tap_frames > 0) {
 		touch_held = --script_tap_frames > 3;
 		touch_pos.px = (u16)script_tap_x;
@@ -2051,6 +2127,17 @@ static void save_screenshot(const char *name)
 		SDL_FreeSurface(surface);
 		return;
 	}
+#endif
+#ifdef __WIIU__
+	for (int o = 0; o < output_count; ++o) {
+		if (shot_surfaces[o] == NULL) continue;
+		char path[512];
+		snprintf(path, sizeof(path), "%s/%s%s.bmp", dir, name, o == 0 ? "_tv" : "_gamepad");
+		SDL_SaveBMP(shot_surfaces[o], path);
+		SDL_FreeSurface(shot_surfaces[o]);
+		shot_surfaces[o] = NULL;
+	}
+	return;
 #endif
 	for (int o = 0; o < output_count; ++o) {
 		SDL_Renderer *r = outputs[o].renderer;

@@ -14,6 +14,7 @@ A and B are 3DVN root folders, each one of:
 What it syncs, per game:
   saves/<game>_<slot>.3vsav   each slot (and <game>_resume.3vsav) both ways: the newer one (by the time it was
                               saved, stored in the file) replaces the older one
+  saves/<game>_resume.jpg     the library's picture of the resume: copied with the resume it belongs to
   saves/<game>.3vglobal       endings seen and other unlocks: merged (highest value of
                               each flag), so progress on either side counts on both
   settings/<game>.3vread      lines already read (for "fast-forward: read only"):
@@ -326,6 +327,14 @@ def main():
             when = datetime.datetime.fromtimestamp(times[newer]).strftime("%Y-%m-%d %H:%M")
             put(1 - newer, path, to_portable(data[newer]), data[1 - newer],
                 f"newer save from {sides[newer].label}, {when}")
+            match = SAVE_NAME.match(name)
+            thumb = f"{match['game']}_resume.jpg"
+            if match["slot"] == "resume" and thumb in listings[newer]["saves"]:
+                # the library's picture of where that resume is goes with it
+                old = sides[1 - newer].read(f"saves/{thumb}") if thumb in listings[1 - newer]["saves"] else None
+                picture = sides[newer].read(f"saves/{thumb}")
+                if picture != old:
+                    put(1 - newer, f"saves/{thumb}", picture, old, "its picture, with the resume")
             if is_old_wiiu_save(data[newer]):
                 put(newer, path, to_portable(data[newer]), data[newer], "converted to the current format")
 

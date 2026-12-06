@@ -143,7 +143,8 @@ The game list:       opens on the game played last. The main screen shows the
                      chosen game's last scene (saves/<game>_resume.jpg, a
                      480x270 JPEG written with the resume save; an older
                      version's <game>_resume.bmp still shows, and is removed
-                     when the .jpg is written; not synced), its title,
+                     when the .jpg is written; synced with the resume it
+                     belongs to), its title,
                      when it was played and the last line. On a tall lower
                      screen (a phone held upright) the list is a library: that
                      card, a Continue / Play button and a grid of games

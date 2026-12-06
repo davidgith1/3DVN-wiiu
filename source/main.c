@@ -8569,6 +8569,31 @@ static int in_listing(const char *listing, const char *line)
 	return 0;
 }
 
+/* The library's picture of where a resume save is (<game>_resume.jpg, source/thumb.c) goes
+   with that save: pushed when the resume is pushed, pulled when it is pulled. A resume pulled
+   without a picture drops the local one, so a card never shows another save's scene. */
+static void resume_thumb_transfer(FtpConn *ftp, const char *folder, const char *game, int pull)
+{
+	char local_path[300], remote_path[300];
+	snprintf(local_path, sizeof(local_path), SAVES_DIR "/%s_resume.jpg", game);
+	snprintf(remote_path, sizeof(remote_path), "%s/saves/%s_resume.jpg", folder, game);
+	if (pull) {
+		unsigned char *data = NULL;
+		size_t size = 0;
+		if (ftp_get(ftp, remote_path, &data, &size) == 0 && data != NULL && size > 0) write_local(local_path, data, size);
+		else remove(local_path);
+		free(data);
+		char old[300];   /* the BMP of older versions is replaced either way */
+		snprintf(old, sizeof(old), SAVES_DIR "/%s_resume.bmp", game);
+		remove(old);
+	} else {
+		size_t size = 0;
+		unsigned char *data = read_local(local_path, &size);
+		if (data != NULL) ftp_put(ftp, remote_path, data, size);
+		free(data);
+	}
+}
+
 /* ---- Engine saves: games played in their own engine (KiriKiri, ONScripter) ----
    One sync for both (platform/kirikiri/README.md and platform/onscripter/README.md, "Save
    sync"): the game's save folder saves/<engine>/<name>/ (engine_save_dir) against the
@@ -10134,15 +10159,19 @@ static void sync_apply(int work, const FtpConn *connected)
 		sync_remote_path(remote_path, sizeof(remote_path), "saves", name);
 		if (pull) {
 			unsigned char *data = portable_save(item->remote, item->remote_size);
-			if (data != NULL && write_local(local_path, data, item->remote_size) == 0) ++pulled;
-			else ++failed;
+			if (data != NULL && write_local(local_path, data, item->remote_size) == 0) {
+				++pulled;
+				if (item->slot == RESUME_SLOT) resume_thumb_transfer(&ftp, sync_folder, game_name, 1);
+			} else ++failed;
 			free(data);
 		} else if (push) {
 			size_t size = 0;
 			unsigned char *local = read_local(local_path, &size);
 			unsigned char *data = local ? portable_save(local, size) : NULL;
-			if (data != NULL && ftp_put(&ftp, remote_path, data, size) == 0) ++pushed;
-			else ++failed;
+			if (data != NULL && ftp_put(&ftp, remote_path, data, size) == 0) {
+				++pushed;
+				if (item->slot == RESUME_SLOT) resume_thumb_transfer(&ftp, sync_folder, game_name, 0);
+			} else ++failed;
 			free(local);
 			free(data);
 		}
@@ -10613,7 +10642,15 @@ static void autosync_worker(void *arg)
 		if (in_listing(listing, wanted) && ftp_get(&ftp, path, &remote, &remote_size) != 0) remote = NULL;
 		long long here = save_data_time(local, local_size), there = save_data_time(remote, remote_size);
 		if (slot == RESUME_SLOT && job->resume_ended && local == NULL) {
-			if (remote != NULL) ftp_retire(&ftp, path);   /* kept as .bak on the server */
+			if (remote != NULL) {
+				ftp_retire(&ftp, path);   /* kept as .bak on the server */
+				char thumb[320];
+				snprintf(thumb, sizeof(thumb), "%s_resume.jpg\n", job->game);
+				if (in_listing(listing, thumb)) {
+					snprintf(thumb, sizeof(thumb), "%s/saves/%s_resume.jpg", job->folder, job->game);
+					ftp_retire(&ftp, thumb);
+				}
+			}
 			free(remote);
 			continue;
 		}
@@ -10623,7 +10660,10 @@ static void autosync_worker(void *arg)
 			if (local != NULL && here > 0 && (remote == NULL || job->resume_written || here > there)
 				&& !(remote != NULL && remote_size == local_size && !memcmp(remote, local, local_size))) {
 				unsigned char *data = portable_save(local, local_size);
-				if (data != NULL && ftp_put(&ftp, path, data, local_size) == 0) job->pushed++;
+				if (data != NULL && ftp_put(&ftp, path, data, local_size) == 0) {
+					job->pushed++;
+					resume_thumb_transfer(&ftp, job->folder, job->game, 0);
+				}
 				free(data);
 			}
 			free(local);
@@ -10684,8 +10724,8 @@ static void autosync_worker(void *arg)
    the times are shown rather than the newest taken, as console clocks are often off. */
 typedef struct {
 	char game[128], address[64], user[48], password[64], folder[64];
-	unsigned char *remote;
-	size_t remote_size;
+	unsigned char *remote, *thumb;   /* the server's resume, and its picture (or NULL) */
+	size_t remote_size, thumb_size;
 } ResumeCheck;
 
 static ResumeCheck *resume_check;
@@ -10693,6 +10733,8 @@ static Thread resume_thread;
 static volatile int resume_check_done;
 static unsigned char *continue_remote;   /* the server's resume, while the player chooses */
 static size_t continue_remote_size;
+static unsigned char *continue_thumb;    /* and its picture for the library (or NULL) */
+static size_t continue_thumb_size;
 
 static void resume_check_worker(void *arg)
 {
@@ -10710,6 +10752,8 @@ static void resume_check_worker(void *arg)
 		if (ftp_connect(&ftp, host, port, job->user, job->password) == 0) {
 			snprintf(path, sizeof(path), "%s/saves/%s_resume" SAVE_EXT, job->folder, job->game);
 			if (ftp_get(&ftp, path, &job->remote, &job->remote_size) != 0) job->remote = NULL;
+			snprintf(path, sizeof(path), "%s/saves/%s_resume.jpg", job->folder, job->game);
+			if (job->remote != NULL && ftp_get(&ftp, path, &job->thumb, &job->thumb_size) != 0) job->thumb = NULL;
 			ftp_close(&ftp);
 		}
 		ftp_net_exit();
@@ -10721,6 +10765,8 @@ static void continue_local(void)
 {
 	free(continue_remote);
 	continue_remote = NULL;
+	free(continue_thumb);
+	continue_thumb = NULL;
 	notice[0] = '\0';
 	if (resume_exists() && load_slot(RESUME_SLOT)) {
 		mode = MODE_PLAY;
@@ -10738,6 +10784,12 @@ static void continue_server(void)
 	unsigned char *data = continue_remote ? portable_save(continue_remote, continue_remote_size) : NULL;
 	if (data == NULL || write_local(path, data, continue_remote_size) != 0) {
 		snprintf(notice, sizeof(notice), "Could not use the server's resume");
+	} else {   /* its picture with it (resume_thumb_transfer): or none rather than this one's */
+		char thumb[200], old[200];
+		snprintf(thumb, sizeof(thumb), SAVES_DIR "/%s_resume.jpg", game_name);
+		if (continue_thumb == NULL || write_local(thumb, continue_thumb, continue_thumb_size) != 0) remove(thumb);
+		snprintf(old, sizeof(old), SAVES_DIR "/%s_resume.bmp", game_name);
+		remove(old);
 	}
 	free(data);
 	continue_local();
@@ -10788,6 +10840,7 @@ static void continue_poll(void)
 	int waiting_here = mode == MODE_TITLE && title_items[0] == TITLE_WAIT;
 	if (!waiting_here) {   /* the player went back meanwhile */
 		free(job->remote);
+		free(job->thumb);
 		free(job);
 		return;
 	}
@@ -10797,6 +10850,8 @@ static void continue_poll(void)
 	unsigned char *local = read_local(path, &local_size);
 	long long here = save_data_time(local, local_size);
 	long long there = save_data_time(job->remote, job->remote_size);
+	continue_thumb = job->thumb;   /* kept only while the server's resume may be taken */
+	continue_thumb_size = job->thumb_size;
 	if (job->remote == NULL || there == 0) {            /* none there (or no server) */
 		free(job->remote);
 		continue_local();

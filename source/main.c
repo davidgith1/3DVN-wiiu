@@ -5097,8 +5097,19 @@ static void draw_gallery(void)
 		C2D_Color32(165, 185, 180, 255), Z_OVERLAY_TEXT, 170);
 }
 
+static void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint);
+static int options_clay_wide(void);
+
 static void draw_title_menu(void)
 {
+	if (options_clay_wide()) {   /* one picture: the game's menu picture, a Clay card over it */
+		draw_backdrop(IMG_MENU_BG, 255);
+		const char *labels[9];
+		for (int index = 0; index < title_count; ++index) labels[index] = title_item_label(title_items[index]);
+		clay_choice_panel(config.title[0] != '\0' ? config.title : game_name, NULL, labels, title_count, &title_cursor,
+			notice[0] != '\0' ? notice : HINT("Up / Down choose   A confirm   B game list"));
+		return;
+	}
 	draw_backdrop(IMG_MENU_BG, 255);
 	const char *title = config.title[0] != '\0' ? config.title : game_name;
 	draw_line(title, 24, 25, 0.8f, theme_accent(), Z_OVERLAY_TEXT, TOP_W - 48);
@@ -5329,6 +5340,44 @@ static Clay_String clay_str(const char *text)
 }
 
 #define CC(c) ((Clay_Color){(float)(((c) >> 0) & 0xFF), (float)(((c) >> 8) & 0xFF), (float)(((c) >> 16) & 0xFF), (float)(((c) >> 24) & 0xFF)})
+
+/* A question or a short menu on one picture (TV, the PC's window), laid out with Clay: a card
+   over the dimmed scene with a heading, a line of text, the choices as buttons (the cursor's
+   in the accent colour; the mouse answers them, hot_rows) and a hint. */
+static void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint)
+{
+	const float W = TOP_W, H = TOP_H;
+	const int compact = count > 4;   /* many choices: smaller and closer, to fit 240 */
+	const Clay_Color card = CC(UI_SHEET), item = CC(LIB_CARD), fg = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
+	rect(0, 0, W, H, UI_BG_A(200), Z_OVERLAY - 0.02f);
+	clay_setup(W, H);
+	if (!clay_ready) return;
+	Clay_BeginLayout();
+	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
+		CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W * 0.62f), CLAY_SIZING_FIT(0)}, .padding = {16, 16, compact ? 10 : 14, compact ? 8 : 12}, .childGap = compact ? 4 : 7,
+			.layoutDirection = CLAY_TOP_TO_BOTTOM}, .backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS_SHEET)}) {
+			if (title != NULL && title[0]) CLAY_TEXT(clay_str(title), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = 18, .fontId = 1}));
+			if (text != NULL && text[0]) CLAY_TEXT(clay_str(text), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 12}));
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(2)}}}) {}
+			for (int i = 0; i < count; ++i) {
+				int on = i == *cursor;
+				CLAY({.id = CLAY_IDI("dchoice", i), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(compact ? 20 : 26)},
+					.padding = {12, 12, 0, 0}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+					.backgroundColor = on ? accent : item, .cornerRadius = CLAY_CORNER_RADIUS(compact ? 10 : 13)}) {
+					CLAY_TEXT(clay_str(labels[i]), CLAY_TEXT_CONFIG({.textColor = on ? on_accent : fg, .fontSize = compact ? 11 : 13,
+						.wrapMode = CLAY_TEXT_WRAP_NONE}));
+				}
+			}
+			if (hint != NULL && hint[0]) CLAY_TEXT(clay_str(hint), CLAY_TEXT_CONFIG({.textColor = notice[0] ? accent : dim, .fontSize = 10}));
+		}
+	}
+	Clay_RenderCommandArray commands = Clay_EndLayout();
+	clay_draw(commands, Z_OVERLAY, Z_OVERLAY_TEXT);
+	for (int i = 0; i < count; ++i) {
+		Clay_ElementData data = Clay_GetElementData(CLAY_IDI("dchoice", i));
+		if (data.found) hot_add(data.boundingBox.x, data.boundingBox.y, data.boundingBox.width, data.boundingBox.height, cursor, i);
+	}
+}
 
 static int list_extra_focus;
 /* ---------- the library (game list) ----------
@@ -5783,6 +5832,14 @@ static void draw_top(C3D_RenderTarget *target)
 
 	if (mode == MODE_SELECT) {
 		draw_library_top();
+		return;
+	}
+	if (mode == MODE_ERROR && options_clay_wide()) {   /* one picture: a Clay card, Back to the list */
+		static int error_cursor;
+		const char *back[1] = {extras_mode ? "Back to the title" : "Back to the game list"};
+		error_cursor = 0;
+		rect(0, 0, TOP_W, TOP_H, LIB_BG, Z_BG);
+		clay_choice_panel("This game could not go on", message, back, 1, &error_cursor, NULL);
 		return;
 	}
 	if (mode == MODE_ERROR) {
@@ -6325,8 +6382,19 @@ static void draw_slot_list(void)
 static int quit_choices(const char **labels, int *actions);
 static void leave_game(void);
 
+static void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint);
+static int options_clay_wide(void);
+
 static void draw_quit_confirm(void)
 {
+	if (options_clay_wide()) {   /* one picture: a Clay card over the scene */
+		const char *labels[4];
+		int actions[4];
+		int count = quit_choices(labels, actions);
+		clay_choice_panel("Quit?", "Unsaved progress will be lost.", labels, count, &panel_cursor,
+			HINT("Up / Down choose   A confirm   B keep playing"));
+		return;
+	}
 	draw_backdrop(IMG_MENU_BG, 225);
 	draw_line("Quit?", 70, 50, 0.6f, theme_accent(), Z_OVERLAY_TEXT, TOP_W - 140);
 	draw_line("Unsaved progress will be lost.", 70, 76, 0.45f, theme_text(), Z_OVERLAY_TEXT, TOP_W - 140);
@@ -12456,7 +12524,7 @@ int main(int argc, char **argv)
 				}
 			}
 		} else if (mode == MODE_ERROR) {
-			if (down & KEY_B) {
+			if (down & (options_clay_wide() ? KEY_B | KEY_A : KEY_B)) {   /* one picture: its one button is A */
 				if (extras_mode) {
 					return_to_title();
 				} else {
@@ -12531,7 +12599,7 @@ int main(int argc, char **argv)
 		/* PC: the menus, slots, options, choices, backlog... are on the main screen and answer
 		   the mouse (hot_rows); the overlay only where its controls exist nowhere else (the
 		   game list, Sync Saves, the gallery) */
-		if (lower_screen_shown && !(mode == MODE_SELECT || mode == MODE_ERROR || panel == PANEL_SYNC
+		if (lower_screen_shown && !(mode == MODE_SELECT || (mode == MODE_ERROR && !options_clay_wide()) || panel == PANEL_SYNC
 			|| waiting == PLAY_GALLERY || (mode == MODE_PLAY && touch_layout_active()))) {
 			lower_screen_shown = 0;
 			menu_on_main = 1;

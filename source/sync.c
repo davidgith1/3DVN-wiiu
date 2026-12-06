@@ -1304,8 +1304,31 @@ void continue_server(void)
 	continue_local();
 }
 
+/* "Continue here (today 21:32)" ("Continue (...)" with no server to tell it from). */
+static void here_label(const char *word)
+{
+	char path[200], when[32];
+	save_path(RESUME_SLOT, path, sizeof(path));
+	size_t size = 0;
+	unsigned char *local = read_local(path, &size);
+	format_when(save_data_time(local, size), when, sizeof(when));
+	free(local);
+	snprintf(continue_here_label, sizeof(continue_here_label), "%s (%s)", word, when);
+}
+
+/* Opened from the game list: a short choice rather than straight in, Continue first (A, A
+   goes on reading), the server's resume when it differs, and Load for a save of one's own. */
 void continue_start_from_list(void)
 {
+	if (!sync_server_set() || resume_check != NULL) {
+		if (!resume_exists()) return;   /* the title menu, as opened */
+		here_label("Continue");
+		title_count = 0;
+		title_items[title_count++] = TITLE_HERE;
+		title_items[title_count++] = TITLE_LOAD;
+		title_cursor = 0;
+		return;
+	}
 	continue_from_list = 1;
 	continue_start();
 }
@@ -1347,15 +1370,10 @@ void continue_start(void)
 	title_items[0] = TITLE_WAIT;
 	title_cursor = 0;
 	if (resume_exists()) {   /* no need to wait for the server (it may be off: 8 s) */
-		char path[200], when[32];
-		save_path(RESUME_SLOT, path, sizeof(path));
-		size_t size = 0;
-		unsigned char *local = read_local(path, &size);
-		format_when(save_data_time(local, size), when, sizeof(when));
-		free(local);
-		snprintf(continue_here_label, sizeof(continue_here_label), "Continue here (%s)", when);
+		here_label("Continue here");
 		title_items[title_count++] = TITLE_HERE;
 	}
+	if (continue_from_list) title_items[title_count++] = TITLE_LOAD;
 }
 
 /* Each frame: when the server's answer is in, continue or ask. */
@@ -1385,10 +1403,27 @@ void continue_poll(void)
 	continue_thumb = job->thumb;   /* kept only while the server's resume may be taken */
 	continue_thumb_size = job->thumb_size;
 	char when[32];
-	if (job->remote == NULL || there == 0) {            /* none there (or no server) */
+	int same = job->remote != NULL && there != 0 && local != NULL && here != 0
+		&& (here == there || (local_size == job->remote_size && !memcmp(local, job->remote, local_size)));
+	if (from_list && (job->remote == NULL || there == 0 || same)) {   /* nothing new there */
 		free(job->remote);
-		if (from_list && (local == NULL || here == 0)) build_title_items();   /* nothing anywhere */
-		else continue_local();
+		job->remote = NULL;
+		if (local == NULL || here == 0) {
+			build_title_items();   /* nothing anywhere: the title menu */
+		} else {
+			here_label("Continue");
+			if (same) {   /* "Continue (as on the server, today 21:32)" */
+				format_when(here, when, sizeof(when));
+				snprintf(continue_here_label, sizeof(continue_here_label), "Continue (as on the server, %s)", when);
+			}
+			title_count = 0;
+			title_items[title_count++] = TITLE_HERE;
+			title_items[title_count++] = TITLE_LOAD;
+			title_cursor = 0;
+		}
+	} else if (job->remote == NULL || there == 0) {     /* none there (or no server) */
+		free(job->remote);
+		continue_local();
 	} else if (local == NULL || here == 0) {            /* only there: continue from it, or start */
 		format_when(there, when, sizeof(when));
 		snprintf(continue_server_label, sizeof(continue_server_label), "Continue from the server (%s)", when);
@@ -1397,6 +1432,7 @@ void continue_poll(void)
 		title_count = 0;
 		title_items[title_count++] = TITLE_SERVER;
 		title_items[title_count++] = TITLE_START;
+		if (from_list) title_items[title_count++] = TITLE_LOAD;
 		title_cursor = 0;
 	} else if (here == there || (local_size == job->remote_size && !memcmp(local, job->remote, local_size))) {
 		free(job->remote);
@@ -1411,6 +1447,7 @@ void continue_poll(void)
 		title_count = 0;
 		title_items[title_count++] = there > here ? TITLE_SERVER : TITLE_HERE;
 		title_items[title_count++] = there > here ? TITLE_HERE : TITLE_SERVER;
+		if (from_list) title_items[title_count++] = TITLE_LOAD;
 		title_cursor = 0;
 	}
 	free(local);

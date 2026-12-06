@@ -1046,8 +1046,8 @@ int main(int argc, char **argv)
 					int i = select_cursor;
 					int resume = game_played_at[i] > 0 && !game_is_kirikiri[i] && !game_is_onscripter[i];
 					start_game(game_names[i]);
-					/* straight back in; with a server set up, it is asked first, and a different
-					   resume there is offered next to this one, with the times of both */
+					/* Continue (its time) or Load; with a server set up, it is asked first, and a
+					   different resume there is offered too, with the times of both */
 					if (mode == MODE_TITLE && !game_is_kirikiri[i] && !game_is_onscripter[i]
 						&& ((resume && resume_exists()) || sync_server_set())) continue_start_from_list();
 				}

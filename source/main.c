@@ -5022,8 +5022,15 @@ static void option_texts(const char **labels, const char **values)
 	}
 }
 
+static int options_clay_wide(void);
+static void draw_options_clay(float width, float height, int wide);
+
 static void draw_options(void)
 {
+	if (options_clay_wide()) {   /* one picture (TV, the PC's window): the Clay layout, two columns */
+		draw_options_clay(TOP_W, TOP_H, 1);
+		return;
+	}
 	const float ox = SCENE_X;   /* centred on a wide TV screen */
 	draw_backdrop(IMG_MENU_BG, 225);
 	draw_line(config.labels[LABEL_OPTIONS], ox + 40, 14, 0.7f, theme_accent(), Z_OVERLAY_TEXT, 320);
@@ -6566,50 +6573,6 @@ static void slot_when(long long at, char *out, size_t size)
 	}
 }
 
-/* A phone upright: each slot as a card, the scene's picture at its left. */
-static void draw_slot_cards(const Button *buttons, int slot_count, int total, int cursor)
-{
-	draw_heading(panel == PANEL_SAVE ? "Save" : "Load", LIB_PAD, 14.0f, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
-	const char *hint = slot_panel_header();
-	draw_line(notice[0] != '\0' ? notice : panel == PANEL_SAVE ? "Choose a slot to save in" : "Choose a save to load",
-		LIB_PAD, 46.0f, 0.42f, notice[0] != '\0' ? theme_accent() : LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
-	(void)hint;
-	int first = slot_first();
-	for (int i = 0; i < slot_count; ++i) {
-		const Button *b = &buttons[i];
-		int slot = first + i, selected = i == cursor;
-		round_rect(b->x, b->y, b->w, b->h, 12.0f, lighten(theme_item(), 14), Z_BOX);
-		if (selected) {   /* an accent frame */
-			round_rect(b->x - 2.0f, b->y - 2.0f, b->w + 4.0f, b->h + 4.0f, 14.0f, theme_accent(), Z_BOX - 0.002f);
-		}
-		float th = b->h - 10.0f, tw = th * 16.0f / 9.0f, tx = b->x + 5.0f, ty = b->y + 5.0f;
-		Picture *scene_pic = slots[slot].used && slots[slot].bg[0] ? get_picture("bg", slots[slot].bg) : NULL;
-		if (scene_pic != NULL) {
-			draw_picture_cover(scene_pic, tx, ty, tw, th, Z_BOX + 0.005f);
-		} else {
-			round_rect(tx, ty, tw, th, 8.0f, theme_item(), Z_BOX + 0.005f);
-			if (!slots[slot].used) draw_centered("+", tx, ty, tw, th, 0.7f, LIB_DIM, Z_TEXT);
-		}
-		float text_x = tx + tw + 10.0f, text_w = b->x + b->w - text_x - 8.0f;
-		char title[64], when[32];
-		if (slots[slot].used) {
-			slot_when(slots[slot].saved_at, when, sizeof(when));
-			snprintf(title, sizeof(title), "Slot %d  \xc2\xb7  %s", slot + 1, when);
-			draw_line(title, text_x, b->y + 7.0f, 0.46f, theme_text(), Z_TEXT, text_w);
-			draw_line(slots[slot].preview, text_x, b->y + 27.0f, 0.38f, LIB_DIM, Z_TEXT, text_w);
-		} else {
-			snprintf(title, sizeof(title), "Slot %d", slot + 1);
-			draw_line(title, text_x, b->y + 7.0f, 0.46f, theme_text(), Z_TEXT, text_w);
-			draw_line(panel == PANEL_SAVE ? "Empty: save here" : "Empty", text_x, b->y + 27.0f, 0.38f, LIB_DIM, Z_TEXT, text_w);
-		}
-	}
-	for (int i = slot_count; i < total; ++i) {   /* Delete, Back */
-		const Button *b = &buttons[i];
-		int selected = i == cursor;
-		round_rect(b->x, b->y, b->w, b->h, 12.0f, selected ? theme_accent() : lighten(theme_item(), 8), Z_BOX);
-		draw_centered(b->label, b->x, b->y, b->w, b->h, 0.48f, selected ? theme_dark_text() : theme_text(), Z_TEXT);
-	}
-}
 
 /* ---------- Saves on a tall lower screen (a phone upright) ----------
    Save / Load tabs, the autosave, the slots as a two-column grid of cards (the scene's
@@ -6902,56 +6865,441 @@ static void draw_touch_scrollbar(int first, int visible, int total)
 		height * (float)visible / (float)total, theme_accent(), Z_TEXT + 0.001f);
 }
 
-/* Options on a tall lower screen: a heading, then each row as a card, its name at the left and
-   its value at the right; volumes as a bar with - and + at its ends. Same buttons as the list
-   (touch_list_buttons), so taps work as before. */
-static int option_touch_labels(const char **labels);
-static void draw_option_cards(void)
+/* ---------- Options, laid out with Clay (third_party/clay) ----------
+   One description of the screen: a heading, cards for Reading, Sound and Look, and Back.
+   Clay places them for the screen it is on: stacked on a phone held upright (labels above
+   their controls), two columns on a TV or the PC's window. Values are buttons side by side
+   (segmented), volumes are sliders, the custom text box a switch. Drawn with round_rect and
+   draw_line from Clay's list of rectangles and texts; taps and clicks find what they hit
+   from the boxes Clay reports. */
+#include "../third_party/clay/clay.h"
+
+enum { OK_SEG, OK_SLIDER, OK_SWITCH, OK_BACK };
+typedef struct { int id, kind, count, section; const char *name; const char *values[4]; } OptRow;
+typedef struct { Clay_BoundingBox box; int row, value; } OptTarget;   /* value -1: -, -2: +, -3: switch */
+static int opt_focus, opt_pick = -1;
+static float opt_scroll;
+static OptTarget opt_targets[96];
+static int opt_target_count;
+static int opt_dragging, opt_drag_moved;
+static float opt_drag_y, opt_drag_x, opt_drag_start;
+
+static int clay_ready;
+static void clay_error(Clay_ErrorData error)
 {
-	const char *labels[OPTION_ROWS], *names[OPTION_ROWS], *values[OPTION_ROWS];
-	Button buttons[OPTION_ROWS + 1];
-	int count = option_touch_labels(labels);
-	touch_list_top = 80.0f;
-	int total = touch_list_buttons(buttons, labels, count, "Back");
-	touch_list_top = 34.0f;
-	option_texts(names, values);
-	int first = option_first(), cursor = list_extra_focus ? count : panel_cursor - first;
-	float head = buttons[0].y - 64.0f;
-	if (head < 6.0f) head = 6.0f;
-	draw_heading("Options", LIB_PAD, head, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
-	draw_line(notice[0] != '\0' ? notice : "This game \xc2\xb7 saved as you change them", LIB_PAD, head + 32.0f, 0.4f,
-		notice[0] != '\0' ? theme_accent() : LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
-	for (int i = 0; i < count; ++i) {
-		const Button *b = &buttons[i];
-		int row = first + i, selected = i == cursor;
-		round_rect(b->x, b->y, b->w, b->h, 12.0f, lighten(theme_item(), 14), Z_BOX);
-		if (selected) round_rect(b->x - 2.0f, b->y - 2.0f, b->w + 4.0f, b->h + 4.0f, 14.0f, theme_accent(), Z_BOX - 0.002f);
-		float mid = b->y + b->h / 2.0f;
-		draw_line(names[row], b->x + 14.0f, mid - 9.0f, 0.48f, theme_text(), Z_TEXT, b->w * 0.45f);
-		int *volume = volume_field(&display_options, option_id(row));
-		if (volume != NULL) {   /* - [=====     ] + */
-			float bx = b->x + b->w * 0.48f, bw = b->w * 0.52f - 14.0f;
-			draw_line("\xe2\x88\x92", bx, mid - 10.0f, 0.5f, LIB_DIM, Z_TEXT, 0.0f);
-			draw_line("+", bx + bw - 10.0f, mid - 10.0f, 0.5f, LIB_DIM, Z_TEXT, 0.0f);
-			float tx = bx + 18.0f, tw = bw - 36.0f, fill = tw * (float)*volume / 10.0f;
-			round_rect(tx, mid - 2.5f, tw, 5.0f, 2.5f, lighten(theme_item(), 40), Z_BOX + 0.005f);
-			if (fill > 0.0f) round_rect(tx, mid - 2.5f, fill, 5.0f, 2.5f, theme_accent(), Z_BOX + 0.006f);
-			round_rect(tx + fill - 6.0f, mid - 6.0f, 12.0f, 12.0f, 6.0f, theme_text(), Z_BOX + 0.007f);
-		} else {
-			float vs = 0.46f, prev = measure_scale;
-			measure_scale = vs;
-			float vw = measure_text(values[row], strlen(values[row]), NULL);
-			measure_scale = prev;
-			draw_line(values[row], b->x + b->w - 14.0f - vw, mid - 9.0f, vs, theme_accent(), Z_TEXT, 0.0f);
+	if (getenv("VN_CLAY_DEBUG")) fprintf(stderr, "clay error %d: %.*s\n", (int)error.errorType, (int)error.errorText.length, error.errorText.chars);
+}
+
+static Clay_Dimensions clay_measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *user)
+{
+	(void)user;
+	char buffer[256];
+	size_t length = text.length < (int32_t)sizeof(buffer) - 1 ? (size_t)text.length : sizeof(buffer) - 1;
+	memcpy(buffer, text.chars, length);
+	buffer[length] = '\0';
+	float previous = measure_scale;
+	measure_scale = (float)config->fontSize / 30.0f;
+	float width = measure_text(buffer, length, NULL);
+	measure_scale = previous;
+	return (Clay_Dimensions){width + (config->fontId == 1 ? 1.0f : 0.0f), (float)config->fontSize};
+}
+
+static void clay_setup(float width, float height)
+{
+	if (!clay_ready) {
+		Clay_SetMaxElementCount(1024);
+		Clay_SetMaxMeasureTextCacheWordCount(2048);
+		uint32_t size = Clay_MinMemorySize();
+		void *memory = malloc(size);
+		if (memory == NULL) return;
+		Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(size, memory), (Clay_Dimensions){width, height},
+			(Clay_ErrorHandler){clay_error, 0});
+		Clay_SetMeasureTextFunction(clay_measure, NULL);
+		clay_ready = 1;
+	}
+	Clay_SetLayoutDimensions((Clay_Dimensions){width, height});
+}
+
+static u32 clay_color(Clay_Color c)
+{
+	return C2D_Color32((u8)c.r, (u8)c.g, (u8)c.b, (u8)c.a);
+}
+
+/* Draws Clay's commands: rectangles as (rounded) boxes, texts as lines; z from z_box / z_text
+   in drawing order. */
+static void clay_draw(Clay_RenderCommandArray commands, float z_box, float z_text)
+{
+	for (int32_t i = 0; i < commands.length; ++i) {
+		Clay_RenderCommand *c = Clay_RenderCommandArray_Get(&commands, i);
+		Clay_BoundingBox b = c->boundingBox;
+		float order = (float)i * 0.00002f;
+		if (c->commandType == CLAY_RENDER_COMMAND_TYPE_RECTANGLE) {
+			Clay_RectangleRenderData *r = &c->renderData.rectangle;
+			if (r->backgroundColor.a <= 0.0f) continue;
+			round_rect(b.x, b.y, b.width, b.height, r->cornerRadius.topLeft, clay_color(r->backgroundColor), z_box + order);
+		} else if (c->commandType == CLAY_RENDER_COMMAND_TYPE_TEXT) {
+			Clay_TextRenderData *t = &c->renderData.text;
+			char buffer[256];
+			size_t length = t->stringContents.length < (int32_t)sizeof(buffer) - 1 ? (size_t)t->stringContents.length : sizeof(buffer) - 1;
+			memcpy(buffer, t->stringContents.chars, length);
+			buffer[length] = '\0';
+			float scale = (float)t->fontSize / 30.0f, y = b.y + (b.height - 30.0f * scale) / 2.0f;
+			if (t->fontId == 1) draw_heading(buffer, b.x, y, scale, clay_color(t->textColor), z_text + order, 0.0f);
+			else draw_line(buffer, b.x, y, scale, clay_color(t->textColor), z_text + order, 0.0f);
 		}
 	}
-	const Button *back = &buttons[count];
-	int on = cursor == count;
-	round_rect(back->x, back->y, back->w, back->h, 12.0f, on ? theme_accent() : lighten(theme_item(), 8), Z_BOX);
-	draw_centered("Back", back->x, back->y, back->w, back->h, 0.5f, on ? theme_dark_text() : theme_text(), Z_TEXT);
-	(void)total;
-	draw_touch_scrollbar(first, OPTION_VISIBLE, option_rows());
 }
+
+static Clay_String clay_str(const char *text)
+{
+	return (Clay_String){.isStaticallyAllocated = false, .length = (int32_t)strlen(text), .chars = text};
+}
+
+#define CC(c) ((Clay_Color){(float)(((c) >> 0) & 0xFF), (float)(((c) >> 8) & 0xFF), (float)(((c) >> 16) & 0xFF), (float)(((c) >> 24) & 0xFF)})
+
+/* The rows, in focus order (and which card each is in: 0 Reading, 1 Sound, 2 Look, 3 Back). */
+static int opt_rows(OptRow *out)
+{
+	int n = 0;
+	out[n++] = (OptRow){3, OK_SEG, 4, 0, "Text speed", {"Slow", "Normal", "Fast", "Instant"}};
+	out[n++] = (OptRow){4, OK_SEG, 3, 0, "Auto speed", {"Short", "Normal", "Long"}};
+	out[n++] = (OptRow){5, OK_SEG, 2, 0, "Fast-forward", {"All lines", "Read only"}};
+	out[n++] = (OptRow){6, OK_SLIDER, 11, 1, "Master", {0}};
+	out[n++] = (OptRow){7, OK_SLIDER, 11, 1, "Music", {0}};
+	out[n++] = (OptRow){8, OK_SLIDER, 11, 1, "Voice", {0}};
+	out[n] = (OptRow){1, OK_SEG, reader_possible() ? 3 : 2, 2, "Display style", {"ADV", "NVL", "Reader"}};
+	++n;
+	if (!single_screen_options()) out[n++] = (OptRow){2, OK_SEG, 3, 2, "Text screen", {"Top", "Choices below", "Bottom"}};
+	out[n++] = (OptRow){0, OK_SWITCH, 2, 2, "The game's own text box", {0}};
+#if defined(VN_SDL) && !defined(__PSP__) && !defined(__WIIU__)
+	out[n++] = (OptRow){9, OK_SEG, 3, 2, "Pictures", {"Smooth", "Sharp", "Pixel perfect"}};
+#endif
+	out[n++] = (OptRow){-1, OK_BACK, 0, 3, "Back", {0}};
+	return n;
+}
+
+static int opt_value(int id)
+{
+	const DisplayOptions *o = &display_options;
+	switch (id) {
+	case 0: return o->custom_textbox;
+	case 1: return o->reader ? 2 : o->nvl ? 1 : 0;
+	case 2: return o->bottom_text ? 2 : o->touch_choices ? 1 : 0;
+	case 3: return o->text_speed;
+	case 4: return o->auto_speed;
+	case 5: return o->skip_read;
+	case 6: return o->master_volume;
+	case 7: return o->music_volume;
+	case 8: return o->voice_volume;
+	case 9: return o->picture_scale;
+	default: return 0;
+	}
+}
+
+static void opt_set(const OptRow *row, int target)
+{
+	if (row->kind == OK_SLIDER) {
+		if (target < 0) target = 0;
+		if (target > 10) target = 10;
+		if (target != opt_value(row->id)) quick_set_option(row->id, target - opt_value(row->id));
+		return;
+	}
+	if (target < 0 || target >= row->count) return;
+	for (int k = 0; k < 4 && opt_value(row->id) != target; ++k) {
+		int before = opt_value(row->id);
+		quick_set_option(row->id, target > before ? 1 : -1);
+		if (opt_value(row->id) == before) break;   /* not changed (e.g. no custom text box) */
+	}
+}
+
+/* The screen's description. wide: two columns (Reading and Sound | Look). */
+static void opt_layout_content(const OptRow *rows, int count, float width, int wide)
+{
+	const Clay_Color card = CC(LIB_CARD), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT),
+		on_accent = CC(LIB_ON_ACCENT), focus_bg = CC(C2D_Color32(31, 58, 70, 255)), chip = CC(C2D_Color32(34, 52, 64, 255)),
+		track = CC(C2D_Color32(52, 70, 82, 255));
+	const uint16_t label_size = wide ? 12 : 14, chip_size = wide ? 11 : 13, section_size = wide ? 11 : 12;
+	static const char *sections[] = {"Reading", "Sound", "Look"};
+	CLAY({.id = CLAY_ID("content"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIT(0)},
+		.padding = {LIB_PAD, LIB_PAD, 0, 10}, .childGap = 12,
+		.layoutDirection = wide ? CLAY_LEFT_TO_RIGHT : CLAY_TOP_TO_BOTTOM}}) {
+		int columns = wide ? 2 : 1;
+		const float column_width = (width - 2.0f * LIB_PAD - 12.0f * (float)(columns - 1)) / (float)columns;
+		for (int column = 0; column < columns; ++column) {
+			CLAY({.id = CLAY_IDI("column", column), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+				.childGap = 8, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+				for (int section = 0; section < 3; ++section) {
+					if (wide && (section == 2) != (column == 1)) continue;
+					CLAY_TEXT(clay_str(sections[section]), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = section_size}));
+					CLAY({.id = CLAY_IDI("card", section), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+						.padding = CLAY_PADDING_ALL(6), .childGap = 2, .layoutDirection = CLAY_TOP_TO_BOTTOM},
+						.backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
+						for (int r = 0; r < count; ++r) {
+							const OptRow *row = &rows[r];
+							if (row->section != section) continue;
+							int focused = r == opt_focus, value = opt_value(row->id);
+							/* narrow screens: the label above its control; wide: side by side */
+							int stacked = row->kind == OK_SEG && column_width < 260.0f;
+							CLAY({.id = CLAY_IDI("row", r), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+								.padding = {8, 8, 6, 6}, .childGap = stacked ? 6 : 8,
+								.childAlignment = {.y = CLAY_ALIGN_Y_CENTER},
+								.layoutDirection = stacked ? CLAY_TOP_TO_BOTTOM : CLAY_LEFT_TO_RIGHT},
+								.backgroundColor = focused ? focus_bg : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(9)}) {
+								CLAY({.layout = {.sizing = {row->kind == OK_SWITCH || stacked ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIXED(wide ? 52 : 64), CLAY_SIZING_FIT(0)}}}) {
+									CLAY_TEXT(clay_str(row->name), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = label_size}));
+								}
+								if (row->kind == OK_SEG) {
+									CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 4}}) {
+										for (int v = 0; v < row->count; ++v) {
+											int chosen = v == value;
+											CLAY({.id = CLAY_IDI("chip", r * 16 + v), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 20 : 28)},
+												.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+												.backgroundColor = chosen ? accent : chip, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 7 : 9)}) {
+												CLAY_TEXT(clay_str(row->values[v]), CLAY_TEXT_CONFIG({.textColor = chosen ? on_accent : text,
+													.fontSize = chip_size, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+											}
+										}
+									}
+								} else if (row->kind == OK_SLIDER) {
+									CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 18 : 24)},
+										.childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+										CLAY({.id = CLAY_IDI("minus", r), .layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_GROW(0)},
+											.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
+											CLAY_TEXT(CLAY_STRING("-"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 16}));
+										}
+										CLAY({.id = CLAY_IDI("track", r), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(5)}},
+											.backgroundColor = track, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {
+											CLAY({.layout = {.sizing = {CLAY_SIZING_PERCENT((float)value / 10.0f), CLAY_SIZING_GROW(0)}},
+												.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {}
+										}
+										CLAY({.id = CLAY_IDI("plus", r), .layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_GROW(0)},
+											.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
+											CLAY_TEXT(CLAY_STRING("+"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 16}));
+										}
+									}
+								} else if (row->kind == OK_SWITCH) {   /* a pill with its knob left (off) or right (on) */
+									CLAY({.id = CLAY_IDI("switch", r), .layout = {.sizing = {CLAY_SIZING_FIXED(38), CLAY_SIZING_FIXED(22)},
+										.padding = CLAY_PADDING_ALL(3), .childAlignment = {.x = value ? CLAY_ALIGN_X_RIGHT : CLAY_ALIGN_X_LEFT}},
+										.backgroundColor = value ? accent : track, .cornerRadius = CLAY_CORNER_RADIUS(11)}) {
+										CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(16)}},
+											.backgroundColor = text, .cornerRadius = CLAY_CORNER_RADIUS(8)}) {}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+/* Heading, notice and Back: drawn over the scrolling cards (opaque top and bottom bands). */
+static void opt_layout_chrome(const OptRow *rows, int count, float width, float height, int wide)
+{
+	const Clay_Color bg = CC(LIB_BG), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
+	int back_row = count - 1, focused = opt_focus == back_row;
+	(void)rows;
+	CLAY({.id = CLAY_ID("screen"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(height)},
+		.layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+		CLAY({.id = CLAY_ID("head"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+			.padding = {LIB_PAD, LIB_PAD, wide ? 8 : 12, 8}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
+			CLAY_TEXT(CLAY_STRING("Options"), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 18 : 24, .fontId = 1}));
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+			CLAY_TEXT(clay_str(notice[0] ? notice : "This game"), CLAY_TEXT_CONFIG({.textColor = notice[0] ? accent : dim,
+				.fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+		}
+		CLAY({.id = CLAY_ID("middle"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+		CLAY({.id = CLAY_ID("foot"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+			.padding = {LIB_PAD, LIB_PAD, 6, wide ? 6 : 12}}, .backgroundColor = bg}) {
+			CLAY({.id = CLAY_ID("backring"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(2)},
+				.backgroundColor = focused ? text : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 15 : 22)}) {
+				CLAY({.id = CLAY_ID("back"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 26 : 40)},
+					.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+					.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 13 : 20)}) {
+					CLAY_TEXT(CLAY_STRING("Back"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = wide ? 13 : 15}));
+				}
+			}
+		}
+	}
+}
+
+static void opt_add_target(Clay_ElementId id, int row, int value, float dy)
+{
+	Clay_ElementData data = Clay_GetElementData(id);
+	if (!data.found || opt_target_count >= (int)(sizeof(opt_targets) / sizeof(opt_targets[0]))) return;
+	data.boundingBox.y += dy;
+	opt_targets[opt_target_count++] = (OptTarget){data.boundingBox, row, value};
+}
+
+static int options_clay_wide(void)
+{
+#if defined(VN_SDL) && !defined(__WIIU__)
+	return vn_single_screen() && lower_h() <= 240.0f;
+#else
+	return 0;
+#endif
+}
+
+/* Options with Clay: on a tall lower screen, or the main screen of a one-picture layout. */
+static int options_clay_active(void)
+{
+#if defined(VN_SDL) && !defined(__WIIU__)
+	return lower_h() > 240.0f || vn_single_screen();
+#else
+	return 0;
+#endif
+}
+
+static void draw_options_clay(float width, float height, int wide)
+{
+	OptRow rows[16];
+	int count = opt_rows(rows);
+	if (opt_focus >= count) opt_focus = count - 1;
+	clay_setup(width, height);
+	if (!clay_ready) return;
+	/* the chrome first, to know the band between heading and Back */
+	Clay_BeginLayout();
+	opt_layout_chrome(rows, count, width, height, wide);
+	Clay_RenderCommandArray chrome = Clay_EndLayout();
+	Clay_ElementData middle = Clay_GetElementData(CLAY_ID("middle"));
+	float top = middle.found ? middle.boundingBox.y : 40.0f, bottom = middle.found ? middle.boundingBox.y + middle.boundingBox.height : height - 50.0f;
+	(void)chrome;
+	opt_target_count = 0;
+	/* the cards, scrolled so the focused row is in view */
+	Clay_RenderCommandArray content;
+	for (int pass = 0; pass < 2; ++pass) {
+		Clay_BeginLayout();
+		opt_layout_content(rows, count, width, wide);
+		content = Clay_EndLayout();
+		Clay_ElementData all = Clay_GetElementData(CLAY_ID("content"));
+		float room = bottom - top, full = all.found ? all.boundingBox.height : room;
+		float max_scroll = full > room ? full - room : 0.0f;
+		Clay_ElementData focus = Clay_GetElementData(CLAY_IDI("row", opt_focus));
+		int moved = 0;
+		if (focus.found && opt_focus != count - 1 && !opt_dragging) {
+			float fy = focus.boundingBox.y - opt_scroll, fh = focus.boundingBox.height;
+			if (fy < 4.0f) { opt_scroll += fy - 4.0f; moved = 1; }
+			else if (fy + fh > room - 4.0f) { opt_scroll += fy + fh - room + 4.0f; moved = 1; }
+		}
+		if (opt_scroll > max_scroll) opt_scroll = max_scroll;
+		if (opt_scroll < 0.0f) opt_scroll = 0.0f;
+		if (!moved) break;
+	}
+	float dy = top - opt_scroll;
+	for (int r = 0; r < count - 1; ++r) {
+		if (rows[r].kind == OK_SEG) for (int v = 0; v < rows[r].count; ++v) opt_add_target(CLAY_IDI("chip", r * 16 + v), r, v, dy);
+		else if (rows[r].kind == OK_SLIDER) {
+			opt_add_target(CLAY_IDI("minus", r), r, -1, dy);
+			opt_add_target(CLAY_IDI("plus", r), r, -2, dy);
+			opt_add_target(CLAY_IDI("track", r), r, -4, dy);
+		} else if (rows[r].kind == OK_SWITCH) opt_add_target(CLAY_IDI("row", r), r, -3, dy);
+	}
+	/* draw: the cards moved down to the band, then the heading and Back over them (laid out
+	   again: a layout's commands live only until the next one) */
+	for (int32_t i = 0; i < content.length; ++i) Clay_RenderCommandArray_Get(&content, i)->boundingBox.y += dy;
+	rect(0, 0, width, height, LIB_BG, Z_SPRITE + 0.05f);   /* over the scene's pictures (one picture) */
+	clay_draw(content, Z_BOX, Z_TEXT);
+	Clay_BeginLayout();
+	opt_layout_chrome(rows, count, width, height, wide);
+	chrome = Clay_EndLayout();
+	opt_add_target(CLAY_ID("back"), count - 1, 0, 0.0f);
+	clay_draw(chrome, Z_OVERLAY, Z_OVERLAY_TEXT);
+	/* sliders' knobs (Clay has no circles): a round knob at the end of each fill */
+	for (int t = 0; t < opt_target_count; ++t) {
+		if (opt_targets[t].value != -4) continue;
+		Clay_BoundingBox b = opt_targets[t].box;
+		if (b.y < top - 6.0f || b.y > bottom) continue;
+		float x = b.x + b.width * (float)opt_value(rows[opt_targets[t].row].id) / 10.0f, mid = b.y + b.height / 2.0f;
+		if (opt_targets[t].row == opt_focus) round_rect(x - 9.0f, mid - 9.0f, 18.0f, 18.0f, 9.0f, C2D_Color32(79, 195, 217, 90), Z_TEXT - 0.002f);
+		round_rect(x - 6.0f, mid - 6.0f, 12.0f, 12.0f, 6.0f, LIB_TEXT, Z_TEXT - 0.001f);
+	}
+	/* the mouse (one-picture layouts): rows answer it as menus do (hot_rows) */
+	if (wide) {
+		for (int t = 0; t < opt_target_count; ++t) {
+			Clay_BoundingBox b = opt_targets[t].box;
+			if (opt_targets[t].row != count - 1 && (b.y < top || b.y + b.height > bottom)) continue;
+			hot_add(b.x, b.y, b.width, b.height, &opt_pick, t);
+		}
+	}
+}
+
+/* A target chosen (tap, click): what it does. */
+static void opt_choose(const OptRow *rows, int count, const OptTarget *t, float x)
+{
+	const OptRow *row = &rows[t->row];
+	opt_focus = t->row;
+	if (t->row == count - 1) { close_panel(); return; }
+	if (row->kind == OK_SEG) opt_set(row, t->value);
+	else if (row->kind == OK_SWITCH) opt_set(row, !opt_value(row->id));
+	else if (t->value == -1) opt_set(row, opt_value(row->id) - 1);
+	else if (t->value == -2) opt_set(row, opt_value(row->id) + 1);
+	else if (t->value == -4) opt_set(row, (int)lroundf((x - t->box.x) / t->box.width * 10.0f));
+}
+
+static void options_clay_input(u32 down, u32 repeat)
+{
+	OptRow rows[16];
+	int count = opt_rows(rows);
+	if (opt_focus < 0 || opt_focus >= count) opt_focus = 0;
+	if (opt_pick >= 0 && opt_pick < opt_target_count) {   /* the mouse over a control (one picture) */
+		opt_focus = opt_targets[opt_pick].row;
+		if (down & KEY_A) {
+			const OptTarget *t = &opt_targets[opt_pick];
+			opt_choose(rows, count, t, t->box.x + t->box.width / 2.0f);
+			opt_pick = -1;
+			return;
+		}
+		opt_pick = -1;
+	}
+	if (down & (KEY_B | KEY_X)) { close_panel(); return; }
+	if (repeat & KEY_DUP) { if (opt_focus > 0) --opt_focus; notice[0] = '\0'; }
+	if (repeat & KEY_DDOWN) { if (opt_focus < count - 1) ++opt_focus; notice[0] = '\0'; }
+	const OptRow *row = &rows[opt_focus];
+	if (repeat & (KEY_DLEFT | KEY_DRIGHT)) {
+		int step = (repeat & KEY_DRIGHT) ? 1 : -1;
+		if (row->kind == OK_SWITCH) opt_set(row, step > 0);
+		else if (row->kind != OK_BACK) opt_set(row, opt_value(row->id) + step);
+	}
+	if (down & KEY_A) {
+		if (row->kind == OK_BACK) close_panel();
+		else if (row->kind == OK_SWITCH) opt_set(row, !opt_value(row->id));
+		else if (row->kind == OK_SEG) opt_set(row, (opt_value(row->id) + 1) % row->count);
+		else opt_set(row, opt_value(row->id) + 1);
+		return;
+	}
+	/* touch (the lower screen of a phone upright): a drag scrolls, a tap chooses */
+	touchPosition touch;
+	if (down & KEY_TOUCH) {
+		hidTouchRead(&touch);
+		opt_dragging = 1;
+		opt_drag_moved = 0;
+		opt_drag_y = opt_drag_start = (float)touch.py;
+		opt_drag_x = (float)touch.px;
+		return;
+	}
+	if (opt_dragging && (hidKeysHeld() & KEY_TOUCH)) {
+		hidTouchRead(&touch);
+		float delta = (float)touch.py - opt_drag_y;
+		if (fabsf((float)touch.py - opt_drag_start) > 8.0f) opt_drag_moved = 1;
+		if (opt_drag_moved) opt_scroll -= delta;
+		opt_drag_y = (float)touch.py;
+		return;
+	}
+	if (opt_dragging) {   /* lifted */
+		opt_dragging = 0;
+		if (opt_drag_moved) return;
+		for (int i = 0; i < opt_target_count; ++i) {
+			const OptTarget *t = &opt_targets[i];
+			if (opt_drag_x >= t->box.x && opt_drag_x < t->box.x + t->box.width
+				&& opt_drag_start >= t->box.y - 3.0f && opt_drag_start < t->box.y + t->box.height + 3.0f) {
+				opt_choose(rows, count, t, opt_drag_x);
+				return;
+			}
+		}
+	}
+}
+
 
 /* Bottom-screen buttons for the Options rows in view (same window as the top screen). */
 static int option_touch_labels(const char **labels)
@@ -10472,7 +10820,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 		return;
 	}
 	if (panel == PANEL_OPTIONS && (mode == MODE_TITLE || mode == MODE_PLAY) && lower_h() > 240.0f) {
-		draw_option_cards();
+		draw_options_clay(BOTTOM_W, lower_h(), 0);
 		return;
 	}
 	if (panel == PANEL_OPTIONS && (mode == MODE_TITLE || mode == MODE_PLAY)) {
@@ -10735,6 +11083,8 @@ static void open_panel(Panel which)
 		gloss_scroll = 0;
 	} else if (which == PANEL_OPTIONS) {
 		panel_cursor = 0;
+		opt_focus = 0;
+		opt_scroll = 0.0f;
 	}
 }
 
@@ -11024,6 +11374,10 @@ static void handle_panel_input(u32 down, u32 repeat)
 		break;
 	}
 	case PANEL_OPTIONS: {
+		if (options_clay_active()) {
+			options_clay_input(down, repeat);
+			break;
+		}
 		if (down & (KEY_B | KEY_X)) {
 			close_panel();
 			break;
@@ -11048,7 +11402,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 			const char *labels[OPTION_ROWS];
 			Button buttons[OPTION_ROWS + 1];
 			int count = option_touch_labels(labels);
-			if (lower_h() > 240.0f) touch_list_top = 80.0f;   /* as draw_option_cards */
+			if (lower_h() > 240.0f) touch_list_top = 80.0f;   /* below a heading */
 			int total = touch_list_buttons(buttons, labels, count, "Back");
 			touch_list_top = 34.0f;
 			int rows;

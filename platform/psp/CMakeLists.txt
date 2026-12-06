@@ -9,7 +9,7 @@ set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 find_package(SDL2 REQUIRED)
 include(${ROOT}/third_party/tremor/tremor.cmake)   # target: tremor (Ogg Vorbis, integer)
 
-file(GLOB ENGINE ${ROOT}/source/*.c)
+file(GLOB ENGINE CONFIGURE_DEPENDS ${ROOT}/source/*.c)   # new files picked up without re-running cmake
 add_executable(3dvn ${ENGINE} ${ROOT}/platform/sdl/sdl_compat.c ${ROOT}/platform/sdl/psp_pgf.c)
 target_include_directories(3dvn PRIVATE ${ROOT}/platform/sdl/include ${ROOT}/platform/sdl ${ROOT}/source)
 # VN_TREMOR: Ogg through Tremor; VN_AUDIO_THREAD: decoding on a worker thread;

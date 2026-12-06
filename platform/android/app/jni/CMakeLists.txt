@@ -22,7 +22,7 @@ set(SDL2TTF_SAMPLES OFF CACHE BOOL "" FORCE)
 set(SDL2TTF_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(${DEPS}/SDL_ttf ${CMAKE_BINARY_DIR}/SDL_ttf)
 
-file(GLOB ENGINE_SOURCES ${ENGINE}/source/*.c)
+file(GLOB ENGINE_SOURCES CONFIGURE_DEPENDS ${ENGINE}/source/*.c)   # new files picked up without re-running cmake
 add_library(main SHARED ${ENGINE_SOURCES} ${ENGINE}/platform/sdl/sdl_compat.c)
 target_include_directories(main PRIVATE ${ENGINE}/platform/sdl/include ${ENGINE}/source)
 # games, saves and settings: <app files>/3dvn (the app starts in its files folder)

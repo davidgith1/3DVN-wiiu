@@ -1820,6 +1820,8 @@ static uint64_t frame_hash_bytes(uint64_t h, const void *data, size_t size)
 	return h;
 }
 
+static int redraw_needed;   /* the screens may not show the last frame drawn any more */
+
 /* Whether this frame would look exactly like the last one drawn (and so need not be). */
 static int frame_same(void)
 {
@@ -1854,8 +1856,10 @@ static int frame_same(void)
 	h = frame_hash_bytes(h, &overlay_visible, sizeof(overlay_visible));
 	h = frame_hash_bytes(h, &top_crop_x0, sizeof(top_crop_x0));
 	h = frame_hash_bytes(h, &top_crop_x1, sizeof(top_crop_x1));
-	/* drawn anyway: a screenshot asked for, and once a second (a lost surface, a missed change) */
-	int same = h == last_hash && pending_shot == NULL && frames_since_drawn < 60;
+	/* drawn anyway: a screenshot asked for, back from the background (the Wii U's HOME menu
+	   had the screens), and once a second (a lost surface, a missed change) */
+	int same = h == last_hash && pending_shot == NULL && !redraw_needed && frames_since_drawn < 60;
+	redraw_needed = 0;
 	if (same) ++frames_since_drawn;
 	else frames_since_drawn = 0;
 	last_hash = h;
@@ -2530,6 +2534,10 @@ bool aptMainLoop(void)
 		if (e.type == SDL_RENDER_TARGETS_RESET || e.type == SDL_RENDER_DEVICE_RESET) ++sharp_generation;
 		/* Wii U HOME (and phones): the app goes to the background */
 		if (e.type == SDL_APP_WILLENTERBACKGROUND && vn_background_hook != NULL) vn_background_hook();
+		/* back from the background (the Wii U's scan buffers are made anew, blank): drawn
+		   again at once, not after up to a second of skipped frames */
+		if (e.type == SDL_APP_DIDENTERFOREGROUND || (e.type == SDL_WINDOWEVENT
+			&& (e.window.event == SDL_WINDOWEVENT_SHOWN || e.window.event == SDL_WINDOWEVENT_EXPOSED))) redraw_needed = 1;
 #ifdef __ANDROID__
 		if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_AC_BACK && !e.key.repeat) {
 			mouse_keys |= overlay_visible ? KEY_B : KEY_X;   /* Back: the menu, or back out of it */

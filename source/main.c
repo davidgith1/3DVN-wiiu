@@ -6511,6 +6511,12 @@ static int slot_panel_buttons(Button *out, const char **labels, int *slot_count)
 		snprintf(ask, sizeof(ask), "Delete save %d", slot_deleting + 1);
 		labels[0] = ask;
 		*slot_count = 0;
+		if (lower_h() > 240.0f) {   /* a dialog over the Saves screen: Delete and Cancel side by side */
+			float w = BOTTOM_W - 2.0f * LIB_PAD - 24.0f, y = lower_h() / 2.0f + 18.0f, half = (w - 10.0f) / 2.0f;
+			out[0] = (Button){LIB_PAD + 12.0f, y, half, 40.0f, "Delete"};
+			out[1] = (Button){LIB_PAD + 12.0f + half + 10.0f, y, half, 40.0f, "Cancel"};
+			return 2;
+		}
 		return touch_list_buttons(out, labels, 1, "Cancel");
 	}
 	int count = slot_touch_labels(labels);
@@ -6849,8 +6855,22 @@ static void draw_slot_panel(void)
 	Button buttons[SAVE_SLOTS + 2];
 	int slot_count;
 	int total = slot_panel_buttons(buttons, labels, &slot_count);
-	if (lower_h() > 240.0f && slot_deleting < 0) {
+	if (lower_h() > 240.0f) {
 		draw_saves_tall();
+		if (slot_deleting >= 0) {   /* the question, over it */
+			rect(0, 0, BOTTOM_W, lower_h(), C2D_Color32(4, 10, 14, 190), Z_OVERLAY - 0.01f);
+			float cy = lower_h() / 2.0f - 70.0f;
+			round_rect(LIB_PAD, cy, BOTTOM_W - 2.0f * LIB_PAD, 148.0f, 18.0f, C2D_Color32(24, 38, 48, 255), Z_OVERLAY);
+			char title[48];
+			snprintf(title, sizeof(title), "Delete save %d?", slot_deleting + 1);
+			draw_heading(title, LIB_PAD + 14.0f, cy + 14.0f, 0.6f, LIB_TEXT, Z_OVERLAY_TEXT, 0.0f);
+			draw_line("It can't be undone.", LIB_PAD + 14.0f, cy + 46.0f, 0.42f, LIB_DIM, Z_OVERLAY_TEXT, 0.0f);
+			round_rect(buttons[0].x, buttons[0].y, buttons[0].w, buttons[0].h, 20.0f, C2D_Color32(214, 84, 84, 255), Z_OVERLAY + 0.01f);
+			draw_centered("Delete", buttons[0].x, buttons[0].y, buttons[0].w, buttons[0].h, 0.48f, LIB_TEXT, Z_OVERLAY_TEXT);
+			round_rect(buttons[1].x, buttons[1].y, buttons[1].w, buttons[1].h, 20.0f, C2D_Color32(40, 58, 70, 255), Z_OVERLAY + 0.01f);
+			draw_centered("Cancel", buttons[1].x, buttons[1].y, buttons[1].w, buttons[1].h, 0.48f, LIB_TEXT, Z_OVERLAY_TEXT);
+		}
+		(void)total;
 		return;
 	}
 	draw_touch_buttons(slot_panel_header(), buttons, total,

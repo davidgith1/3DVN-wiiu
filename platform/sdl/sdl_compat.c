@@ -2123,6 +2123,28 @@ int vn_single_screen(void)
 	return desktop;
 }
 
+/* Keys that went down since the last frame (key_taps): a press shorter than a frame (a quick
+   tap on a keyboard or remote, or a key sent by adb) is otherwise missed, as the keyboard's
+   state is read once a frame. As the mapping in the key reading below (Esc aside). */
+static u32 key_taps;
+static u32 key_of_scancode(SDL_Scancode code)
+{
+	switch (code) {
+	case SDL_SCANCODE_Z: case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_SELECT:
+	case SDL_SCANCODE_KP_ENTER: return KEY_A;
+	case SDL_SCANCODE_MENU: case SDL_SCANCODE_APPLICATION: case SDL_SCANCODE_S: return KEY_X;
+	case SDL_SCANCODE_AUDIOPLAY: case SDL_SCANCODE_A: return KEY_Y;
+	case SDL_SCANCODE_AUDIOFASTFORWARD: case SDL_SCANCODE_W: case SDL_SCANCODE_TAB: return KEY_R;
+	case SDL_SCANCODE_AUDIOREWIND: case SDL_SCANCODE_Q: return KEY_L;
+	case SDL_SCANCODE_X: case SDL_SCANCODE_BACKSPACE: return KEY_B;
+	case SDL_SCANCODE_UP: return KEY_DUP;
+	case SDL_SCANCODE_DOWN: return KEY_DDOWN;
+	case SDL_SCANCODE_LEFT: return KEY_DLEFT;
+	case SDL_SCANCODE_RIGHT: return KEY_DRIGHT;
+	default: return 0;
+	}
+}
+
 static float wheel_notches;
 static int mouse_x, mouse_y, mouse_moved, mouse_clicked;   /* window pixels; desktop mode 3 */
 
@@ -2304,6 +2326,7 @@ bool aptMainLoop(void)
 #endif
 	while (SDL_PollEvent(&e)) {
 		if (e.type == SDL_QUIT) running = 0;
+		if (e.type == SDL_KEYDOWN && !e.key.repeat) key_taps |= key_of_scancode(e.key.keysym.scancode);
 		if (e.type == SDL_RENDER_TARGETS_RESET || e.type == SDL_RENDER_DEVICE_RESET) ++sharp_generation;
 		/* Wii U HOME (and phones): the app goes to the background */
 		if (e.type == SDL_APP_WILLENTERBACKGROUND && vn_background_hook != NULL) vn_background_hook();
@@ -2366,6 +2389,8 @@ static u32 read_keys(void)
 	return keys;
 #endif
 	const Uint8 *k = SDL_GetKeyboardState(NULL);
+	keys |= key_taps;   /* pressed and let go again since the last frame: still a press */
+	key_taps = 0;
 	/* PC keyboard: Z/Enter = A, X/Backspace = B, S = X, A = Y, Q = L, W/Tab = R,
 	   Esc = START, Shift = SELECT, arrows = D-pad. */
 	/* SELECT, MENU, AUDIOPLAY, AUDIOFASTFORWARD, AUDIOREWIND: an Android TV remote (Shield)

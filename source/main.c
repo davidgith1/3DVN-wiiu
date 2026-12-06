@@ -8284,10 +8284,15 @@ static void quick_menu_input(u32 down, u32 repeat)
 		int pick = -1;
 		for (int i = 0; i < count; ++i) {
 			if (i == quick_focus) continue;
-			float ox = items[i].x + items[i].w / 2.0f - cx, oy = items[i].y + items[i].h / 2.0f - cy;
+			const QuickItem *it = &items[i];
+			float ox = it->x + it->w / 2.0f - cx, oy = it->y + it->h / 2.0f - cy;
 			float along = ox * dx + oy * dy, across = dx != 0.0f ? fabsf(oy) : fabsf(ox);
 			if (along <= 1.0f) continue;
-			float score = along + across * 2.5f;
+			/* in line (sharing a row when moving across, a column when moving up / down) wins
+			   over nearer but off to the side: Right from Back goes to Quit, not the slider */
+			int in_line = dx != 0.0f ? it->y < at->y + at->h && it->y + it->h > at->y
+				: it->x < at->x + at->w && it->x + it->w > at->x;
+			float score = along + (in_line ? 0.0f : 1000.0f + across * 2.5f);
 			if (score < best) { best = score; pick = i; }
 		}
 		if (pick >= 0) quick_focus = pick;

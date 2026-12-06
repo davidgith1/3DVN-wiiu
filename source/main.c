@@ -7696,6 +7696,109 @@ static void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
 #undef L
 }
 
+/* Endings laid out with Clay (a phone upright, one picture): a heading with how many are seen,
+   the endings as a checklist in a card, and Back. Up / Down and drags scroll a row at a time. */
+static int endings_fit = 8;   /* rows the screen shows (set when drawn) */
+static int endings_pick = -1;   /* the mouse over Back */
+static Clay_BoundingBox endings_back_box;
+
+static int endings_clay_active(void)
+{
+	return options_clay_active();
+}
+
+static void endings_layout_chrome(float W, float H, int wide, int seen)
+{
+	const Clay_Color bg = CC(LIB_BG), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
+	static char count[48];
+	snprintf(count, sizeof(count), "%d of %d seen", seen, ending_count);
+	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, wide ? 8 : 12, 8},
+			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
+			CLAY_TEXT(clay_str(config.labels[LABEL_ENDINGS]), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 18 : 24, .fontId = 1}));
+			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+			CLAY_TEXT(clay_str(count), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+		}
+		CLAY({.id = CLAY_ID("emid"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 6, wide ? 6 : 12},
+			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
+			if (wide) {
+				CLAY_TEXT(CLAY_STRING("Up / Down scroll   B back"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
+			}
+			CLAY({.id = CLAY_ID("eback"), .layout = {.sizing = {wide ? CLAY_SIZING_FIXED(90) : CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 26 : 40)},
+				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+				.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 13 : 20)}) {
+				CLAY_TEXT(CLAY_STRING("Back"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = wide ? 12 : 15}));
+			}
+		}
+	}
+}
+
+static void draw_endings_clay(int wide)
+{
+	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
+	const float row_h = wide ? 22.0f : 30.0f;
+	int seen = 0;
+	for (int index = 0; index < ending_count; ++index) seen += ending_seen(&endings[index]);
+	clay_setup(W, H);
+	if (!clay_ready) return;
+	Clay_BeginLayout();
+	endings_layout_chrome(W, H, wide, seen);
+	Clay_EndLayout();
+	Clay_ElementData mid = Clay_GetElementData(CLAY_ID("emid"));
+	float top = mid.found ? mid.boundingBox.y : 40.0f, band = mid.found ? mid.boundingBox.height : H - 90.0f;
+	endings_fit = (int)((band - 12.0f) / row_h);
+	if (endings_fit < 1) endings_fit = 1;
+	int last_top = ending_count > endings_fit ? ending_count - endings_fit : 0;
+	if (ending_top > last_top) ending_top = last_top;
+	Clay_BeginLayout();
+	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIT(0)}, .padding = {LIB_PAD, LIB_PAD, 0, 0}}}) {
+		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(6), .layoutDirection = CLAY_TOP_TO_BOTTOM},
+			.backgroundColor = CC(LIB_CARD), .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS)}) {
+			for (int k = 0; k < endings_fit && ending_top + k < ending_count; ++k) {
+				const Ending *ending = &endings[ending_top + k];
+				int done = ending_seen(ending);
+				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(row_h)}, .padding = {8, 8, 0, 0}, .childGap = 10,
+					.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+					CLAY({.id = CLAY_IDI("echeck", k), .layout = {.sizing = {CLAY_SIZING_FIXED(14), CLAY_SIZING_FIXED(14)}}}) {}
+					CLAY_TEXT(clay_str(ending->name), CLAY_TEXT_CONFIG({.textColor = done ? CC(LIB_TEXT) : CC(LIB_DIM),
+						.fontSize = wide ? 12 : 14, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+				}
+			}
+		}
+	}
+	Clay_RenderCommandArray list = Clay_EndLayout();
+	for (int32_t i = 0; i < list.length; ++i) Clay_RenderCommandArray_Get(&list, i)->boundingBox.y += top + 4.0f;
+	if (wide) rect(0, 0, W, H, LIB_BG, Z_SPRITE + 0.05f);
+	else rect(0, 0, W, H, LIB_BG, Z_BG + 0.02f);
+	const float zb = wide ? Z_OVERLAY : Z_BOX, zt = wide ? Z_OVERLAY_TEXT : Z_TEXT;
+	clay_draw(list, zb, zt);
+	for (int k = 0; k < endings_fit && ending_top + k < ending_count; ++k) {   /* the check boxes */
+		Clay_ElementData box = Clay_GetElementData(CLAY_IDI("echeck", k));
+		if (!box.found) continue;
+		float x = box.boundingBox.x, y = box.boundingBox.y + top + 4.0f;
+		int done = ending_seen(&endings[ending_top + k]);
+		round_rect(x, y, 14.0f, 14.0f, 4.0f, done ? LIB_ACCENT : UI_TRACK, zt + 0.001f);
+		if (!done) round_rect(x + 2.0f, y + 2.0f, 10.0f, 10.0f, 3.0f, LIB_CARD, zt + 0.002f);
+		else {
+			draw_stroke(x + 3.0f, y + 7.5f, x + 6.0f, y + 10.5f, 1.9f, LIB_ON_ACCENT, zt + 0.003f);
+			draw_stroke(x + 6.0f, y + 10.5f, x + 11.0f, y + 3.5f, 1.9f, LIB_ON_ACCENT, zt + 0.003f);
+		}
+	}
+	Clay_BeginLayout();
+	endings_layout_chrome(W, H, wide, seen);
+	Clay_RenderCommandArray chrome = Clay_EndLayout();
+	Clay_ElementData back = Clay_GetElementData(CLAY_ID("eback"));
+	endings_back_box = back.found ? back.boundingBox : (Clay_BoundingBox){0};
+	clay_draw(chrome, wide ? Z_HEADER : Z_OVERLAY, wide ? Z_HEADER_TEXT : Z_OVERLAY_TEXT);
+	if (ending_count > endings_fit) {   /* where in the list: a thin bar at the right */
+		float bar = band * (float)endings_fit / (float)ending_count, pos = band * (float)ending_top / (float)ending_count;
+		rect(W - 5.0f, top + pos, 3.0f, bar, UI_TRACK, wide ? Z_HEADER : Z_OVERLAY);
+	}
+	if (wide) hot_add(endings_back_box.x, endings_back_box.y, endings_back_box.width, endings_back_box.height, &endings_pick, 1);
+}
+
 /* ---------- the backlog, laid out with Clay ----------
    One description for a phone held upright (the lower page) and one picture (TV, the PC's
    window: the main screen): an open list, the newest line at the bottom on a card of its
@@ -8268,8 +8371,14 @@ static void draw_endings_list(float x, float width, int touch)
 	}
 }
 
+static void draw_endings_clay(int wide);
+
 static void draw_endings_top(void)
 {
+	if (options_clay_wide()) {   /* one picture: the Clay checklist */
+		draw_endings_clay(1);
+		return;
+	}
 	draw_backdrop(IMG_MENU_BG, 235);
 	rect(SCENE_X + 20.0f, 0, 360.0f, TOP_H, theme_panel(225), Z_OVERLAY - 0.01f);   /* calm behind the list */
 	draw_endings_list(SCENE_X + 30.0f, 340.0f, 0);
@@ -8390,10 +8499,20 @@ static void guide_input(u32 down, u32 repeat)
 static int ending_drag;
 static float ending_drag_y;
 
+static int endings_clay_active(void);
+static int endings_fit, endings_pick;
+static Clay_BoundingBox endings_back_box;
+
 static void endings_input(u32 down, u32 repeat)
 {
-	int last_top = ending_count > ENDING_ROWS ? ending_count - ENDING_ROWS : 0;
+	int clay = endings_clay_active();
+	int shown = clay ? endings_fit : ENDING_ROWS;
+	int last_top = ending_count > shown ? ending_count - shown : 0;
 	touchPosition touch;
+	if (clay && endings_pick >= 0) {   /* the mouse over Back (one picture) */
+		endings_pick = -1;
+		if (down & KEY_A) { close_panel(); return; }
+	}
 	if (down & (KEY_B | KEY_X)) {
 		close_panel();
 		return;
@@ -8402,7 +8521,9 @@ static void endings_input(u32 down, u32 repeat)
 	if ((repeat & KEY_DDOWN) && ending_top < last_top) ++ending_top;
 	if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
-		if (touch.py >= LIST_EXTRA_Y && touch.py < LIST_EXTRA_Y + 34.0f) {
+		if (clay ? (touch.px >= endings_back_box.x && touch.py >= endings_back_box.y && touch.px < endings_back_box.x + endings_back_box.width
+				&& touch.py < endings_back_box.y + endings_back_box.height)
+			: (touch.py >= LIST_EXTRA_Y && touch.py < LIST_EXTRA_Y + 34.0f)) {
 			close_panel();
 			return;
 		}
@@ -11296,7 +11417,8 @@ static void draw_bottom(C3D_RenderTarget *target)
 		return;
 	}
 	if (panel == PANEL_ENDINGS && (mode == MODE_TITLE || mode == MODE_PLAY)) {
-		draw_endings_list(0.0f, BOTTOM_W, 1);
+		if (lower_h() > 240.0f) draw_endings_clay(0);   /* a phone upright: the Clay checklist */
+		else draw_endings_list(0.0f, BOTTOM_W, 1);
 		return;
 	}
 	if (panel == PANEL_SYNC && (mode == MODE_TITLE || mode == MODE_PLAY)) {

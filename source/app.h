@@ -116,6 +116,21 @@ typedef enum {
 	PANEL_ENDINGS, PANEL_GUIDE, PANEL_SYNC
 } Panel;
 
+/* One of 3DVN's own screens (a panel): what opening it sets up, what it draws on the main
+   and the lower screen, its input, and what closing it does (any may be NULL). screens[] in
+   main.c has one for each Panel; adding a screen is one entry there. */
+typedef struct {
+	void (*open)(void);                    /* after panel is set (and panel_return) */
+	void (*draw_main)(void);               /* the main screen, over the scene or the title's backdrop */
+	void (*draw_lower)(void);              /* the lower screen (NULL: a note that the menu is on the main one) */
+	void (*input)(u32 down, u32 repeat);
+	void (*close)(void);                   /* after it closed (panel is the one gone back to) */
+	unsigned char on_title;                /* the title menu opens it too (else the title menu stays drawn) */
+	unsigned char lower_over_play;         /* playing: its lower screen goes over the reading screen's
+	                                          backdrop, and a video or the gallery there comes first */
+} Screen;
+extern const Screen screens[];
+
 typedef enum { MODE_SELECT, MODE_TITLE, MODE_PLAY, MODE_ERROR } Mode;
 typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDINGS, TITLE_GUIDE, TITLE_SYNC,
 	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT,
@@ -183,14 +198,6 @@ typedef struct {
 } Video;
 
 #define RESUME_SLOT (-1)   /* <game>_resume.3vsav: where the player left off */
-
-/* PC: the menus on the main screen answer the mouse. Each frame their rows note where they
-   were drawn and which cursor they belong to; the mouse over a row moves that cursor there,
-   a click also chooses it (A). */
-typedef struct {
-	float x, y, w, h;
-	int *cursor, index;
-} HotRow;
 
 #if defined(__WIIU__) || (defined(VN_SDL) && !defined(__PSP__))
 #define OPTION_ROWS 10   /* + TV screen (Wii U) / Pictures (PC, Android) */
@@ -445,6 +452,8 @@ int guide_load(void);
 void draw_guide(void);
 void draw_guide_top(void);
 void guide_input(u32 down, u32 repeat);
+void guide_open(void);
+void guide_draw_main(void);
 
 /* images.c */
 unsigned char *read_file(const char *path, size_t *size);
@@ -476,6 +485,8 @@ void draw_auto_indicator(void);
 void draw_textbox(void);
 void draw_choices(void);
 void draw_glossary(void);
+void glossary_open(void);
+void glossary_input(u32 down, u32 repeat);
 void draw_gallery(void);
 const Button *play_button_set(int *count);
 float strip_y(void);
@@ -499,8 +510,7 @@ void write_resume_thumb(void);
 void scan_games(void);
 void draw_picture_cover(Picture *thumb, float x, float y, float w, float h, float z);
 void draw_library_top(void);
-extern Clay_BoundingBox lib_hero_box, lib_play_box, lib_exit_box, lib_tile_box[MAX_GAMES];
-int lib_in(Clay_BoundingBox b, float x, float y);
+int library_exit_at(float x, float y);
 void draw_library_bottom(void);
 u32 library_wide_pointer(u32 down);
 u32 library_input(u32 down);
@@ -519,6 +529,9 @@ void draw_backlog_touch(void);
 void backlog_touch_input(u32 down, u32 held);
 void backlog_clay_input(u32 down, u32 held);
 void scroll_backlog(int direction);
+void backlog_open(void);
+void backlog_draw_main(void);
+void backlog_input(u32 down, u32 repeat);
 
 /* ui_options.c */
 void apply_screen_options(void);
@@ -533,11 +546,15 @@ int option_rows(void);
 int option_id(int row);
 int option_first(void);
 void draw_options(void);
-extern int opt_focus, opt_pick;
+extern int opt_focus;
 extern float opt_scroll;
 void draw_options_clay(float width, float height, int wide);
 void options_clay_input(u32 down, u32 repeat);
 int option_touch_labels(const char **labels);
+void options_open(void);
+void options_draw_main(void);
+void options_draw_lower(void);
+void options_input(u32 down, u32 repeat);
 
 /* engine_launch.c */
 void engine_save_dir(const char *engine, char *out, size_t size);
@@ -586,9 +603,35 @@ void draw_text_reveal(const char *text, float x, float y, float scale, u32 color
 void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
 
 /* ui_common.c */
-extern HotRow hot_rows[40];
-extern int hot_count;
+/* What can be chosen on screen, noted each frame while it is drawn (ui_common.c): taps, the
+   mouse (PC, a TV, a phone sideways: over a target moves its cursor, a click is A) and the
+   D-pad use the same boxes. */
+enum { UI_TAP = 1, UI_POINT = 2, UI_FOCUS = 4 };   /* what a target answers: taps, the mouse, the D-pad */
+#define UI_TARGETS_MAX 128
+typedef struct {
+	Clay_BoundingBox box;
+	float clip0, clip1;    /* only its part between these y answers taps and the mouse (a card under a band) */
+	int what;              /* what it is: the screen's own number (a row, a slot, an action) */
+	int *cursor;           /* the mouse over it moves *cursor to what (NULL: none) */
+	unsigned char flags;   /* UI_TAP, UI_POINT, UI_FOCUS */
+} UiTarget;
+typedef struct { int first, count, frame; } UiTargets;   /* the targets one screen noted, in order */
+extern UiTarget ui_targets[UI_TARGETS_MAX];
+extern int ui_target_count, ui_target_frame;
+extern int ui_pointed;   /* the target the mouse moved over or clicked this frame, or -1 */
+void ui_targets_clear(void);
+int ui_target(Clay_BoundingBox box, int what, int *cursor, unsigned flags);
+int ui_target_from(Clay_ElementId id, float dy, int what, unsigned flags);
 void hot_add(float x, float y, float w, float h, int *cursor, int index);
+UiTargets ui_targets_begin(void);
+void ui_targets_end(UiTargets *span);
+int ui_targets_live(UiTargets span);
+int ui_target_at(UiTargets span, float x, float y, float slack);
+int ui_target_find(UiTargets span, int what);
+int ui_pointed_in(UiTargets span);
+int ui_target_under(float x, float y);
+int ui_mouse(float x, float y, int moved, int clicked);
+int ui_nearest(UiTargets span, int from, u32 keys, int in_line_only);
 void draw_backdrop(int image, u8 tint_alpha);
 int list_first(int cursor, int total);
 void draw_list_row(float y, const char *label, int selected);
@@ -624,6 +667,14 @@ void draw_quick_menu(int cursor);
 void draw_quick_menu_wide(void);
 void quick_menu_input(u32 down, u32 repeat);
 int menu_touch_labels(const char **labels);
+void menu_open(void);
+void menu_draw_main(void);
+void menu_draw_lower(void);
+void menu_input(u32 down, u32 repeat);
+void quit_open(void);
+void quit_draw_main(void);
+void quit_draw_lower(void);
+void quit_input(u32 down, u32 repeat);
 
 /* ui_title.c */
 extern char continue_here_label[64], continue_server_label[64];
@@ -639,6 +690,48 @@ Clay_String clay_str(const char *text);
 void clay_choice_card(int lower, const char *title, const char *text, const char *const *labels, int count, int shown, int *cursor, const char *hint);
 void clay_choice_panel(const char *title, const char *text, const char *const *labels, int count, int *cursor, const char *hint);
 int choice_hit(const touchPosition *touch);
+/* the widget kit */
+typedef struct {
+	Clay_ElementId id;       /* to find it again: a target, a label or an icon drawn into it */
+	const char *label;       /* NULL: none */
+	float width, height;     /* width 0: grows to fill */
+	float radius;            /* 0: round ends (height / 2) */
+	u32 fill, ink;           /* 0: the accent, and the ink on it */
+	uint16_t font, pad_x;    /* the label's size; room left and right of it */
+	int left;                /* the label at the left (else centred) */
+	Clay_TextElementConfigWrapMode wrap;
+	int ring, focused;       /* ring: in a 2-pixel ring, white when focused */
+} UiButton;
+typedef struct UiScroll UiScroll;
+struct UiScroll {
+	float width, height;
+	void (*chrome)(UiScroll *s);         /* lays out the heading and the foot, ui_band() between */
+	void (*content)(UiScroll *s);        /* lays out what scrolls, from y = 0 (the band is known) */
+	void (*placed)(UiScroll *s);         /* the content laid out (its boxes readable): sets scroll */
+	void (*drawn)(UiScroll *s);          /* the content drawn, moved by dy: pictures, marks, targets */
+	void (*chrome_drawn)(UiScroll *s);   /* the chrome laid out again and drawn: its boxes */
+	int whole;                           /* lay all the content out (Clay leaves out what is off screen) */
+	float bg_z, z_box, z_text, chrome_z_box, chrome_z_text;
+	void *user;
+	Clay_BoundingBox band;               /* between heading and foot; top, bottom: its edges */
+	float top, bottom, scroll, dy;       /* the content scrolled by scroll, moved by dy = top - scroll */
+};
+void ui_spacer(void);
+void ui_heading(const char *text, uint16_t size);
+void ui_text(const char *text, uint16_t size, u32 color);
+void ui_text_line(const char *text, uint16_t size, u32 color);
+Clay_ElementDeclaration ui_screen(float width, float height);
+void ui_page_head(const char *title, int wide, const char *note, u32 note_color);
+Clay_ElementDeclaration ui_page_foot(int wide, uint16_t gap, int column);
+void ui_band(void);
+Clay_ElementDeclaration ui_card(Clay_ElementId id, uint16_t pad, uint16_t gap, float radius);
+void ui_button(UiButton b);
+void ui_segmented(Clay_String id, uint32_t first, const char *const *labels, int count, int chosen, float height,
+	float radius, uint16_t font);
+void ui_slider_track(Clay_ElementId id, float fraction);
+void ui_knob(float x, float mid, float r, int focused, float z);
+void ui_switch(Clay_ElementId id, int on);
+void ui_scroll_screen(UiScroll *s);
 
 /* ui_saves.c */
 void draw_slot_list(void);
@@ -653,12 +746,16 @@ void delete_slot(int slot);
 extern int saves_place;
 void saves_clay_input(u32 down, u32 repeat);
 void confirm_slot(void);
+void saves_open(void);
+void saves_input(u32 down, u32 repeat);
 
 /* ui_endings.c */
 void draw_endings_clay(int wide);
 void draw_endings_list(float x, float width, int touch);
 void draw_endings_top(void);
 void endings_input(u32 down, u32 repeat);
+void endings_open(void);
+void endings_draw_lower(void);
 
 /* sync.c */
 extern int sync_step, sync_cursor, sync_work, sync_wait;
@@ -674,6 +771,7 @@ extern int sync_item_count, sync_differ;
 int sync_configured(void);
 void sync_free_items(void);
 void sync_open(void);
+void sync_close(void);
 unsigned char *read_local(const char *path, size_t *size);
 int write_local(const char *path, const unsigned char *data, size_t size);
 long long save_data_time(const unsigned char *data, size_t size);

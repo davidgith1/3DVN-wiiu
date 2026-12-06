@@ -1056,6 +1056,50 @@ void draw_glossary(void)
 		C2D_Color32(150, 170, 165, 255), Z_OVERLAY_TEXT, 0.0f);
 }
 
+/* The glossary as a screen (screens[PANEL_GLOSSARY]): its list, then a term's text. */
+void glossary_open(void)
+{
+	panel_cursor = 0;
+	gloss_visible_count = glossary_visible_indices(&glossary, &state, gloss_indices);
+	gloss_layout_for = -1;
+	gloss_detail = 0;
+	gloss_scroll = 0;
+}
+
+void glossary_input(u32 down, u32 repeat)
+{
+	if (down & (KEY_B | KEY_X)) {
+		if (gloss_detail) {
+			gloss_detail = 0;
+		} else {
+			close_panel();
+		}
+		return;
+	}
+	if (gloss_detail) {
+		if ((repeat & KEY_DUP) && gloss_scroll > 0) {
+			--gloss_scroll;
+		}
+		if ((repeat & KEY_DDOWN) && gloss_scroll + GLOSSARY_VISIBLE_LINES < gloss_line_count) {
+			++gloss_scroll;
+		}
+		return;
+	}
+	if (gloss_visible_count == 0) {
+		return;
+	}
+	if (repeat & KEY_DDOWN) {
+		panel_cursor = (panel_cursor + 1) % gloss_visible_count;
+	}
+	if (repeat & KEY_DUP) {
+		panel_cursor = (panel_cursor + gloss_visible_count - 1) % gloss_visible_count;
+	}
+	if (down & KEY_A) {
+		gloss_detail = 1;
+		gloss_scroll = 0;
+	}
+}
+
 void draw_gallery(void)
 {
 	rect(0, 0, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 255), Z_BG);

@@ -160,7 +160,7 @@ void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
    (Quit is the round button by Back to the story); text speed and voice sliders. The D-pad
    moves to the nearest control in its direction (the boxes Clay reports). */
 enum { QK_AUTO, QK_SKIP, QK_TILE, QK_SPEED, QK_VOICE, QK_BACK, QK_QUIT };
-typedef struct { float x, y, w, h; int kind, item; float tx, tw; } QuickItem;   /* item: the menu's index; tx, tw: a slider's track */
+typedef struct { int kind, item; float tx, tw; } QuickItem;   /* item: the menu's index; tx, tw: a slider's track */
 int quick_focus;   /* which of the items has the D-pad focus */
 
 static const char *quick_tile_label(int label)
@@ -182,20 +182,23 @@ static const char *quick_tile_label(int label)
    of the main screen, the scene left of it. */
 #define QW_W 250.0f
 
+/* The controls as last drawn: targets (taps, the mouse on one picture, the D-pad), each
+   target's what its index in quick_items. */
 static QuickItem quick_items[LABEL_COUNT + 8];
-static int quick_count;
+static UiTargets quick_targets;
 
-static void quick_item_from(Clay_ElementId id, int kind, int item, Clay_ElementId track)
+static void quick_item_from(Clay_ElementId id, int kind, int item, Clay_ElementId track, int wide)
 {
+	int count = ui_target_count - quick_targets.first;
+	if (count >= (int)(sizeof(quick_items) / sizeof(quick_items[0]))) return;
 	Clay_ElementData data = Clay_GetElementData(id);
-	if (!data.found || quick_count >= (int)(sizeof(quick_items) / sizeof(quick_items[0]))) return;
-	Clay_BoundingBox b = data.boundingBox;
-	QuickItem it = {b.x, b.y, b.width, b.height, kind, item, 0.0f, 0.0f};
+	if (!data.found || ui_target(data.boundingBox, count, wide ? &quick_focus : NULL, UI_TAP | UI_FOCUS | (wide ? UI_POINT : 0)) < 0) return;
+	QuickItem it = {kind, item, 0.0f, 0.0f};
 	if (track.id != 0) {
 		Clay_ElementData t = Clay_GetElementData(track);
 		if (t.found) { it.tx = t.boundingBox.x; it.tw = t.boundingBox.width; }
 	}
-	quick_items[quick_count++] = it;
+	quick_items[count] = it;
 }
 
 /* Opening slides the sheet in (up on a phone, from the right on one picture), easing to a stop. */
@@ -206,13 +209,12 @@ void quick_menu_slide_in(void)
 	tween_start(&quick_slide, 1.0f, 0.0f, TWEEN_MEDIUM, EASE_DECELERATE, now_ms());
 }
 
-/* Lays the quick menu out (and draws it when draw is set); fills quick_items. */
-static void quick_clay(int draw)
+/* Lays the quick menu out and draws it; notes its controls (quick_targets). */
+static void quick_clay(void)
 {
 	const int wide = ui_one_picture();
 	const float W = wide ? TOP_W : BOTTOM_W, H = wide ? TOP_H : lower_h();
-	const Clay_Color sheet = CC(UI_SHEET), card = CC(LIB_CARD), text = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT),
-		on_accent = CC(LIB_ON_ACCENT), on_fill = CC(UI_ON_FILL), track = CC(UI_TRACK), handle = CC(UI_HANDLE);
+	const Clay_Color sheet = CC(UI_SHEET), card = CC(LIB_CARD), accent = CC(LIB_ACCENT), handle = CC(UI_HANDLE);
 	const uint16_t pad = wide ? 12 : LIB_PAD, gap = wide ? 5 : 8;
 	const float tile_h = wide ? 38.0f : 54.0f, toggle_h = wide ? 26.0f : 40.0f, back_h = wide ? 28.0f : 44.0f;
 	const uint16_t f_small = wide ? 10 : 12, f_tile = wide ? 9 : 11, f_toggle = wide ? 11 : 14, f_back = wide ? 12 : 15;
@@ -257,9 +259,8 @@ static void quick_clay(int draw)
 				if (line_count > 0) {
 					CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(60)}, .padding = CLAY_PADDING_ALL(12),
 						.childGap = 3, .layoutDirection = CLAY_TOP_TO_BOTTOM}, .backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(UI_RADIUS_CARD)}) {
-						if (entry->speaker[0]) CLAY_TEXT(clay_str(entry->speaker), CLAY_TEXT_CONFIG({.textColor = accent, .fontSize = 12, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-						for (int l = 0; l < line_count; ++l)
-							CLAY_TEXT(clay_str(line_text[l]), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = 15, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+						if (entry->speaker[0]) ui_text_line(entry->speaker, 12, LIB_ACCENT);
+						for (int l = 0; l < line_count; ++l) ui_text_line(line_text[l], 15, LIB_TEXT);
 					}
 				}
 			}
@@ -270,20 +271,17 @@ static void quick_clay(int draw)
 			.backgroundColor = sheet, .cornerRadius = {wide ? 0 : UI_RADIUS_SHEET, wide ? 0 : UI_RADIUS_SHEET, 0, 0}}) {
 			if (!wide) CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(36), CLAY_SIZING_FIXED(4)}}, .backgroundColor = handle, .cornerRadius = CLAY_CORNER_RADIUS(2)}) {}
 			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-				CLAY_TEXT(CLAY_STRING("Paused"), CLAY_TEXT_CONFIG({.textColor = text, .fontSize = wide ? 16 : 19, .fontId = 1}));
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-				CLAY_TEXT(clay_str(status), CLAY_TEXT_CONFIG({.textColor = notice[0] ? accent : dim, .fontSize = f_small, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+				ui_heading("Paused", wide ? 16 : 19);
+				ui_spacer();
+				ui_text_line(status, f_small, notice[0] ? LIB_ACCENT : LIB_DIM);
 			}
 			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap}}) {
 				for (int k = 0; k < 2; ++k) {
 					int index = k, on = k == 0 ? auto_mode : reader_skip, focused = quick_focus == index;
 					static char toggle_label[2][24];
 					snprintf(toggle_label[k], sizeof(toggle_label[k]), "%s  %s", k == 0 ? "Auto" : "Skip", on ? "on" : "off");
-					CLAY({.id = CLAY_IDI("qtoggle", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(toggle_h)},
-						.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-						.backgroundColor = focused ? accent : on ? on_fill : card, .cornerRadius = CLAY_CORNER_RADIUS(toggle_h / 2.0f)}) {
-						CLAY_TEXT(clay_str(toggle_label[k]), CLAY_TEXT_CONFIG({.textColor = focused ? on_accent : text, .fontSize = f_toggle}));
-					}
+					ui_button((UiButton){.id = CLAY_IDI("qtoggle", k), .label = toggle_label[k], .height = toggle_h,
+						.fill = focused ? LIB_ACCENT : on ? UI_ON_FILL : LIB_CARD, .ink = focused ? LIB_ON_ACCENT : LIB_TEXT, .font = f_toggle});
 				}
 			}
 			for (int row = 0; row * 4 < tiles; ++row) {
@@ -300,8 +298,7 @@ static void quick_clay(int draw)
 							.childAlignment = {.x = CLAY_ALIGN_X_CENTER}},
 							.backgroundColor = focused ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 9 : 12)}) {
 							CLAY({.id = CLAY_IDI("qicon", t), .layout = {.sizing = {CLAY_SIZING_FIXED(20), CLAY_SIZING_FIXED(wide ? 18 : 20)}}}) {}
-							CLAY_TEXT(clay_str(quick_tile_label(menu_items[tile_items[t]])), CLAY_TEXT_CONFIG({.textColor = focused ? on_accent : text,
-								.fontSize = f_tile, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+							ui_text_line(quick_tile_label(menu_items[tile_items[t]]), f_tile, focused ? LIB_ON_ACCENT : LIB_TEXT);
 						}
 					}
 				}
@@ -312,42 +309,33 @@ static void quick_clay(int draw)
 				CLAY({.id = CLAY_IDI("qslider", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(wide ? 18 : 24)},
 					.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}, .childGap = 10}}) {
 					CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(wide ? 80 : 86), CLAY_SIZING_FIT(0)}}}) {
-						CLAY_TEXT(k == 0 ? CLAY_STRING("Text speed") : CLAY_STRING("Voice"), CLAY_TEXT_CONFIG({.textColor = focused ? text : dim, .fontSize = f_small}));
+						ui_text(k == 0 ? "Text speed" : "Voice", f_small, focused ? LIB_TEXT : LIB_DIM);
 					}
-					CLAY({.id = CLAY_IDI("qtrack", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(5)}},
-						.backgroundColor = track, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {
-						CLAY({.layout = {.sizing = {CLAY_SIZING_PERCENT((float)value / (float)steps), CLAY_SIZING_GROW(0)}},
-							.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {}
-					}
+					ui_slider_track(CLAY_IDI("qtrack", k), (float)value / (float)steps);
 					CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(4), CLAY_SIZING_FIT(0)}}}) {}
 				}
 			}
 			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-				int back = 2 + tiles + 2, focused = quick_focus == back;
-				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(2)},
-					.backgroundColor = focused ? text : (Clay_Color){0}, .cornerRadius = CLAY_CORNER_RADIUS(back_h / 2.0f + 2.0f)}) {
-					CLAY({.id = CLAY_ID("qback"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(back_h)},
-						.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-						.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(back_h / 2.0f)}) {
-						CLAY_TEXT(CLAY_STRING("Back to the story"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = f_back}));
-					}
-				}
-				CLAY({.id = CLAY_ID("qquit"), .layout = {.sizing = {CLAY_SIZING_FIXED(back_h), CLAY_SIZING_FIXED(back_h)}},
-					.backgroundColor = quick_focus == back + 1 ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(back_h / 2.0f)}) {}
+				int back = 2 + tiles + 2;
+				ui_button((UiButton){.id = CLAY_ID("qback"), .label = "Back to the story", .height = back_h, .font = f_back,
+					.ring = 1, .focused = quick_focus == back});
+				ui_button((UiButton){.id = CLAY_ID("qquit"), .width = back_h, .height = back_h,
+					.fill = quick_focus == back + 1 ? LIB_ACCENT : LIB_CARD});
 			}
 		}
 	}
 	Clay_RenderCommandArray commands = Clay_EndLayout();
-	quick_count = 0;
-	quick_item_from(CLAY_IDI("qtoggle", 0), QK_AUTO, -1, (Clay_ElementId){0});
-	quick_item_from(CLAY_IDI("qtoggle", 1), QK_SKIP, -1, (Clay_ElementId){0});
-	for (int t = 0; t < tiles; ++t) quick_item_from(CLAY_IDI("qtile", t), QK_TILE, tile_items[t], (Clay_ElementId){0});
-	quick_item_from(CLAY_IDI("qslider", 0), QK_SPEED, -1, CLAY_IDI("qtrack", 0));
-	quick_item_from(CLAY_IDI("qslider", 1), QK_VOICE, -1, CLAY_IDI("qtrack", 1));
-	quick_item_from(CLAY_ID("qback"), QK_BACK, -1, (Clay_ElementId){0});
-	quick_item_from(CLAY_ID("qquit"), QK_QUIT, -1, (Clay_ElementId){0});
-	if (quick_focus >= quick_count) quick_focus = quick_count - 1;
-	/* sliding in: everything moved by what is left of the slide (boxes too, for taps) */
+	quick_targets = ui_targets_begin();
+	quick_item_from(CLAY_IDI("qtoggle", 0), QK_AUTO, -1, (Clay_ElementId){0}, wide);
+	quick_item_from(CLAY_IDI("qtoggle", 1), QK_SKIP, -1, (Clay_ElementId){0}, wide);
+	for (int t = 0; t < tiles; ++t) quick_item_from(CLAY_IDI("qtile", t), QK_TILE, tile_items[t], (Clay_ElementId){0}, wide);
+	quick_item_from(CLAY_IDI("qslider", 0), QK_SPEED, -1, CLAY_IDI("qtrack", 0), wide);
+	quick_item_from(CLAY_IDI("qslider", 1), QK_VOICE, -1, CLAY_IDI("qtrack", 1), wide);
+	quick_item_from(CLAY_ID("qback"), QK_BACK, -1, (Clay_ElementId){0}, wide);
+	quick_item_from(CLAY_ID("qquit"), QK_QUIT, -1, (Clay_ElementId){0}, wide);
+	ui_targets_end(&quick_targets);
+	if (quick_focus >= quick_targets.count) quick_focus = quick_targets.count - 1;
+	/* sliding in: everything moved by what is left of the slide (its targets too, for taps) */
 	float slide = tween_value(&quick_slide, now_ms());
 	float sx = wide ? slide * QW_W : 0.0f, sy = wide ? 0.0f : slide * H * 0.6f;
 	if (slide > 0.0f) {
@@ -356,54 +344,44 @@ static void quick_clay(int draw)
 			c->boundingBox.x += sx;
 			c->boundingBox.y += sy;
 		}
-		for (int i = 0; i < quick_count; ++i) {
-			quick_items[i].x += sx;
-			quick_items[i].y += sy;
-			quick_items[i].tx += sx;
+		for (int i = quick_targets.first; i < quick_targets.first + quick_targets.count; ++i) {
+			ui_targets[i].box.x += sx;
+			ui_targets[i].box.y += sy;
 		}
+		for (int i = 0; i < quick_targets.count; ++i) quick_items[i].tx += sx;   /* the sliders' tracks */
 	}
-	if (!draw) return;
 	const float zb = wide ? Z_OVERLAY : Z_BOX, zt = wide ? Z_OVERLAY_TEXT : Z_TEXT;
 	if (wide) rect(0, 0, W - QW_W, H, UI_BG_A(110), Z_OVERLAY - 0.02f);   /* the scene, a little dimmed */
 	else rect(0, 0, W, H, LIB_BG, Z_BG);
 	clay_draw(commands, zb, zt);
-	/* what Clay leaves room for: icons, knobs; and the mouse (hot rows) */
-	for (int i = 0; i < quick_count; ++i) {
+	/* what Clay leaves room for: icons, knobs */
+	for (int i = 0; i < quick_targets.count; ++i) {
 		const QuickItem *it = &quick_items[i];
+		const Clay_BoundingBox *b = &ui_targets[quick_targets.first + i].box;
 		int focused = i == quick_focus;
-		if (wide) hot_add(it->x, it->y, it->w, it->h, &quick_focus, i);
 		if (it->kind == QK_TILE) {
 			Clay_ElementData icon = Clay_GetElementData(CLAY_IDI("qicon", i - 2));
 			if (icon.found) draw_menu_icon(menu_items[it->item], icon.boundingBox.x + sx + icon.boundingBox.width / 2.0f,
 				icon.boundingBox.y + sy + icon.boundingBox.height / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
 		} else if (it->kind == QK_QUIT) {
-			draw_menu_icon(LABEL_QUIT, it->x + it->w / 2.0f, it->y + it->h / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
+			draw_menu_icon(LABEL_QUIT, b->x + b->width / 2.0f, b->y + b->height / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt + 0.01f);
 		} else if (it->kind == QK_SPEED || it->kind == QK_VOICE) {
 			int value = it->kind == QK_SPEED ? display_options.text_speed : display_options.voice_volume;
-			float x = it->tx + it->tw * (float)value / (it->kind == QK_SPEED ? 3.0f : 10.0f), mid = it->y + it->h / 2.0f, r = wide ? 5.0f : 6.0f;
-			if (focused) round_rect(x - r - 3.0f, mid - r - 3.0f, 2.0f * r + 6.0f, 2.0f * r + 6.0f, r + 3.0f, UI_ACCENT_HALO, zt + 0.008f);
-			round_rect(x - r, mid - r, 2.0f * r, 2.0f * r, r, LIB_TEXT, zt + 0.009f);
+			ui_knob(it->tx + it->tw * (float)value / (it->kind == QK_SPEED ? 3.0f : 10.0f), b->y + b->height / 2.0f, wide ? 5.0f : 6.0f,
+				focused, zt + 0.008f);
 		}
 	}
-}
-
-static int quick_layout(QuickItem *out, float *sheet_top)
-{
-	quick_clay(0);
-	memcpy(out, quick_items, sizeof(QuickItem) * (size_t)quick_count);
-	*sheet_top = 0.0f;
-	return quick_count;
 }
 
 void draw_quick_menu(int cursor)
 {
 	(void)cursor;
-	quick_clay(1);
+	quick_clay();
 }
 
 void draw_quick_menu_wide(void)
 {
-	quick_clay(1);
+	quick_clay();
 }
 
 /* Does what a control does (A or a tap); step: -1 / +1 for a slider (0: a tap at slider_x). */
@@ -431,38 +409,24 @@ static void quick_activate(const QuickItem *it, int step, float slider_x)
 	}
 }
 
-/* The D-pad between the controls: the nearest one in the pressed direction. */
+/* The D-pad between the controls: the nearest one in the pressed direction (ui_nearest). */
 void quick_menu_input(u32 down, u32 repeat)
 {
-	QuickItem items[LABEL_COUNT + 8];
-	float sheet_top;
-	int count = quick_layout(items, &sheet_top);
+	int count = ui_targets_live(quick_targets) ? quick_targets.count : 0;
+	if (count == 0) {   /* not drawn yet */
+		if (down & (KEY_B | KEY_X)) close_panel();
+		return;
+	}
 	if (quick_focus < 0 || quick_focus >= count) quick_focus = 0;
-	const QuickItem *at = &items[quick_focus];
+	const QuickItem *at = &quick_items[quick_focus];
 	int slider = at->kind == QK_SPEED || at->kind == QK_VOICE;
 	if (slider && (repeat & (KEY_DLEFT | KEY_DRIGHT))) {
 		quick_activate(at, (repeat & KEY_DRIGHT) ? 1 : -1, 0.0f);
 		return;
 	}
 	if (repeat & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT)) {
-		float dx = (repeat & KEY_DRIGHT) ? 1.0f : (repeat & KEY_DLEFT) ? -1.0f : 0.0f;
-		float dy = (repeat & KEY_DDOWN) ? 1.0f : (repeat & KEY_DUP) ? -1.0f : 0.0f;
-		float cx = at->x + at->w / 2.0f, cy = at->y + at->h / 2.0f, best = 1e9f;
-		int pick = -1;
-		for (int i = 0; i < count; ++i) {
-			if (i == quick_focus) continue;
-			const QuickItem *it = &items[i];
-			float ox = it->x + it->w / 2.0f - cx, oy = it->y + it->h / 2.0f - cy;
-			float along = ox * dx + oy * dy, across = dx != 0.0f ? fabsf(oy) : fabsf(ox);
-			if (along <= 1.0f) continue;
-			/* in line (sharing a row when moving across, a column when moving up / down) wins
-			   over nearer but off to the side: Right from Back goes to Quit, not the slider */
-			int in_line = dx != 0.0f ? it->y < at->y + at->h && it->y + it->h > at->y
-				: it->x < at->x + at->w && it->x + it->w > at->x;
-			float score = along + (in_line ? 0.0f : 1000.0f + across * 2.5f);
-			if (score < best) { best = score; pick = i; }
-		}
-		if (pick >= 0) quick_focus = pick;
+		int pick = ui_nearest(quick_targets, quick_targets.first + quick_focus, repeat, 0);
+		if (pick >= 0) quick_focus = ui_targets[pick].what;
 		return;
 	}
 	if (down & KEY_A) {
@@ -476,12 +440,10 @@ void quick_menu_input(u32 down, u32 repeat)
 	if (down & KEY_TOUCH) {
 		touchPosition touch;
 		hidTouchRead(&touch);
-		for (int i = 0; i < count; ++i) {
-			const QuickItem *it = &items[i];
-			if (touch.px < it->x || touch.py < it->y - 6.0f || touch.px >= it->x + it->w || touch.py >= it->y + it->h + 6.0f) continue;
-			quick_focus = i;
-			quick_activate(it, 0, (float)touch.px);
-			return;
+		int t = ui_target_at(quick_targets, (float)touch.px, (float)touch.py, 6.0f);
+		if (t >= 0) {
+			quick_focus = ui_targets[t].what;
+			quick_activate(&quick_items[quick_focus], 0, (float)touch.px);
 		}
 	}
 }
@@ -490,4 +452,136 @@ int menu_touch_labels(const char **labels)
 {
 	for (int index = 0; index < menu_count; ++index) labels[index] = config.labels[menu_items[index]];
 	return menu_count;
+}
+
+/* ---------- the menu as a screen (screens[PANEL_MENU]) ---------- */
+
+void menu_open(void)
+{
+	quick_focus = 2;   /* the quick menu: its first tile */
+	quick_menu_slide_in();
+	menu_count = 0;
+	static const int order[] = {LABEL_SAVE, LABEL_LOAD, LABEL_BACKLOG, LABEL_GLOSSARY,
+		LABEL_ENDINGS, LABEL_GUIDE, LABEL_SYNC, LABEL_OPTIONS, LABEL_QUIT};
+	for (int i = 0; i < LABEL_COUNT; ++i) {
+		int item = order[i];
+		if ((item == LABEL_GLOSSARY && glossary.count == 0) || (item == LABEL_ENDINGS && ending_count == 0)
+			|| (item == LABEL_GUIDE && guide_file[0] == '\0')) {
+			continue;
+		}
+		menu_items[menu_count++] = item;
+	}
+	menu_cursor_item = 0;
+}
+
+void menu_draw_main(void)
+{
+	if (reader_active()) return;   /* Reader: the menu is the buttons below the scene; the scene stays */
+	if (ui_one_picture()) draw_quick_menu_wide();   /* one picture: a panel at the right */
+	else if (!ui_tall()) draw_game_menu();   /* a phone upright: the menu is the sheet below */
+}
+
+void menu_draw_lower(void)
+{
+	if (ui_tall()) {
+		draw_quick_menu(menu_cursor_item);
+		return;
+	}
+	const char *labels[LABEL_COUNT];
+	int count = menu_touch_labels(labels);
+	draw_touch_list(config.menu_title[0] != '\0' ? config.menu_title : "Menu", labels, count,
+		menu_cursor_item, "Close");
+}
+
+void menu_input(u32 down, u32 repeat)
+{
+	if (!ui_two_screens()) {
+		quick_menu_input(down, repeat);
+		return;
+	}
+	if (list_extra_chosen(down)) {
+		close_panel();
+		return;
+	}
+	list_nav_grid(&menu_cursor_item, menu_count, repeat);
+	if (down & KEY_A) {
+		choose_menu_item(menu_cursor_item);
+	} else if (down & (KEY_B | KEY_X)) {
+		close_panel();
+	} else if (down & KEY_TOUCH) {
+		touchPosition touch;
+		hidTouchRead(&touch);
+		const char *labels[LABEL_COUNT];
+		Button buttons[LABEL_COUNT + 2];
+		int count = menu_touch_labels(labels);
+		int hit = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Close"), &touch);
+		if (hit >= 0 && hit < count) {
+			menu_cursor_item = hit;
+			choose_menu_item(hit);
+		} else if (hit == count) {
+			close_panel();
+		}
+	}
+}
+
+/* ---------- the quit question as a screen (screens[PANEL_QUIT]) ---------- */
+
+void quit_open(void)
+{
+#ifdef __PSP__
+	if (mode == MODE_PLAY && psp_ask_quit()) return;
+#endif
+	panel_cursor = 0;
+}
+
+void quit_draw_main(void)
+{
+	/* Reader: the question is below the scene; a phone upright: on the page below. The scene
+	   above stays as it is. */
+	if (reader_active() || ui_tall()) return;
+	draw_quit_confirm();
+}
+
+void quit_draw_lower(void)
+{
+	const char *labels[4];
+	int actions[4];
+	int count = quit_choices(labels, actions);
+	if (ui_tall()) {   /* a phone upright: the card, as on one picture */
+		labels[count] = "No, keep playing";
+		clay_choice_card(1, "Quit?", "Unsaved progress will be lost.", labels, count + 1,
+			list_extra_focus ? count : panel_cursor, NULL, NULL);
+		return;
+	}
+	draw_touch_list("Quit? Unsaved progress is lost.", labels, count, panel_cursor, "No, keep playing");
+}
+
+void quit_input(u32 down, u32 repeat)
+{
+	const char *labels[4];
+	int actions[4];
+	int count = quit_choices(labels, actions);
+	if (panel_cursor < 0 || panel_cursor >= count) panel_cursor = 0;
+	if (list_extra_chosen(down)) {
+		close_panel();   /* No, keep playing */
+		return;
+	}
+	list_nav(&panel_cursor, count, repeat);
+	if (down & KEY_A) {
+		choose_quit(actions[panel_cursor]);
+	} else if (down & KEY_B) {
+		close_panel();
+	} else if (down & KEY_TOUCH) {
+		touchPosition touch;
+		hidTouchRead(&touch);
+		Button buttons[6];
+		int hit = ui_tall() ? choice_hit(&touch)   /* the card (a phone upright) */
+			: hit_button(buttons, touch_list_buttons(buttons, labels, count, "No, keep playing"), &touch);
+		if (hit >= 0 && hit < count) {
+			panel_cursor = hit;
+			choose_quit(actions[hit]);
+		} else if (hit == count) {
+			close_panel();
+		}
+	}
 }

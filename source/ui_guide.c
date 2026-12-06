@@ -209,8 +209,7 @@ static void guide_save_position(void)
 /* The guide laid out with Clay: the heading with how far you have read, and at the bottom a
    hint and Back; between them the text on a card. The text itself is drawn line by line
    (thousands of lines, wrapped once when loaded), only the lines in view. */
-static Clay_BoundingBox guide_back_box;
-static int guide_pick = -1;   /* the mouse over Back (on the main screen) */
+static UiTargets guide_targets;   /* Back, as last drawn */
 
 static void draw_guide_clay(void)
 {
@@ -242,32 +241,32 @@ static void draw_guide_clay(void)
 	const char *hint = wide ? "Up / Down or the wheel scroll   Left / Right a page" : "Drag to scroll";
 	clay_setup(W, H);
 	if (!clay_ready) return;
-	const Clay_Color bg = CC(LIB_BG), fg = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT);
+	const Clay_Color bg = CC(LIB_BG);
 	Clay_BeginLayout();
 	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
 		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(top - 4.0f)}, .padding = {LIB_PAD, LIB_PAD, 0, 0},
 			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
-			CLAY_TEXT(clay_str(config.labels[LABEL_GUIDE]), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = wide ? 16 : 22, .fontId = 1}));
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-			CLAY_TEXT(clay_str(where), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+			ui_heading(config.labels[LABEL_GUIDE], wide ? 16 : 22);
+			ui_spacer();
+			ui_text_line(where, 11, LIB_DIM);
 		}
 		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
 		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(H - bottom - 4.0f)}, .padding = {LIB_PAD, LIB_PAD, 0, 0},
 			.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = bg}) {
-			CLAY_TEXT(clay_str(hint), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-			CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {}
-			CLAY({.id = CLAY_ID("gback"), .layout = {.sizing = {CLAY_SIZING_FIXED(wide ? 70 : 96), CLAY_SIZING_FIXED(wide ? 18 : 36)},
-				.childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-				.backgroundColor = accent, .cornerRadius = CLAY_CORNER_RADIUS(wide ? 9 : 18)}) {
-				CLAY_TEXT(CLAY_STRING("Back"), CLAY_TEXT_CONFIG({.textColor = on_accent, .fontSize = wide ? 11 : 15}));
-			}
+			ui_text_line(hint, 10, LIB_DIM);
+			ui_spacer();
+			ui_button((UiButton){.id = CLAY_ID("gback"), .label = "Back", .width = wide ? 70 : 96, .height = wide ? 18 : 36,
+				.font = wide ? 11 : 15});
 		}
 	}
 	Clay_RenderCommandArray chrome = Clay_EndLayout();
 	clay_draw(chrome, Z_TEXT + 0.02f + dz, Z_TEXT + 0.04f + dz);
-	Clay_ElementData back = Clay_GetElementData(CLAY_ID("gback"));
-	guide_back_box = back.found ? back.boundingBox : (Clay_BoundingBox){0};
-	if (wide) hot_add(guide_back_box.x, guide_back_box.y, guide_back_box.width, guide_back_box.height, &guide_pick, 1);
+	/* Back: taps, and the mouse on the main screen. On one picture the guide is drawn on both
+	   screens alike: noted once a frame. */
+	if (ui_targets_live(guide_targets) && guide_targets.count > 0) return;
+	guide_targets = ui_targets_begin();
+	ui_target_from(CLAY_ID("gback"), 0.0f, 1, UI_TAP | (wide ? UI_POINT : 0));
+	ui_targets_end(&guide_targets);
 }
 
 static void draw_guide_clay(void);
@@ -331,22 +330,36 @@ void draw_guide_top(void)
 	draw_line(HINT("Guide open on the touch screen"), SCENE_X + 8, 1, 0.42f, theme_accent(), Z_HEADER_TEXT, 0.0f);
 }
 
+/* ---------- the guide as a screen (screens[PANEL_GUIDE]) ---------- */
+
+void guide_open(void)
+{
+	guide_drag = 0;
+	if (!guide_load()) {
+		panel = panel_return;
+		panel_return = PANEL_NONE;
+	}
+}
+
+void guide_draw_main(void)
+{
+	/* a phone upright, while playing: the guide is on the page below; the scene stays as it is */
+	if (mode == MODE_PLAY && ui_tall()) return;
+	draw_guide_top();
+}
+
 static void close_guide(void)
 {
 	guide_save_position();
 	guide_free();
 }
 
-static int guide_pick;
-static Clay_BoundingBox guide_back_box;
-
 void guide_input(u32 down, u32 repeat)
 {
 	const float line_h = GUIDE_LINE_H, page = GUIDE_BOTTOM - GUIDE_TOP - line_h;
 	u32 held = hidKeysHeld();
 	touchPosition touch;
-	int clicked_back = guide_pick >= 0 && (down & KEY_A);   /* the mouse on Back (one picture) */
-	guide_pick = -1;
+	int clicked_back = ui_pointed_in(guide_targets) >= 0 && (down & KEY_A);   /* the mouse on Back (one picture) */
 	if ((down & (KEY_B | KEY_X)) || clicked_back) {
 		close_guide();
 		close_panel();
@@ -367,8 +380,7 @@ void guide_input(u32 down, u32 repeat)
 	if (repeat & KEY_DRIGHT) { guide_scroll += page; guide_velocity = 0.0f; }
 	if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
-		if (!ui_two_screens() ? touch.px >= guide_back_box.x && touch.py >= guide_back_box.y
-				&& touch.px < guide_back_box.x + guide_back_box.width && touch.py < guide_back_box.y + guide_back_box.height
+		if (!ui_two_screens() ? ui_target_at(guide_targets, (float)touch.px, (float)touch.py, 0.0f) >= 0
 			: touch.py >= GUIDE_BOTTOM && touch.px >= BOTTOM_W - 90) {
 			close_guide();
 			close_panel();

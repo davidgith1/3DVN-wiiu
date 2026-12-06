@@ -99,6 +99,15 @@ void sync_open(void)
 	esync_then_play = 0;
 }
 
+/* Sync Saves closed: a sync before Play (an engine) is over, on to the game. */
+void sync_close(void)
+{
+	if (!esync_then_play) return;
+	esync_then_play = 0;
+	if (sync_step == SYNC_DONE) snprintf(notice, sizeof(notice), "%.90s", sync_message);
+	esync_launch();
+}
+
 unsigned char *read_local(const char *path, size_t *size)
 {
 	FILE *file = fopen(path, "rb");
@@ -805,12 +814,12 @@ static void sync_slot_cell(const SyncItem *item, char *out, size_t size)
 /* Sync Saves on one picture (TV, the PC's window, PSP), laid out with Clay: the step's text at
    the left, its controls at the right (the address keypad, or Pull / Push / Newest / Auto sync /
    Cancel beside the table of slots). The D-pad and A work as before (sync_cursor); the mouse
-   moves the cursor and clicks (hot_rows). */
+   moves the cursor and clicks (the targets, hot_add). */
+#define SYNC_WARN C2D_Color32(255, 170, 140, 255)
 static void draw_sync_clay(void)
 {
 	const float W = TOP_W, H = TOP_H;
-	const Clay_Color fg = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT), card = CC(LIB_CARD),
-		warn = CC(C2D_Color32(255, 170, 140, 255));
+	const Clay_Color fg = CC(LIB_TEXT), dim = CC(LIB_DIM), accent = CC(LIB_ACCENT), on_accent = CC(LIB_ON_ACCENT), card = CC(LIB_CARD);
 	rect(0, 0, W, H, LIB_BG, Z_SPRITE + 0.05f);
 	clay_setup(W, H);
 	if (!clay_ready) return;
@@ -839,20 +848,19 @@ static void draw_sync_clay(void)
 	Clay_BeginLayout();
 	CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(W), CLAY_SIZING_FIXED(H)}, .padding = CLAY_PADDING_ALL(LIB_PAD), .childGap = 14}}) {
 		CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}, .childGap = 6, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-			CLAY_TEXT(CLAY_STRING("Sync saves"), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = 18, .fontId = 1}));
+			ui_heading("Sync saves", 18);
 			if (sync_step == SYNC_ADDRESS) {
-				CLAY_TEXT(CLAY_STRING("Server address"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11}));
+				ui_text("Server address", 11, LIB_DIM);
 				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(28)}, .padding = {10, 10, 0, 0},
 					.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}, .backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(9)}) {
-					CLAY_TEXT(clay_str(address), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = 15, .wrapMode = CLAY_TEXT_WRAP_NONE}));
+					ui_text_line(address, 15, LIB_TEXT);
 				}
-				CLAY_TEXT(CLAY_STRING("The game-sync FTP server on your network (sync-server/README.md). The port is 2121 unless you changed it."),
-					CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 11}));
-				if (sync_message[0]) CLAY_TEXT(clay_str(sync_message), CLAY_TEXT_CONFIG({.textColor = warn, .fontSize = 11}));
+				ui_text("The game-sync FTP server on your network (sync-server/README.md). The port is 2121 unless you changed it.", 11, LIB_DIM);
+				if (sync_message[0]) ui_text(sync_message, 11, SYNC_WARN);
 				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
-				CLAY_TEXT(CLAY_STRING("D-pad + A   Y delete   B back"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
+				ui_text("D-pad + A   Y delete   B back", 10, LIB_DIM);
 			} else if (sync_step == SYNC_REVIEW) {
-				CLAY_TEXT(clay_str(subtitle), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
+				ui_text(subtitle, 10, LIB_DIM);
 				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(6), .layoutDirection = CLAY_TOP_TO_BOTTOM},
 					.backgroundColor = card, .cornerRadius = CLAY_CORNER_RADIUS(10)}) {
 					static const char *heads[4] = {"Slot", "Here", "Server", ""};
@@ -868,14 +876,13 @@ static void draw_sync_clay(void)
 							}
 						}
 					}
-					if (rows == 0) CLAY_TEXT(CLAY_STRING("No saves here or on the server yet."), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = 11}));
+					if (rows == 0) ui_text("No saves here or on the server yet.", 11, LIB_TEXT);
 				}
-				CLAY_TEXT(clay_str(help), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 9}));
+				ui_text(help, 9, LIB_DIM);
 			} else {
-				CLAY_TEXT(clay_str(sync_message), CLAY_TEXT_CONFIG({.textColor = fg, .fontSize = 13}));
+				ui_text(sync_message, 13, LIB_TEXT);
 				CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}}}) {}
-				if (sync_step == SYNC_DONE) CLAY_TEXT(CLAY_STRING("A / B close"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
-				else CLAY_TEXT(CLAY_STRING("B cancel (while connecting)"), CLAY_TEXT_CONFIG({.textColor = dim, .fontSize = 10}));
+				ui_text(sync_step == SYNC_DONE ? "A / B close" : "B cancel (while connecting)", 10, LIB_DIM);
 			}
 		}
 		if (sync_step == SYNC_ADDRESS) {   /* the keypad: rows of four, Connect two wide */
@@ -900,11 +907,8 @@ static void draw_sync_clay(void)
 				.padding = {0, 0, 30, 0}}}) {
 				for (int k = 0; k <= count; ++k) {
 					int on = k == sync_cursor;
-					CLAY({.id = CLAY_IDI("schoice", k), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(26)}, .padding = {10, 10, 0, 0},
-						.childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-						.backgroundColor = on ? accent : card, .cornerRadius = CLAY_CORNER_RADIUS(13)}) {
-						CLAY_TEXT(clay_str(labels[k]), CLAY_TEXT_CONFIG({.textColor = on ? on_accent : fg, .fontSize = 11, .wrapMode = CLAY_TEXT_WRAP_NONE}));
-					}
+					ui_button((UiButton){.id = CLAY_IDI("schoice", k), .label = labels[k], .height = 26, .pad_x = 10, .left = 1,
+						.fill = on ? LIB_ACCENT : LIB_CARD, .ink = on ? LIB_ON_ACCENT : LIB_TEXT, .font = 11, .wrap = CLAY_TEXT_WRAP_NONE});
 				}
 			}
 		}

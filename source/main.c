@@ -4352,7 +4352,10 @@ static void draw_scene(void)
 		rect(0, 0, TOP_W, TOP_H, C2D_Color32(shade, shade, shade, (u8)(255.0f * flash_left / flash_total)),
 			Z_SPRITE + 0.05f);
 	}
-	if (gs_variable_number(&state, "_phplate") && panel == PANEL_NONE) {   /* "phone plate on": the date on every screen (not over a menu) */
+	const char *close_up = gs_variable_number(&state, "_phup") ? gs_variable_text(&state, "_phscr") : NULL;
+	if (close_up != NULL && strncmp(close_up, "video", 5) && strncmp(close_up, "page", 4)) close_up = NULL;
+	/* not over a menu, nor over the phone held up close (a video, a page) */
+	if (gs_variable_number(&state, "_phplate") && panel == PANEL_NONE && close_up == NULL) {   /* "phone plate on": the date on every screen (not over a menu) */
 		Picture *plate = date_plate_picture();
 		if (plate != NULL) {
 			C2D_DrawImageAt(plate->image, (float)SCENE_X + (float)config.num[NUM_PHONE_DATE_X],
@@ -5254,6 +5257,69 @@ static void draw_phone_shown(void)
 	if (phone_anim > 0.001f) draw_phone_at(1);
 }
 
+/* "phone screen page TEXT": a page read on the phone (STEINS;GATE's @channel threads), TEXT or
+   "file:PATH" in the game folder, wrapped on a white sheet and scrolled down slowly from two
+   seconds after it appears, as the game scrolls its browser. */
+static void draw_phone_page(const char *source, float sx, float top, float sw, float bottom, float tz)
+{
+	static char cached_source[GS_STR_LEN], text[PHONE_BODY_MAX];
+	static u32 since;
+	if (strcmp(cached_source, source) != 0) {   /* a new page: loaded once, timed from now */
+		snprintf(cached_source, sizeof(cached_source), "%s", source);
+		since = now_ms();
+		text[0] = '\0';
+		if (!strncmp(source, "file:", 5) && strstr(source, "..") == NULL) {
+			char path[600];
+			size_t length = 0;
+			snprintf(path, sizeof(path), "%s/%s", game_dir, source + 5);
+			unsigned char *data = read_file(path, &length);
+			if (data != NULL) {
+				if (length >= sizeof(text)) length = sizeof(text) - 1;
+				memcpy(text, data, length);
+				text[length] = '\0';
+				free(data);
+			}
+		} else {
+			snprintf(text, sizeof(text), "%s", source);
+		}
+	}
+	const u32 ink = C2D_Color32(20, 20, 30, 255);
+	const float scale = 0.3f, line_h = 9.5f, width = sw - 10;
+	rect(sx + 2, top + 2, sw - 4, bottom - top - 4, C2D_Color32(250, 250, 250, 255), tz - 0.0005f);
+	int shown = (int)((bottom - top - 8) / line_h);
+	if (shown < 1) shown = 1;
+	/* the lines, wrapped at spaces (a word too long for a line is cut) */
+	static const char *starts[1024];
+	static int lengths[1024];
+	int count = 0;
+	for (const char *p = text; *p && count < 1024; ) {
+		const char *q = p, *good_end = NULL;
+		char row[512];
+		size_t len = 0;
+		while (*q && *q != '\n' && len + 1 < sizeof(row)) {
+			row[len++] = *q++;
+			row[len] = '\0';
+			if (phone_text_width(row, scale) > width) { --q; --len; break; }
+			if (*q == ' ' || *q == '\0' || *q == '\n') good_end = q;
+		}
+		if (*q && *q != '\n' && good_end != NULL) q = good_end;
+		if (q == p && *q != '\n') ++q;   /* never stuck (a blank line stays empty) */
+		starts[count] = p;
+		lengths[count++] = (int)(q - p);
+		p = q;
+		while (*p == ' ') ++p;
+		if (*p == '\n') ++p;
+	}
+	float elapsed = (float)(now_ms() - since) / 1000.0f;
+	int scroll = elapsed > 2.0f ? (int)((elapsed - 2.0f) / 0.45f) : 0;
+	if (scroll > count - shown) scroll = count - shown > 0 ? count - shown : 0;
+	for (int i = 0; i < shown && scroll + i < count; ++i) {
+		char row[512];
+		snprintf(row, sizeof(row), "%.*s", lengths[scroll + i], starts[scroll + i]);
+		draw_line(row, sx + 6, top + 5 + (float)i * line_h, scale, ink, tz, width);
+	}
+}
+
 /* The shown phone's screen ("phone screen KIND A B C"): dark, receiving, calling NAME NUMBER,
    gotmail, mail WHEN, attach WHEN, video, address NAMES SELECTED POPUP, outgoing, sent. */
 static void draw_phone_screen(float sx, float sy, float sw, float sh)
@@ -5307,6 +5373,10 @@ static void draw_phone_screen(float sx, float sy, float sw, float sh)
 			draw_line(arg[0], sx + 8, top + h * 0.56f, 0.33f, white, tz, sw - 12);
 			draw_line(arg[1], sx + 8, top + h * 0.56f + 11, 0.45f, white, tz, sw - 12);
 		}
+		return;
+	}
+	if (!strcmp(kind, "page")) {   /* a page being read (held up close, as a video) */
+		draw_phone_page(arg[0], sx, top, sw, sy + sh, tz);
 		return;
 	}
 	if (!strcmp(kind, "video")) {   /* a video playing: static */
@@ -5433,7 +5503,7 @@ static void draw_phone_at(int blank)
 		float size = (float)n[NUM_PHONE_SIZE], top = (float)n[NUM_PHONE_Y] + slide;
 		float centre = n[NUM_PHONE_X] > 0 ? (float)SCENE_X + (float)n[NUM_PHONE_X] : TOP_W / 2.0f;
 		const char *screen_kind = gs_variable_text(&state, "_phscr");
-		if (blank && screen_kind != NULL && !strncmp(screen_kind, "video", 5)) {
+		if (blank && screen_kind != NULL && (!strncmp(screen_kind, "video", 5) || !strncmp(screen_kind, "page", 4))) {
 			/* a video on it: held up close, the screen filling the view, the scene in a white haze */
 			rect(0, 0, TOP_W, TOP_H, C2D_Color32(235, 235, 235, (u8)(210 * phone_anim)), Z_BOX - 0.05f);
 			size = TOP_H * 1.12f;

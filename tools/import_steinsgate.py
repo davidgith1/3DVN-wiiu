@@ -34,6 +34,11 @@ SD_SCALE = 1080 / 240
 # the phone on screen: flag 2600 (Impacto's SF_Phone_Open) set / cleared by the scene itself or
 # by a MACROSYS2 macro (buffer 7) the scene calls
 PHONE_FLAG = 2600
+# the @channel browser (SG01_08): ScrWork[6842] the browser, [6836] its page, phone macro 154
+# shows the page, 141 ends it; browser 14's pages are _ATCH.SCX's attachments 0.. (the
+# playthrough's pages, in order). The only browser in the main story.
+BBS_WORK, BBS_PAGE_WORK, BBS_SHOW, BBS_CLOSE = 6842, 6836, 154, 141
+BBS_FIRST = {14: 0}
 # picture buffers (MACROSYS): buffer 1 << k is shown while flag 2400 + k is set; macro 6 + k
 # resets its settings (order 0); ScrWork[4500 + 40k + 8] is its place in the drawing order;
 # macro 425 brings buffer 2's picture in as the scene's (buffer 1's)
@@ -925,6 +930,10 @@ class Converter:
                         self.thread_mask = t[3]
                     if len(t) == 4 and t[:3] == ["op28", CONTACT_WORK, "op14"] and isinstance(t[3], int):
                         self.contact = t[3]
+                    if len(t) == 4 and t[:3] == ["op28", BBS_WORK, "op14"] and isinstance(t[3], int):
+                        self.bbs = t[3]
+                    if len(t) == 4 and t[:3] == ["op28", BBS_PAGE_WORK, "op14"] and isinstance(t[3], int):
+                        self.bbs_page = t[3]
                     if len(t) == 4 and t[:3] == ["op28", SCREEN_WORK, "op14"] and isinstance(t[3], int):
                         self.screen_next.append([self.screen(SCREENS.get(t[3], "dark")), 1])
                     if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
@@ -940,7 +949,7 @@ class Converter:
                         self.phone_shown = False
                     if line.startswith("phone up") or line.startswith("phone down"):
                         self.phone_shown = self.phone_flag = line.startswith("phone up")
-                    if line.startswith("phone screen"):
+                    if line.startswith("phone screen") and not line.startswith("phone screen page"):
                         # the phone takes a new screen during the next line (as the game shows;
                         # opening an attachment a line later still)
                         self.screen_next.append([line, 2 if line.startswith("phone screen attach") else 1])
@@ -1134,6 +1143,21 @@ class Converter:
                 out.append(self.screen("outgoing"))
             self.mail_work = None
             return out
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] == BBS_SHOW \
+                and getattr(self, "bbs", None) in BBS_FIRST and getattr(self, "bbs_page", 0) > 0:
+            # a page of the @channel browser: the thread's page as an attachment text, read on the
+            # phone held up close, for a while (A goes on), as the game's browser
+            aid = BBS_FIRST[self.bbs] + self.bbs_page - 1
+            os.makedirs(os.path.join(self.out, "mail"), exist_ok=True)
+            with open(os.path.join(self.out, "mail", f"bbs_{aid}.txt"), "w", encoding="utf-8") as f:
+                # the posters' names ([[...]]: the game's link colour) as plain text
+                f.write(self.attachment(aid).replace("[[", "").replace("]]", ""))
+            self.bbs_shown = True
+            return ["phone up", f'phone screen page "file:mail/bbs_{aid}.txt"', "wait 15"]
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] == BBS_CLOSE \
+                and getattr(self, "bbs_shown", False):
+            self.bbs_shown = False
+            return ["phone screen dark"]
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in PHONE_MACROS:
             return [PHONE_MACROS[args[1]]]
         if name == "InstEncyclopedia" and len(args) >= 2 and args[0] == 0 and isinstance(args[1], int):

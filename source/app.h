@@ -50,6 +50,13 @@
 #else
 #define BOTTOM_W 320.0f
 #endif
+#ifndef ROOT_DIR   /* SDL builds (PC, Wii U) pass their own */
+#define ROOT_DIR "sdmc:/3ds/3dvn"
+#endif
+#define GAMES_DIR ROOT_DIR "/games"
+#define SAVES_DIR ROOT_DIR "/saves"
+#define PACK_SUFFIX ".3vp"   /* a game packed into one archive: games/<name>.3vp */
+#define MAX_GAMES 32
 #define LIST_ROWS 8
 
 /* Draw depth: citro2d draws higher z on top, so layers must be explicit. */
@@ -59,6 +66,8 @@
 #define Z_TEXT 0.40f
 #define Z_OVERLAY 0.50f
 #define Z_OVERLAY_TEXT 0.60f
+#define SCRIPT_FILE "main.3vs"
+#define SAVE_EXT ".3vsav"
 
 typedef struct {
 	C3D_Tex tex;
@@ -74,6 +83,7 @@ typedef struct {
 /* A phone upright: the bottom buttons (Exit, Game list, Close, Back) lifted off the screen's
    bottom edge, nearer the thumb and the choices above them */
 #define TALL_LIFT (ui_tall() ? lower_h() * 0.07f : 0.0f)
+#define SELECT_EXIT_Y (lower_h() - 40.0f - TALL_LIFT)   /* the game list's Exit button */
 /* Android: a TV remote has only the D-pad, A and Back, and START never quits there, so the
    D-pad also stops on every list's bottom button (VN_DPAD_EXTRA_BUTTON, as on the PSP): the
    game list's Exit was out of reach otherwise. Exit asks for a second press, and Back on the
@@ -83,11 +93,21 @@ typedef struct {
 #define VN_DPAD_EXTRA_BUTTON 1
 #endif
 #endif
+/* The game list on the bottom screen: 6 rows from the top; on a phone upright, taller rows
+   (larger type) stacked from the Exit button up, where a thumb reaches. */
+#define SELECT_ROWS select_rows()
 
 #ifdef AUTOTEST
 #define TEST_LOG(...) test_log(__VA_ARGS__)
 #else
 #define TEST_LOG(...) ((void)0)
+#endif
+
+/* The wall clock (PSP: its real-time clock, see vn_psp_time). */
+#ifdef __PSP__
+#define VN_NOW() vn_psp_time()
+#else
+#define VN_NOW() time(NULL)
 #endif
 
 /* PC: the menus on the main screen answer the mouse. Each frame their rows note where they
@@ -107,20 +127,56 @@ extern float top_w;
 extern float fx_x, fx_y;
 extern float cam_pan_x, cam_pan_y, cam_zoom;
 extern float cur_hop;
+extern char game_names[MAX_GAMES][64];
+extern char game_titles[MAX_GAMES][64];
+extern long long game_played_at[MAX_GAMES];
+extern char game_last_line[MAX_GAMES][72];
+extern signed char game_thumb_state[MAX_GAMES];
+extern Picture *game_thumb[MAX_GAMES];
+extern signed char game_cover_state[MAX_GAMES];
+extern Picture *game_cover[MAX_GAMES];
+extern unsigned char game_is_kirikiri[MAX_GAMES];
+extern unsigned char game_is_onscripter[MAX_GAMES];
+extern char game_bases[MAX_GAMES][200];
+extern int game_count;
+extern char game_dir[160];
+extern char game_name[64];
+extern Scene scene;
 extern char notice[96];
 #ifdef AUTOTEST
 void test_log(const char *format, ...);
 #endif
+extern int select_cursor;
 extern C2D_TextBuf measure_buf;
 extern GameConfig config;
 float lower_h(void);
 int ui_tall(void);
+int ui_one_picture(void);
 extern C2D_Font font;
 extern C2D_TextBuf text_buf;
+unsigned char *read_file(const char *path, size_t *size);
+Picture *load_picture(const char *path);
+void free_picture(Picture *picture);
 Picture *get_picture(const char *folder, const char *name);
+int kirikiri_setting(const char *base, const char *name, const char *key, char *out, size_t size);
+int onscripter_setting(const char *base, const char *name, const char *key, char *out, size_t size);
 extern float measure_scale;
 float measure_text(const char *text, size_t length, void *user);
 size_t utf8_prefix(const char *text, size_t chars);
+
+/* ui_library.c */
+void write_resume_thumb(void);
+void scan_games(void);
+void draw_picture_cover(Picture *thumb, float x, float y, float w, float h, float z);
+void draw_library_top(void);
+extern Clay_BoundingBox lib_hero_box, lib_play_box, lib_exit_box, lib_tile_box[MAX_GAMES];
+int lib_in(Clay_BoundingBox b, float x, float y);
+void draw_library_bottom(void);
+u32 library_wide_pointer(u32 down);
+u32 library_input(u32 down);
+float select_pitch(void);
+int select_rows(void);
+float select_top(void);
 
 /* draw.c */
 extern const u32 COLOR_ACCENT;

@@ -5108,12 +5108,12 @@ static int list_extra_focus;
    Tall lower screen (Android portrait, VN_PORTRAIT on PC): a Continue / Play button and a grid
    of games; the main screen shows the chosen game's last scene, title and last line. Shorter
    lower screens keep the plain list; the main screen shows the chosen game there too. */
-#define LIB_BG C2D_Color32(17, 19, 22, 255)
-#define LIB_CARD C2D_Color32(28, 31, 36, 255)
-#define LIB_ACCENT C2D_Color32(242, 180, 90, 255)
-#define LIB_TEXT C2D_Color32(236, 237, 239, 255)
-#define LIB_DIM C2D_Color32(174, 180, 190, 255)
-#define LIB_ON_ACCENT C2D_Color32(26, 19, 6, 255)
+#define LIB_BG C2D_Color32(15, 26, 34, 255)   /* colours: "Ocean slate" */
+#define LIB_CARD C2D_Color32(24, 38, 48, 255)
+#define LIB_ACCENT C2D_Color32(79, 195, 217, 255)
+#define LIB_TEXT C2D_Color32(231, 241, 245, 255)
+#define LIB_DIM C2D_Color32(157, 178, 189, 255)
+#define LIB_ON_ACCENT C2D_Color32(4, 35, 43, 255)
 #define LIB_PAD 14.0f
 #define LIB_GAP 10.0f
 #define LIB_COLUMNS 3
@@ -5187,8 +5187,8 @@ static void library_picture(int i, float x, float y, float w, float h, float z)
 		return;
 	}
 	const u32 tones[] = {
-		C2D_Color32(59, 74, 94, 255), C2D_Color32(74, 58, 82, 255), C2D_Color32(47, 74, 74, 255),
-		C2D_Color32(82, 56, 59, 255), C2D_Color32(62, 69, 53, 255), C2D_Color32(75, 66, 54, 255) };
+		C2D_Color32(31, 53, 66, 255), C2D_Color32(36, 64, 77, 255), C2D_Color32(29, 47, 61, 255),
+		C2D_Color32(41, 64, 74, 255), C2D_Color32(32, 56, 69, 255), C2D_Color32(39, 58, 68, 255) };
 	unsigned hash = 0;
 	for (const char *c = game_names[i]; *c; ++c) hash = hash * 31u + (unsigned char)*c;
 	rect(x, y, w, h, tones[hash % 6], z);
@@ -5212,7 +5212,7 @@ static void draw_library_hero(float x, float y, float w, float h, float text_sca
 	int i = select_cursor < game_count ? select_cursor : 0;
 	library_picture(i, x, y, w, h, Z_BG + 0.01f);
 	float band = 86.0f * text_scale, pad = 16.0f * text_scale;
-	rect(x, y + h - band, w, band, C2D_Color32(14, 16, 19, 215), Z_BOX);
+	rect(x, y + h - band, w, band, C2D_Color32(8, 16, 22, 200), Z_BOX);
 	char title[64], line[96], when[32];
 	library_title(i, title, sizeof(title));
 	draw_line(title, x + pad, y + h - band + 6.0f * text_scale, 0.8f * text_scale, LIB_TEXT, Z_TEXT, w - 2 * pad);
@@ -5274,7 +5274,7 @@ static void draw_library_bottom(void)
 				draw_line(engine, x + 5, y + 3, 0.3f, LIB_TEXT, Z_TEXT, 0.0f);
 			}
 			if (game_played_at[g] > 0) rect(x, y + tile_h - 2.5f, tile_w, 2.5f, LIB_ACCENT, Z_BOX + 0.01f);
-			if (g == select_cursor && !list_extra_focus) {   /* the chosen one: an amber frame */
+			if (g == select_cursor && !list_extra_focus) {   /* the chosen one: a frame in the accent colour */
 				const float t = 2.5f;
 				rect(x - t, y - t, tile_w + 2 * t, t, LIB_ACCENT, Z_TEXT);
 				rect(x - t, y + tile_h, tile_w + 2 * t, t, LIB_ACCENT, Z_TEXT);

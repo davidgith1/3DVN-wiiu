@@ -5533,6 +5533,8 @@ static void draw_library_hero(float x, float y, float w, float h, float text_sca
 
 static void draw_library_wide(void);
 static int quick_menu_active(void);
+static int quick_menu_wide(void);
+static void draw_quick_menu_wide(void);
 
 /* The main screen while choosing: the chosen game, large. */
 static void draw_library_top(void)
@@ -5796,7 +5798,8 @@ static void draw_top(C3D_RenderTarget *target)
 	} else if (panel == PANEL_SAVE || panel == PANEL_LOAD) {
 		draw_slot_list();
 	} else if (panel == PANEL_MENU) {
-		if (!quick_menu_active()) draw_game_menu();   /* a phone upright: the menu is the sheet below */
+		if (quick_menu_wide()) draw_quick_menu_wide();   /* one picture: a panel at the right */
+		else if (!quick_menu_active()) draw_game_menu();   /* a phone upright: the menu is the sheet below */
 	} else if (panel == PANEL_GLOSSARY) {
 		draw_glossary();
 	} else if (panel == PANEL_OPTIONS) {
@@ -7099,9 +7102,114 @@ static const char *quick_tile_label(int label)
 	}
 }
 
+/* One picture in landscape (TV, the PC's window, PSP): the quick menu is a panel at the right
+   of the main screen, the scene left of it. */
+#define QW_W 250.0f
+static int quick_menu_wide(void)
+{
+#ifdef VN_SDL
+	return vn_single_screen() && !quick_menu_active();
+#else
+	return 0;
+#endif
+}
+
+static int quick_layout_wide(QuickItem *out)
+{
+	const float x0 = TOP_W - QW_W, pad = 12.0f, w = QW_W - 2.0f * pad, gap = 5.0f;
+	int n = 0, tiles = 0;
+	int tile_items[LABEL_COUNT];
+	for (int i = 0; i < menu_count; ++i) if (menu_items[i] != LABEL_QUIT) tile_items[tiles++] = i;
+	out[n++] = (QuickItem){x0 + pad, 40.0f, (w - gap) / 2.0f, 26.0f, QK_AUTO, -1};
+	out[n++] = (QuickItem){x0 + pad + (w + gap) / 2.0f, 40.0f, (w - gap) / 2.0f, 26.0f, QK_SKIP, -1};
+	float tile_w = (w - 3.0f * gap) / 4.0f, tile_h = 38.0f;
+	for (int t = 0; t < tiles; ++t) {
+		int column = t % 4, row = t / 4;
+		out[n++] = (QuickItem){x0 + pad + (float)column * (tile_w + gap), 73.0f + (float)row * (tile_h + gap),
+			tile_w, tile_h, QK_TILE, tile_items[t]};
+	}
+	int rows = (tiles + 3) / 4;
+	float y = 73.0f + (float)rows * (tile_h + gap) + 3.0f;
+	out[n++] = (QuickItem){x0 + pad, y, w, 16.0f, QK_SPEED, -1};
+	out[n++] = (QuickItem){x0 + pad, y + 20.0f, w, 16.0f, QK_VOICE, -1};
+	out[n++] = (QuickItem){x0 + pad, TOP_H - 8.0f - 28.0f, w - 34.0f, 28.0f, QK_BACK, -1};
+	out[n++] = (QuickItem){x0 + pad + w - 28.0f, TOP_H - 8.0f - 28.0f, 28.0f, 28.0f, QK_QUIT, -1};
+	return n;
+}
+
+static void draw_quick_menu_wide(void)
+{
+	QuickItem items[LABEL_COUNT + 8];
+	int count = quick_layout_wide(items);
+	if (quick_focus >= count) quick_focus = count - 1;
+	const float x0 = TOP_W - QW_W;
+	rect(0, 0, x0, TOP_H, C2D_Color32(6, 12, 16, 110), Z_OVERLAY - 0.02f);   /* the scene, a little dimmed */
+	rect(x0, 0, QW_W, TOP_H, C2D_Color32(21, 34, 44, 245), Z_OVERLAY - 0.01f);
+	rect(x0, 0, 1.0f, TOP_H, C2D_Color32(52, 70, 82, 255), Z_OVERLAY - 0.009f);
+	draw_heading("Paused", x0 + 12.0f, 8.0f, 0.55f, LIB_TEXT, Z_OVERLAY_TEXT, 0.0f);
+	char status[64];
+	status_text(status, sizeof(status));
+	float prev = measure_scale;
+	measure_scale = 0.32f;
+	float sw = measure_text(status, strlen(status), NULL);
+	measure_scale = prev;
+	draw_line(status, TOP_W - 12.0f - sw, 14.0f, 0.32f, LIB_DIM, Z_OVERLAY_TEXT, 0.0f);
+	for (int i = 0; i < count; ++i) {
+		const QuickItem *it = &items[i];
+		int focused = i == quick_focus;
+		hot_add(it->x, it->y, it->w, it->h, &quick_focus, i);
+		const float z = Z_OVERLAY, zt = Z_OVERLAY_TEXT;
+		switch (it->kind) {
+		case QK_AUTO:
+		case QK_SKIP: {
+			int on = it->kind == QK_AUTO ? auto_mode : reader_skip;
+			u32 face = focused ? LIB_ACCENT : on ? C2D_Color32(31, 74, 86, 255) : LIB_CARD;
+			round_rect(it->x, it->y, it->w, it->h, 13.0f, face, z);
+			char label[32];
+			snprintf(label, sizeof(label), "%s  %s", it->kind == QK_AUTO ? "Auto" : "Skip", on ? "on" : "off");
+			draw_centered(label, it->x, it->y, it->w, it->h, 0.36f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt);
+			break;
+		}
+		case QK_TILE: {
+			u32 face = focused ? LIB_ACCENT : LIB_CARD, ink = focused ? LIB_ON_ACCENT : LIB_TEXT;
+			round_rect(it->x, it->y, it->w, it->h, 9.0f, face, z);
+			int label = menu_items[it->item];
+			draw_menu_icon(label, it->x + it->w / 2.0f, it->y + 13.0f, ink, zt);
+			draw_centered(quick_tile_label(label), it->x, it->y + 22.0f, it->w, 16.0f, 0.28f, ink, zt);
+			break;
+		}
+		case QK_SPEED:
+		case QK_VOICE: {
+			int value = it->kind == QK_SPEED ? display_options.text_speed : display_options.voice_volume;
+			int steps = it->kind == QK_SPEED ? 3 : 10;
+			draw_line(it->kind == QK_SPEED ? "Text speed" : "Voice", it->x, it->y, 0.32f, focused ? LIB_TEXT : LIB_DIM, zt, 80.0f);
+			float tx = it->x + 96.0f, tw = it->w - 104.0f, mid = it->y + it->h / 2.0f, fill = tw * (float)value / (float)steps;
+			round_rect(tx, mid - 2.0f, tw, 4.0f, 2.0f, C2D_Color32(52, 70, 82, 255), z);
+			if (fill > 0.0f) round_rect(tx, mid - 2.0f, fill, 4.0f, 2.0f, LIB_ACCENT, z + 0.001f);
+			if (focused) round_rect(tx + fill - 7.0f, mid - 7.0f, 14.0f, 14.0f, 7.0f, C2D_Color32(79, 195, 217, 90), z + 0.002f);
+			round_rect(tx + fill - 5.0f, mid - 5.0f, 10.0f, 10.0f, 5.0f, LIB_TEXT, z + 0.003f);
+			break;
+		}
+		case QK_BACK:
+			if (focused) round_rect(it->x - 2, it->y - 2, it->w + 4, it->h + 4, 16.0f, LIB_TEXT, z - 0.001f);
+			round_rect(it->x, it->y, it->w, it->h, 14.0f, LIB_ACCENT, z);
+			draw_centered("Back to the story", it->x, it->y, it->w, it->h, 0.4f, LIB_ON_ACCENT, zt);
+			break;
+		case QK_QUIT:
+			round_rect(it->x, it->y, it->w, it->h, 14.0f, focused ? LIB_ACCENT : LIB_CARD, z);
+			draw_menu_icon(LABEL_QUIT, it->x + it->w / 2.0f, it->y + it->h / 2.0f, focused ? LIB_ON_ACCENT : LIB_TEXT, zt);
+			break;
+		}
+	}
+}
+
 /* The controls and where they are; *sheet_top: where the sheet starts. Returns how many. */
 static int quick_layout(QuickItem *out, float *sheet_top)
 {
+	if (quick_menu_wide()) {
+		*sheet_top = 0.0f;
+		return quick_layout_wide(out);
+	}
 	const float pad = LIB_PAD, w = BOTTOM_W - 2.0f * pad, H = lower_h();
 	int n = 0, tiles = 0;
 	int tile_items[LABEL_COUNT];
@@ -10844,7 +10952,7 @@ static void handle_panel_input(u32 down, u32 repeat)
 {
 	switch (panel) {
 	case PANEL_MENU: {
-		if (quick_menu_active()) {
+		if (quick_menu_active() || quick_menu_wide()) {
 			quick_menu_input(down, repeat);
 			break;
 		}
@@ -11392,8 +11500,12 @@ int main(int argc, char **argv)
 			vn_take_edge_swipe();
 		}
 #endif
-#if defined(VN_SDL) && !defined(__ANDROID__) && !defined(__WIIU__) && !defined(__PSP__)
-		{   /* PC: the mouse over a menu row on the main screen selects it; a click chooses it */
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+#ifdef __ANDROID__
+		if (!drawer_open)   /* (the side panel reads its own taps) */
+#endif
+		{   /* PC, Android TV: the mouse (a tap) over a menu row on the main screen selects it;
+			   a click chooses it */
 			float mx, my;
 			int moved, clicked;
 			if (vn_mouse_top(&mx, &my, &moved, &clicked)) {
@@ -11633,7 +11745,10 @@ int main(int argc, char **argv)
 		}
 #endif
 		int menu_on_main = 0;
-#if !defined(__ANDROID__) && !defined(VN_NO_TOUCH)
+#if !defined(VN_NO_TOUCH)
+#ifdef __ANDROID__
+		if (!vn_phone_portrait())   /* a TV, a phone held sideways: one picture, as on the PC */
+#endif
 		/* PC: the menus, slots, options, choices, backlog... are on the main screen and answer
 		   the mouse (hot_rows); the overlay only where its controls exist nowhere else (the
 		   game list, Sync Saves, the gallery) */

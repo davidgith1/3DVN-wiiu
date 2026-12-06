@@ -130,11 +130,14 @@ def string_table(d):
     return [struct.unpack_from("<I", d, o)[0] for o in range(st, rt, 4)]
 
 
-def decode_string(d, o, breaks=False):
+def decode_string(d, o, breaks=False, styled=False):
     """an SC3 string -> (speaker, text). Control codes: 00 line break, 01 name start, 02 dialogue
     start, 04 colour (expression), 09/0A/0B ruby base / ruby / end (the ruby is dropped),
-    0C, 11, 12, 13 with two bytes, 15 an expression; FF the end. 0x80 | glyph id otherwise."""
+    0C, 11, 12, 13 with two bytes, 15 an expression; FF the end. 0x80 | glyph id otherwise.
+    styled: colour 2 (the TIPS terms) as 3DVN's [h]...[/h], colour 5 (the patch's emphasis) as
+    [i]...[/i], for dialogue lines"""
     name, text, cur, ruby = [], [], None, False
+    span = ""   # the open [h] / [i]
     cur = text
     i = o
     while i < len(d) and d[i] != 0xFF:
@@ -153,9 +156,17 @@ def decode_string(d, o, breaks=False):
         elif b == 0x02:
             cur = text
         elif b in (0x04, 0x15):
+            j = i
             while d[i] != 0:
                 i += 2 if d[i] < 0x80 else {0: 2, 0x20: 3, 0x40: 4}.get(d[i] & 0x60, 6)
             i += 1
+            if b == 0x04 and styled:
+                colour = expr_tokens(d, j)
+                if span:
+                    cur.append(f"[/{span}]")
+                span = {2: "h", 5: "i"}.get(colour[0] if colour else 0, "")
+                if span:
+                    cur.append(f"[{span}]")
         elif b == 0x09 and breaks:
             cur.append("[[")      # a mail's highlighted (reply) word starts
         elif b == 0x0A:
@@ -166,6 +177,8 @@ def decode_string(d, o, breaks=False):
             ruby = False
         elif b in (0x0C, 0x11, 0x12, 0x13):
             i += 2
+    if span:
+        cur.append(f"[/{span}]")
     if breaks:   # keep the line breaks (mails)
         clean = lambda s: re.sub(r"[ \t]*\n[ \t]*", "\n", re.sub(r"[ \t]+", " ",
                                  unicodedata.normalize("NFKC", "".join(s)))).strip()
@@ -943,7 +956,7 @@ class Converter:
             line = args[-1]
             if not isinstance(line, int) or line >= len(offs):
                 return []
-            speaker, text = decode_string(d, offs[line])
+            speaker, text = decode_string(d, offs[line], styled=True)
             if not text:
                 return []
             lines = self.bg_flush() + self.cha_show()
@@ -1267,6 +1280,7 @@ def write_theme(out, steam, patch, font=None):
 
 
 THEME = """label_glossary TIPS
+highlight #ff78a0
 textbox_img textbox
 namebox_img namebox
 textbox_x 0

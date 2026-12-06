@@ -2172,10 +2172,21 @@ static int save_slot(int slot)
    removed elsewhere (the 3DS system font has no italics). */
 static void apply_italics(char *text)
 {
-	if (strstr(text, "[i]") == NULL && strstr(text, "[/i]") == NULL) return;
+	if (strstr(text, "[i]") == NULL && strstr(text, "[/i]") == NULL
+		&& strstr(text, "[h]") == NULL && strstr(text, "[/h]") == NULL) return;
 	char *out = text;
 	for (const char *in = text; *in; ) {
-		if (!strncmp(in, "[i]", 3)) {
+		if (!strncmp(in, "[h]", 3)) {   /* highlighted words (game.3vc highlight) */
+#ifdef VN_HAS_HIGHLIGHT
+			*out++ = VN_HIGHLIGHT_ON;
+#endif
+			in += 3;
+		} else if (!strncmp(in, "[/h]", 4)) {
+#ifdef VN_HAS_HIGHLIGHT
+			*out++ = VN_HIGHLIGHT_OFF;
+#endif
+			in += 4;
+		} else if (!strncmp(in, "[i]", 3)) {
 #ifdef VN_HAS_ITALICS
 			*out++ = VN_ITALIC_ON;
 #endif
@@ -2567,6 +2578,9 @@ static void load_game_extras(void)
 				used ? "; " : "");
 		}
 	}
+#ifdef VN_HAS_HIGHLIGHT
+	vn_set_highlight_color(config.has_highlight ? config.highlight : 0xFF7896);   /* [h] words */
+#endif
 	snprintf(path, sizeof(path), "%s/glossary.3vg", game_dir);
 	text = read_file(path, &size);
 	if (text != NULL) {

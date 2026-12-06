@@ -142,6 +142,9 @@ void config_parse(const char *source, GameConfig *config)
 		if (strcmp(key, "accent") == 0 && parse_color(value, &rgb)) {
 			config->accent = rgb;
 			config->has_accent = 1;
+		} else if (strcmp(key, "highlight") == 0 && parse_color(value, &rgb)) {
+			config->highlight = rgb;
+			config->has_highlight = 1;
 		} else if (strcmp(key, "panel") == 0 && parse_color(value, &rgb)) {
 			config->panel = rgb;
 			config->has_panel = 1;

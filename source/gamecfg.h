@@ -48,8 +48,8 @@ enum {
 };
 
 typedef struct {
-	int has_accent, has_panel, has_text, has_bg;
-	unsigned accent, panel, text, bg;  /* 0xRRGGBB */
+	int has_accent, has_panel, has_text, has_bg, has_highlight;
+	unsigned accent, panel, text, bg, highlight;  /* 0xRRGGBB; highlight: [h] words */
 	char images[IMG_COUNT][CFG_PATH_LEN];
 	int num[NUM_COUNT];
 	char font[CFG_PATH_LEN];

@@ -112,6 +112,14 @@ int vn_battery_percent(void);
 #define VN_ITALIC_ON '\x0e'
 #define VN_ITALIC_OFF '\x0f'
 #define VN_HAS_ITALICS 1
+/* Highlighted words ([h] / [/h]: e.g. STEINS;GATE's TIPS terms), drawn in the game's highlight
+   colour (game.3vc highlight #RRGGBB); not on the PSP's own font renderer */
+#ifndef __PSP__
+#define VN_HIGHLIGHT_ON '\x11'
+#define VN_HIGHLIGHT_OFF '\x12'
+#define VN_HAS_HIGHLIGHT 1
+void vn_set_highlight_color(unsigned rgb);
+#endif
 
 #ifdef __WIIU__
 /* Where the app can exit to on Wii U. vn_wiiu_exit_to_hbl returns 1 when the Homebrew

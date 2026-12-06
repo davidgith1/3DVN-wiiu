@@ -1155,6 +1155,21 @@ static int use_pgf(C2D_Font font, const char *text)
 }
 #endif
 
+/* Style markers in drawn text: italic on / off, highlight on / off. They take no space. */
+static int text_marker(char c)
+{
+#ifdef VN_HAS_HIGHLIGHT
+	if (c == VN_HIGHLIGHT_ON || c == VN_HIGHLIGHT_OFF) return 1;
+#endif
+	return c == VN_ITALIC_ON || c == VN_ITALIC_OFF;
+}
+
+static int has_text_markers(const char *str)
+{
+	for (; *str; ++str) if (text_marker(*str)) return 1;
+	return 0;
+}
+
 /* Width of a single line in logical units. Measured at 4x for sub-pixel accuracy. */
 static float measure_line(C2D_Font font, const char *line, size_t length, float scale)
 {
@@ -1174,7 +1189,7 @@ static float measure_line(C2D_Font font, const char *line, size_t length, float 
 	char *copy = length < sizeof(stack) ? stack : malloc(length + 1);
 	size_t kept = 0;
 	for (size_t i = 0; i < length; ++i) {   /* italic markers take no space */
-		if (line[i] != VN_ITALIC_ON && line[i] != VN_ITALIC_OFF) copy[kept++] = line[i];
+		if (!text_marker(line[i])) copy[kept++] = line[i];
 	}
 	copy[kept] = '\0';
 	int width = 0, height = 0;
@@ -1346,6 +1361,13 @@ typedef struct {
 static TextCache text_cache[TEXT_CACHE];
 static unsigned text_clock;
 
+/* The highlight colour (game.3vc highlight); runs between VN_HIGHLIGHT_ON / _OFF take it */
+static SDL_Color highlight_color = {255, 120, 150, 255};
+void vn_set_highlight_color(unsigned rgb)
+{
+	highlight_color = (SDL_Color){(Uint8)(rgb >> 16), (Uint8)(rgb >> 8), (Uint8)rgb, 255};
+}
+
 /* Width of text[0..length) with italic markers, as rendered. */
 static int styled_width(TTF_Font *ttf, const char *text, size_t length, int italic)
 {
@@ -1354,7 +1376,7 @@ static int styled_width(TTF_Font *ttf, const char *text, size_t length, int ital
 	size_t used = 0;
 	for (size_t i = 0; i <= length; ++i) {
 		char c = i < length ? text[i] : '\0';
-		if (c == '\0' || c == VN_ITALIC_ON || c == VN_ITALIC_OFF) {
+		if (c == '\0' || text_marker(c)) {
 			if (used) {
 				run[used] = '\0';
 				int w = 0, h = 0;
@@ -1431,17 +1453,18 @@ static SDL_Surface *render_styled(TTF_Font *ttf, const char *str, int wrap)
 	SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
 	SDL_FillRect(surface, NULL, SDL_MapRGBA(surface->format, 255, 255, 255, 0));
 	SDL_Color white = {255, 255, 255, 255};
+	int lit = 0;   /* in a highlighted run (it may go on across lines) */
 	for (int l = 0; l < count; ++l) {
 		int x = 0, style = italic_at[l];
 		char run[1024];
 		size_t used = 0;
 		for (size_t i = 0; i <= lengths[l]; ++i) {
 			char c = i < lengths[l] ? starts[l][i] : '\0';
-			if (c == '\0' || c == VN_ITALIC_ON || c == VN_ITALIC_OFF) {
+			if (c == '\0' || text_marker(c)) {
 				if (used) {
 					run[used] = '\0';
 					TTF_SetFontStyle(ttf, style ? TTF_STYLE_ITALIC : TTF_STYLE_NORMAL);
-					SDL_Surface *part = TTF_RenderUTF8_Blended(ttf, run, white);
+					SDL_Surface *part = TTF_RenderUTF8_Blended(ttf, run, lit ? highlight_color : white);
 					if (part != NULL) {
 						SDL_SetSurfaceBlendMode(part, SDL_BLENDMODE_BLEND);
 						SDL_Rect at = {x, l * skip, part->w, part->h};
@@ -1456,6 +1479,10 @@ static SDL_Surface *render_styled(TTF_Font *ttf, const char *str, int wrap)
 				}
 				if (c == VN_ITALIC_ON) style = 1;
 				if (c == VN_ITALIC_OFF) style = 0;
+#ifdef VN_HAS_HIGHLIGHT
+				if (c == VN_HIGHLIGHT_ON) lit = 1;
+				if (c == VN_HIGHLIGHT_OFF) lit = 0;
+#endif
 			} else if (used < sizeof(run) - 1) {
 				run[used++] = c;
 			}
@@ -1489,7 +1516,7 @@ static TextCache *render_text(int output, C2D_Font font, const char *str, int pi
 	TTF_Font *ttf = surface == NULL ? font_at(font, pixels) : NULL;
 	if (surface == NULL && ttf == NULL) return NULL;
 	SDL_Color white = {255, 255, 255, 255};
-	if (surface == NULL) surface = strchr(str, VN_ITALIC_ON) != NULL || strchr(str, VN_ITALIC_OFF) != NULL
+	if (surface == NULL) surface = has_text_markers(str)
 		? render_styled(ttf, str, wrap)
 		: wrap > 0 ? TTF_RenderUTF8_Blended_Wrapped(ttf, str, white, (Uint32)wrap)
 		: TTF_RenderUTF8_Blended(ttf, str, white);

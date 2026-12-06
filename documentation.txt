@@ -208,6 +208,8 @@ blocks. Words are separated by spaces; text containing spaces goes in
     \n       a line break
     \{       a literal { (so it is not treated as a variable)
     [i]...[/i]  italics (PC and Wii U; the 3DS shows the text upright)
+    [h]...[/h]  highlighted words, in game.3vc's highlight colour (PC, Android, Wii U;
+                plain on the 3DS and PSP)
   Text types out gradually; A completes it, A again continues.
   An accumulating NVL game retains dialogue until a separate `page` command.
   `page` clears the accumulated text without an extra button press. Include
@@ -650,6 +652,7 @@ General
                             (up to 31 characters each)
     default_display adv|nvl  Initial display style when no preference is saved
     accent      #RRGGBB     Highlights, titles, default speaker-name color
+    highlight   #RRGGBB     Words marked [h]...[/h] in the text (default #FF7896)
     panel       #RRGGBB     Box / button color when no image is given
     text        #RRGGBB     Text color
     bottom_color #RRGGBB    Background color of the bottom screen

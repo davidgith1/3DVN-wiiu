@@ -475,13 +475,17 @@ void draw_options_clay(float width, float height, int wide)
 		float max_scroll = full > room ? full - room : 0.0f;
 		Clay_ElementData focus = Clay_GetElementData(CLAY_IDI("row", opt_focus));
 		int moved = 0;
-		if (focus.found && opt_focus != count - 1 && !opt_dragging) {
+		/* follow the focused row only when it has just moved (D-pad, a tap): a drag scrolls
+		   freely and stays where it is left */
+		static int followed = -1;
+		if (focus.found && opt_focus != count - 1 && !opt_dragging && opt_focus != followed) {
 			float fy = focus.boundingBox.y - opt_scroll, fh = focus.boundingBox.height;
 			if (fy < 4.0f) { opt_scroll += fy - 4.0f; moved = 1; }
 			else if (fy + fh > room - 4.0f) { opt_scroll += fy + fh - room + 4.0f; moved = 1; }
 		}
 		if (opt_scroll > max_scroll) opt_scroll = max_scroll;
 		if (opt_scroll < 0.0f) opt_scroll = 0.0f;
+		if (!moved) followed = opt_focus;
 		if (!moved) break;
 	}
 	float dy = top - opt_scroll;

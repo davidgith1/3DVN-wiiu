@@ -489,11 +489,9 @@ static void draw_saves_clay(float width, float height, int wide)
 	if (columns > SAVE_SLOTS) columns = SAVE_SLOTS;
 	sv_columns = columns;
 	float card_w = (grid_w - gap * (float)(columns - 1)) / (float)columns;
-	Clay_SetCullingEnabled(false);   /* the grid is taller than the screen: all of it, moved after */
 	Clay_BeginLayout();
 	saves_layout_grid(width, left, columns, card_w, gap, wide);
 	Clay_RenderCommandArray grid = Clay_EndLayout();
-	Clay_SetCullingEnabled(true);
 	Clay_ElementData all = Clay_GetElementData(CLAY_ID("svgrid")), cursor = Clay_GetElementData(CLAY_IDI("svring", panel_cursor));
 	float room = sv_bottom - sv_top, full = all.found ? all.boundingBox.height : room;
 	float max_scroll = full > room ? full - room : 0.0f;

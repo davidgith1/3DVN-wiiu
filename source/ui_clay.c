@@ -40,6 +40,9 @@ void clay_setup(float width, float height)
 		Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(size, memory), (Clay_Dimensions){width, height},
 			(Clay_ErrorHandler){clay_error, 0});
 		Clay_SetMeasureTextFunction(clay_measure, NULL);
+		/* no culling: screens scroll their content themselves (moving Clay's boxes after the
+		   layout), so what Clay thinks is off screen may be in view: rows lost their text */
+		Clay_SetCullingEnabled(false);
 		clay_ready = 1;
 	}
 	Clay_SetLayoutDimensions((Clay_Dimensions){width, height});

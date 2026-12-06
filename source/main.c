@@ -3367,7 +3367,13 @@ static void start_effect(const GsEvent *e)
 		int small = !strcmp(e->text, "small");
 		float zoom = small ? 1.05f : 1.12f, reach = small ? 10.0f : 24.0f;
 		float target[3] = {0.0f, 0.0f, 1.0f};
-		if (e->pos[0] == 'l') { target[0] = reach; target[2] = zoom; }
+		float vx, vy, vw, vh;
+		if (!strcmp(e->pos, "view") && sscanf(e->text, "%f %f %f %f", &vx, &vy, &vw, &vh) == 4 && vw > 1.0f && vh > 1.0f) {
+			/* that rectangle fills the screen: zoomed to its height, its centre to the middle */
+			target[2] = 240.0f / vh;
+			target[0] = -(vx + vw / 2.0f - 200.0f) * target[2];
+			target[1] = -(vy + vh / 2.0f - 120.0f) * target[2];
+		} else if (e->pos[0] == 'l') { target[0] = reach; target[2] = zoom; }
 		else if (e->pos[0] == 'r') { target[0] = -reach; target[2] = zoom; }
 		else if (e->pos[0] == 'd') { target[1] = -reach / 2.0f; target[2] = zoom; }
 		cam_from[0] = cam_pan_x; cam_from[1] = cam_pan_y; cam_from[2] = cam_zoom;

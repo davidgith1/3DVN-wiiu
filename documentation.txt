@@ -261,6 +261,10 @@ blocks. Words are separated by spaces; text containing spaces goes in
   bottom (c or no angle returns to normal) over SECONDS (default 0.5).
   small is a gentler version. It stays in effect until the next camera
   command, is not saved, and does not affect the text box.
+    camera view X Y W H [SECONDS]
+  Zooms so that the rectangle X, Y, W, H of the scene (its units: 400x240,
+  centred on 200,120) fills the screen: background and sprites together, as
+  a game's close-up of the whole picture. "camera c" returns to normal.
 
     hop ID
   Makes the sprite shown as ID bounce briefly. Does nothing if absent.

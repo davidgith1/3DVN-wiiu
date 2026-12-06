@@ -471,6 +471,22 @@ class Converter:
             self.write_bg(base, buf.getvalue())
         return base
 
+    def camera_lines(self):
+        """buffer 128 as the game's zoom of the whole screen (shown, no picture loaded since its
+        reset, a view set): "camera view" on that part, background and characters together;
+        back to normal when it ends"""
+        layer = self.layers[SCREEN_ZOOM_LAYER]
+        box = self.view_box(layer) if layer["shown"] and not layer.get("loaded", True) else None
+        if box is not None:
+            x0, y0, x1, y1 = box   # 1280x720 -> the scene's 400x240 about 200,120 (x / 3 - 13.3)
+            want = "camera view %.1f %.1f %.1f %.1f 0.5" % (x0 / 3 - 40 / 3, y0 / 3, (x1 - x0) / 3, (y1 - y0) / 3)
+        else:
+            want = "camera c 0.5"
+        if want == getattr(self, "camera_now", "camera c 0.5"):
+            return []
+        self.camera_now = want
+        return [want]
+
     def bg_flush(self):
         """before a line (or a pause): the picture the buffers show, if it changed. The
         characters leave with a new scene picture (buffer 1's) and under an event picture or a
@@ -480,7 +496,7 @@ class Converter:
         out = []
         if name is None or name == self.bg_shown:
             self.scene_seen = scene
-            return out + self.inset_lines()
+            return out + self.inset_lines() + self.camera_lines()
         covering = name.startswith(("ev_", "col_")) or name in ("black", "white")
         # a new scene picture, in buffer 1 or another (chapter 1's introductions: Daru over
         # one picture, then Mayuri alone over the lab)
@@ -495,7 +511,7 @@ class Converter:
             self.shown = {}
         self.scene_seen = scene
         self.bg_shown = self.current_bg = name
-        return out + [f"bg {name} fade 0.4"] + self.inset_lines()
+        return out + [f"bg {name} fade 0.4"] + self.inset_lines() + self.camera_lines()
 
     def inset_lines(self):
         want = getattr(self, "inset_want", None)

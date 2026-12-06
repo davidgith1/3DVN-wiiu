@@ -1174,6 +1174,19 @@ static int compile_line(Compiler *compiler, const char *line)
 		return emit(compiler, OP_PHONE) < 0 ? -1 : 0;
 	}
 
+	if (is_word(&tokens[0], "camera") && count >= 6 && !strcmp(tokens[1].text, "view")) {
+		/* camera view X Y W H [SECONDS]: that part of the scene (its units, 400x240 about the
+		   centre 200,120) fills the screen, background and sprites zoomed together */
+		char rect[96];
+		snprintf(rect, sizeof(rect), "%s %s %s %s", tokens[2].text, tokens[3].text, tokens[4].text, tokens[5].text);
+		int index = emit(compiler, OP_EFFECT);
+		if (index < 0) return -1;
+		program->code[index].a = dup_string("camera");
+		program->code[index].b = dup_string("view");
+		program->code[index].c = dup_string(rect);
+		program->code[index].seconds = count >= 7 ? (float)atof(tokens[6].text) : 0.5f;
+		return 0;
+	}
 	if (is_word(&tokens[0], "camera")) {
 		const char *angle = "c";
 		float seconds = 0.5f;

@@ -34,11 +34,10 @@ SD_SCALE = 1080 / 240
 # the phone on screen: flag 2600 (Impacto's SF_Phone_Open) set / cleared by the scene itself or
 # by a MACROSYS2 macro (buffer 7) the scene calls
 PHONE_FLAG = 2600
-# the @channel browser (SG01_08): ScrWork[6842] the browser, [6836] its page, phone macro 154
-# shows the page, 141 ends it; browser 14's pages are _ATCH.SCX's attachments 0.. (the
-# playthrough's pages, in order). The only browser in the main story.
-BBS_WORK, BBS_PAGE_WORK, BBS_SHOW, BBS_CLOSE = 6842, 6836, 154, 141
-BBS_FIRST = {14: 0}
+# the @channel browser: phone macro 145 opens it at page ScrWork[1], ScrWork[6836] turns the
+# page, 154 shows it, 141 closes it; page N is _ATCH.SCX's attachment N (SG01_08: 0-6, the
+# playthrough's pages in order; SG02_02: 7, 8)
+BBS_OPEN, BBS_PAGE_WORK, BBS_SHOW, BBS_CLOSE = 145, 6836, 154, 141
 # picture buffers (MACROSYS): buffer 1 << k is shown while flag 2400 + k is set; macro 6 + k
 # resets its settings (order 0); ScrWork[4500 + 40k + 8] is its place in the drawing order;
 # macro 425 brings buffer 2's picture in as the scene's (buffer 1's)
@@ -274,9 +273,13 @@ BATTERY, SIGNAL = (456, 1213, 493, 1235), (498, 1213, 530, 1235)
 MAIL_ICON = (419, 1213, 451, 1235)
 
 
+PARTIAL_BLOCKS = set()   # blocks() of the last script: those that did not decode to their end
+
+
 def blocks(d):
     """(label index, [(address, opcode, name, args)]) per code block; data after an End is left"""
     labels = labels_of(d)
+    PARTIAL_BLOCKS.clear()
     end_all = struct.unpack("<I", d[4:8])[0]
     for k, a in enumerate(labels):
         end = labels[k + 1] if k + 1 < len(labels) else end_all
@@ -289,6 +292,7 @@ def blocks(d):
         except SC3.Bad:
             if not (ops and ops[-1][1] in STOP):
                 print(f"  note: block {k} decoded only in part", file=sys.stderr)
+                PARTIAL_BLOCKS.add(k)
         yield k, ops
 
 
@@ -898,6 +902,11 @@ class Converter:
                 parts.append((min(lines), k, ops))
             else:
                 pending.append((k, ops))
+        # blocks after the last line (e.g. SG02_02's @channel browser) follow it, if they are
+        # code that decodes to its end (tables at the file's end do not)
+        for j, (pk, pops) in enumerate(pending):
+            if pops and pk not in PARTIAL_BLOCKS:
+                parts.append((float("inf"), j, pops))
         out = [f"# {scene}"]
         for _, k, ops in sorted(parts):
             for at, key, name, args in ops:
@@ -930,8 +939,8 @@ class Converter:
                         self.thread_mask = t[3]
                     if len(t) == 4 and t[:3] == ["op28", CONTACT_WORK, "op14"] and isinstance(t[3], int):
                         self.contact = t[3]
-                    if len(t) == 4 and t[:3] == ["op28", BBS_WORK, "op14"] and isinstance(t[3], int):
-                        self.bbs = t[3]
+                    if len(t) == 4 and t[:3] == ["op28", 1, "op14"] and isinstance(t[3], int):
+                        self.work1 = t[3]   # a macro's argument (the browser's first page)
                     if len(t) == 4 and t[:3] == ["op28", BBS_PAGE_WORK, "op14"] and isinstance(t[3], int):
                         self.bbs_page = t[3]
                     if len(t) == 4 and t[:3] == ["op28", SCREEN_WORK, "op14"] and isinstance(t[3], int):
@@ -1143,11 +1152,14 @@ class Converter:
                 out.append(self.screen("outgoing"))
             self.mail_work = None
             return out
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] == BBS_OPEN:
+            self.bbs_open, self.bbs_page = True, getattr(self, "work1", 0)
+            return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] == BBS_SHOW \
-                and getattr(self, "bbs", None) in BBS_FIRST and getattr(self, "bbs_page", 0) > 0:
-            # a page of the @channel browser: the thread's page as an attachment text, read on the
-            # phone held up close, for a while (A goes on), as the game's browser
-            aid = BBS_FIRST[self.bbs] + self.bbs_page - 1
+                and getattr(self, "bbs_open", False):
+            # a page of the @channel browser: its attachment text, read on the phone held up
+            # close, for a while (A goes on), as the game's browser
+            aid = self.bbs_page
             os.makedirs(os.path.join(self.out, "mail"), exist_ok=True)
             with open(os.path.join(self.out, "mail", f"bbs_{aid}.txt"), "w", encoding="utf-8") as f:
                 # the posters' names ([[...]]: the game's link colour) as plain text
@@ -1155,8 +1167,8 @@ class Converter:
             self.bbs_shown = True
             return ["phone up", f'phone screen page "file:mail/bbs_{aid}.txt"', "wait 15"]
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] == BBS_CLOSE \
-                and getattr(self, "bbs_shown", False):
-            self.bbs_shown = False
+                and getattr(self, "bbs_open", False):
+            self.bbs_open = self.bbs_shown = False
             return ["phone screen dark"]
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in PHONE_MACROS:
             return [PHONE_MACROS[args[1]]]

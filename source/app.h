@@ -41,6 +41,7 @@
 #endif
 #ifndef VN_SDL   /* 3DS: no boot.log (the SDL platform layer's) */
 #define vn_log(...) ((void)0)
+#define vn_debug(...) ((void)0)
 #endif
 #define TOP_W top_w
 #define SCENE_X ((TOP_W - 400.0f) / 2.0f)   /* left edge of the 400-wide scene area */
@@ -62,6 +63,11 @@
 #define SETTINGS_DIR ROOT_DIR "/settings"
 #define PACK_SUFFIX ".3vp"   /* a game packed into one archive: games/<name>.3vp */
 #define MAX_GAMES 32
+#ifdef __PSP__
+#define MAX_TEXTURES 12   /* 24 MB of memory: a scene shows about five images */
+#else
+#define MAX_TEXTURES 32
+#endif
 #define SAVE_SLOTS 15
 #define LIST_ROWS 8
 #define LOG_SCALE 0.45f
@@ -84,6 +90,12 @@ typedef struct {
 	C2D_Image image;
 	int width, height;
 } Picture;
+
+typedef struct {
+	char key[GS_STR_LEN];
+	Picture *picture;
+	unsigned last_used;
+} CacheEntry;
 
 typedef struct {
 	int used;
@@ -156,6 +168,17 @@ typedef struct {
 	char vars[ENDING_VARS][GS_NAME_LEN];
 	int var_count;
 } Ending;
+
+typedef struct {
+	FILE *file;
+	VidHeader header;
+	unsigned *offsets;
+	unsigned char *buffer;
+	Picture *picture;
+	float elapsed;
+	unsigned shown;
+	int skippable, has_audio;
+} Video;
 
 #define RESUME_SLOT (-1)   /* <game>_resume.3vsav: where the player left off */
 
@@ -241,6 +264,8 @@ extern char game_dir[160];
 extern char game_name[64];
 extern GsProgram *program;
 extern Scene scene;
+extern GsBgLoop bgloop;
+extern Picture *loop_pictures[3];
 extern Mode mode;
 extern Wait waiting;
 extern char message[GS_TEXT_LEN];
@@ -295,13 +320,12 @@ extern Panel panel_return;
 extern int ui_hidden;
 extern int auto_mode;
 extern float auto_wait;
+extern CacheEntry cache[MAX_TEXTURES];
+extern unsigned cache_clock;
 extern C2D_Font font;
+extern Video video;
 extern C2D_TextBuf text_buf;
 u32 now_ms(void);
-unsigned char *read_file(const char *path, size_t *size);
-Picture *load_picture(const char *path);
-void free_picture(Picture *picture);
-Picture *get_picture(const char *folder, const char *name);
 void play_audio_event(const GsEvent *e, int is_music);
 int engine_setting(const char *base, const char *name, const char *suffix, const char *key, char *out, size_t size);
 int kirikiri_setting(const char *base, const char *name, const char *key, char *out, size_t size);
@@ -315,6 +339,7 @@ int save_slot(int slot);
 int load_slot(int slot);
 int resume_exists(void);
 void resume_checkpoint(int sync);
+void fail_with(const char *text);
 void set_game_font(const char *name);
 void build_title_items(void);
 void begin_game(void);
@@ -343,6 +368,22 @@ int guide_load(void);
 void draw_guide(void);
 void draw_guide_top(void);
 void guide_input(u32 down, u32 repeat);
+
+/* images.c */
+unsigned char *read_file(const char *path, size_t *size);
+Picture *load_picture(const char *path);
+void free_picture(Picture *picture);
+void clear_cache(void);
+void clear_bgloop(void);
+int prepare_bgloop(const char *base, const GsBgLoop *next);
+#ifdef VN_SDL
+extern unsigned frame_mark;
+int free_unused_pictures(void);
+#endif
+Picture *get_picture(const char *folder, const char *name);
+void stop_video(void);
+void start_video(const GsEvent *e);
+void update_video(float dt, u32 down);
 
 /* ui_library.c */
 void write_resume_thumb(void);

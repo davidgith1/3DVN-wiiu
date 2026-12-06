@@ -3722,8 +3722,8 @@ static void round_rect(float x, float y, float w, float h, float r, u32 color, f
 	float overlap = (color >> 24) == 0xFF ? 0.5f : 0.0f;
 	rect(x + r - overlap, y, w - 2.0f * r + 2.0f * overlap, h, color, z);
 	if (h > 2.0f * r) {
-		rect(x, y + r, r, h - 2.0f * r, color, z);
-		rect(x + w - r, y + r, r, h - 2.0f * r, color, z);
+		rect(x, y + r - overlap, r, h - 2.0f * r + 2.0f * overlap, color, z);
+		rect(x + w - r, y + r - overlap, r, h - 2.0f * r + 2.0f * overlap, color, z);
 	}
 	static const float cs[5] = {1.0f, 0.92388f, 0.70711f, 0.38268f, 0.0f};
 	const float cx[4] = {x + r, x + w - r, x + w - r, x + r}, cy[4] = {y + r, y + r, y + h - r, y + h - r};
@@ -6182,6 +6182,8 @@ static void list_nav(int *cursor, int count, u32 keys)
 
 /* The same for a list the lower screen draws as a grid (touch_list_buttons: two columns
    past 6 items, filled row by row): Left / Right change column, Up / Down change row. */
+static void list_nav_columns(int *cursor, int count, u32 keys, int columns);
+
 static void list_nav_grid(int *cursor, int count, u32 keys)
 {
 #if defined(VN_SDL) && !defined(__WIIU__)
@@ -6189,6 +6191,12 @@ static void list_nav_grid(int *cursor, int count, u32 keys)
 #else
 	int columns = 1;   /* 3DS, Wii U: the main screen shows these as a vertical list */
 #endif
+	list_nav_columns(cursor, count, keys, columns);
+}
+
+/* D-pad in a grid of `columns` (1: a list). */
+static void list_nav_columns(int *cursor, int count, u32 keys, int columns)
+{
 	if (columns == 1 || list_extra_focus || count <= 0) {
 		list_nav(cursor, count, keys);
 		return;
@@ -6452,6 +6460,106 @@ static void choose_quit(int action)
 #else
 	quit_app = 1;
 #endif
+}
+
+/* ---------- the quick menu on a tall lower screen (a phone upright) ----------
+   "Paused", the game and playtime; the menu's items as a grid of tiles with icons; a wide
+   "Back to the story" button. */
+#define QUICK_COLUMNS 2
+#define QUICK_TILE_H 64.0f
+#define QUICK_GAP 10.0f
+
+static int quick_menu_active(void)
+{
+	return lower_h() > 240.0f;
+}
+
+static int quick_menu_buttons(Button *out, const char *const *labels, int count)
+{
+	int rows = (count + QUICK_COLUMNS - 1) / QUICK_COLUMNS;
+	float w = (BOTTOM_W - 2.0f * LIB_PAD - QUICK_GAP * (QUICK_COLUMNS - 1)) / QUICK_COLUMNS;
+	float block = (float)rows * QUICK_TILE_H + QUICK_GAP * (float)(rows - 1);
+	float top = LIST_EXTRA_Y - 18.0f - block;   /* the grid ends just above Back, near the thumb */
+	if (top < 90.0f) top = 90.0f;
+	for (int index = 0; index < count; ++index) {
+		int column = index % QUICK_COLUMNS, row = index / QUICK_COLUMNS;
+		out[index] = (Button){LIB_PAD + (float)column * (w + QUICK_GAP), top + (float)row * (QUICK_TILE_H + QUICK_GAP),
+			w, QUICK_TILE_H, labels[index]};
+	}
+	out[count] = (Button){LIB_PAD, LIST_EXTRA_Y - 6.0f, BOTTOM_W - 2.0f * LIB_PAD, 40.0f, "Back to the story"};
+	return count + 1;
+}
+
+static void draw_stroke(float x0, float y0, float x1, float y1, float thickness, u32 color, float z);
+static int menu_touch_labels(const char **labels);
+
+/* A small line icon for a menu item, centred at (cx, cy), about 20 px. */
+static void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
+{
+	const float t = 1.8f;
+#define L(a, b, c, d) draw_stroke(cx + (a), cy + (b), cx + (c), cy + (d), t, color, z)
+	switch (item) {
+	case LABEL_SAVE:   /* a floppy disk */
+		L(-8, -9, 5, -9); L(5, -9, 8, -6); L(8, -6, 8, 9); L(8, 9, -8, 9); L(-8, 9, -8, -9);
+		L(-4, -9, -4, -4); L(-4, -4, 4, -4); L(4, -4, 4, -9); L(-4, 9, -4, 3); L(-4, 3, 4, 3); L(4, 3, 4, 9);
+		break;
+	case LABEL_LOAD:   /* an arrow into a bar */
+		L(-9, 0, 4, 0); L(4, 0, -1, -5); L(4, 0, -1, 5); L(8, -9, 8, 9);
+		break;
+	case LABEL_BACKLOG:   /* lines of text */
+		L(-9, -6, 9, -6); L(-9, 0, 9, 0); L(-9, 6, 3, 6);
+		break;
+	case LABEL_GLOSSARY:   /* a book */
+		L(-9, -7, 0, -5); L(0, -5, 9, -7); L(9, -7, 9, 8); L(9, 8, 0, 9); L(0, 9, -9, 8); L(-9, 8, -9, -7); L(0, -5, 0, 9);
+		break;
+	case LABEL_ENDINGS:   /* a star-ish flag */
+		L(-7, -9, -7, 9); L(-7, -9, 8, -5); L(8, -5, -7, 1);
+		break;
+	case LABEL_GUIDE:   /* a bookmark */
+		L(-6, -9, 6, -9); L(6, -9, 6, 9); L(6, 9, 0, 4); L(0, 4, -6, 9); L(-6, 9, -6, -9);
+		break;
+	case LABEL_SYNC:   /* two arrows */
+		L(-8, -3, 6, -3); L(6, -3, 2, -7); L(8, 3, -6, 3); L(-6, 3, -2, 7);
+		break;
+	case LABEL_OPTIONS:   /* sliders */
+		L(-9, -6, 9, -6); L(-9, 0, 9, 0); L(-9, 6, 9, 6);
+		L(-3, -9, -3, -3); L(4, -3, 4, 3); L(-5, 3, -5, 9);
+		break;
+	case LABEL_QUIT:   /* a door with an arrow out */
+		L(-2, -9, -9, -9); L(-9, -9, -9, 9); L(-9, 9, -2, 9); L(-4, 0, 9, 0); L(9, 0, 5, -4); L(9, 0, 5, 4);
+		break;
+	default:
+		L(-6, 0, 6, 0);
+		break;
+	}
+#undef L
+}
+
+static void draw_quick_menu(int cursor)
+{
+	const char *labels[LABEL_COUNT];
+	Button buttons[LABEL_COUNT + 2];
+	int count = menu_touch_labels(labels);
+	quick_menu_buttons(buttons, labels, count);
+	if (list_extra_focus) cursor = count;
+	float head = buttons[0].y - 70.0f;
+	draw_line("Paused", LIB_PAD, head, 0.8f, theme_text(), Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+	char status[64], line[160];
+	status_text(status, sizeof(status));
+	snprintf(line, sizeof(line), "%s  \xc2\xb7  %s", config.title[0] != '\0' ? config.title : game_name, status);
+	draw_line(line, LIB_PAD, head + 30.0f, 0.42f, LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+	for (int index = 0; index < count; ++index) {
+		const Button *b = &buttons[index];
+		int selected = index == cursor;
+		u32 text = selected ? theme_dark_text() : theme_text();
+		round_rect(b->x, b->y, b->w, b->h, 14.0f, selected ? theme_accent() : lighten(theme_item(), 14), Z_BOX);
+		draw_menu_icon(menu_items[index], b->x + b->w / 2.0f, b->y + 22.0f, text, Z_TEXT);
+		draw_centered(b->label, b->x, b->y + 34.0f, b->w, 26.0f, 0.45f, text, Z_TEXT);
+	}
+	const Button *back = &buttons[count];
+	int on = cursor == count;
+	round_rect(back->x, back->y, back->w, back->h, 14.0f, on ? theme_accent() : lighten(theme_item(), 6), Z_BOX);
+	draw_centered(back->label, back->x, back->y, back->w, back->h, 0.5f, on ? theme_dark_text() : theme_text(), Z_TEXT);
 }
 
 static int menu_touch_labels(const char **labels)
@@ -9553,6 +9661,10 @@ static void draw_bottom(C3D_RenderTarget *target)
 		return;
 	}
 
+	if (panel == PANEL_MENU && quick_menu_active()) {
+		draw_quick_menu(menu_cursor_item);
+		return;
+	}
 	if (panel == PANEL_MENU) {
 		const char *labels[LABEL_COUNT];
 		int count = menu_touch_labels(labels);
@@ -9948,7 +10060,8 @@ static void handle_panel_input(u32 down, u32 repeat)
 			close_panel();
 			break;
 		}
-		list_nav_grid(&menu_cursor_item, menu_count, repeat);
+		if (quick_menu_active()) list_nav_columns(&menu_cursor_item, menu_count, repeat, QUICK_COLUMNS);
+		else list_nav_grid(&menu_cursor_item, menu_count, repeat);
 		if (down & KEY_A) {
 			choose_menu_item(menu_cursor_item);
 		} else if (down & (KEY_B | KEY_X)) {
@@ -9959,7 +10072,8 @@ static void handle_panel_input(u32 down, u32 repeat)
 			const char *labels[LABEL_COUNT];
 			Button buttons[LABEL_COUNT + 2];
 			int count = menu_touch_labels(labels);
-			int hit = hit_button(buttons, touch_list_buttons(buttons, labels, count, "Close"), &touch);
+			int hit = hit_button(buttons, quick_menu_active() ? quick_menu_buttons(buttons, labels, count)
+				: touch_list_buttons(buttons, labels, count, "Close"), &touch);
 			if (hit >= 0 && hit < count) {
 				menu_cursor_item = hit;
 				choose_menu_item(hit);

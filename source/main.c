@@ -3666,6 +3666,16 @@ static void advance(void)
 
 /* ---------- drawing ---------- */
 
+/* The library's and the new screens' colours ("Ocean slate") and spacing */
+#define LIB_BG C2D_Color32(15, 26, 34, 255)   /* colours: "Ocean slate" */
+#define LIB_CARD C2D_Color32(24, 38, 48, 255)
+#define LIB_ACCENT C2D_Color32(79, 195, 217, 255)
+#define LIB_TEXT C2D_Color32(231, 241, 245, 255)
+#define LIB_DIM C2D_Color32(157, 178, 189, 255)
+#define LIB_ON_ACCENT C2D_Color32(4, 35, 43, 255)
+#define LIB_PAD 14.0f
+#define LIB_GAP 10.0f
+
 static const u32 COLOR_ACCENT = 0xFFD9C34F;  /* ABGR of (79,195,217): Ocean slate cyan */
 
 static u32 rgb_color(unsigned rgb, u8 alpha)
@@ -4635,20 +4645,24 @@ static void draw_backlog(void)
 /* Backlog on the bottom screen: newest line at the bottom, swipe to scroll, tap a line to
    hear its voice again. Rows show the speaker and the start of the line. */
 #define LOG_ROWS log_rows()
-#define LOG_ROW_H 36.0f
-#define LOG_TOP 24.0f
+#define LOG_ROW_H log_row_h()
+#define LOG_TOP log_top()
+static float log_row_h(void) { return lower_h() > 240.0f ? 62.0f : 36.0f; }   /* a phone upright: two lines */
+static float log_top(void) { return lower_h() > 240.0f ? 70.0f : 24.0f; }
 static int log_drag, log_drag_moved;   /* touch drag state */
 static float log_drag_y;
 
 static int log_rows(void)   /* 5 on a 240-tall screen, more on a taller one (Reader) */
 {
-	int fit = (int)((lower_h() - 36.0f - LOG_TOP) / LOG_ROW_H);
+	float bottom = lower_h() > 240.0f ? lower_h() - 64.0f : lower_h() - 36.0f;
+	int fit = (int)((bottom - LOG_TOP) / LOG_ROW_H);
 	return fit < 5 ? 5 : fit;
 }
 static int hit_button(const Button *buttons, int count, const touchPosition *touch);
 /* The Close button beside the hint along the bottom edge. */
 static Button log_close_button(void)
 {
+	if (lower_h() > 240.0f) return (Button){LIB_PAD, lower_h() - 54.0f, BOTTOM_W - 2.0f * LIB_PAD, 40.0f, "Back to the story"};
 	return (Button){BOTTOM_W - 86.0f, lower_h() - 32.0f, 72.0f, 28.0f, "Close"};
 }
 
@@ -4672,8 +4686,85 @@ static void draw_play_icon(float x, float y, float size)
 	C2D_DrawTriangle(cx - h * 0.8f, cy - h, mark, cx - h * 0.8f, cy + h, mark, cx + h * 1.0f, cy, mark, Z_BOX + 0.02f);
 }
 
+/* The end of the first `width` of text at `scale`, at a space if there is one (a line break). */
+static size_t fit_prefix(const char *text, float width, float scale, int at_space)
+{
+	float previous = measure_scale;
+	measure_scale = scale;
+	size_t length = strlen(text);
+	while (length > 0 && measure_text(text, length, NULL) > width) {
+		do --length; while (length > 0 && ((unsigned char)text[length] & 0xC0) == 0x80);
+	}
+	measure_scale = previous;
+	if (at_space && length < strlen(text)) {
+		size_t space = length;
+		while (space > 0 && text[space] != ' ') --space;
+		if (space > length / 2) length = space;
+	}
+	return length;
+}
+
+/* A phone upright: the backlog as a heading, rows of two lines, a round voice button, and a
+   wide Back to the story. */
+static void draw_backlog_cards(void)
+{
+	draw_line("Backlog", LIB_PAD, 14, 0.8f, theme_text(), Z_TEXT, 0.0f);
+	char where[80];
+	snprintf(where, sizeof(where), "%d / %d  \xc2\xb7  swipe to scroll, tap a line to hear it",
+		backlog.count - backlog_view, backlog.count);
+	draw_line(where, LIB_PAD, 46, 0.4f, LIB_DIM, Z_TEXT, BOTTOM_W - 2 * LIB_PAD);
+	for (int row = 0; row < LOG_ROWS; ++row) {
+		int age = backlog_row_age(row);
+		if (age < 0 || age >= backlog.count) continue;
+		int slot = backlog_slot(age);
+		const BacklogEntry *entry = &backlog.entries[slot];
+		float y = LOG_TOP + row * LOG_ROW_H, h = LOG_ROW_H - 6.0f;
+		int voiced = log_voice[slot][0] != '\0';
+		round_rect(LIB_PAD, y, BOTTOM_W - 2 * LIB_PAD, h, 12.0f, lighten(theme_item(), age == 0 ? 22 : 12), Z_BOX);
+		float text_x = LIB_PAD + 12.0f, text_w = BOTTOM_W - 2 * LIB_PAD - 24.0f - (voiced ? 36.0f : 0.0f);
+		float line_y = y + 6.0f;
+		if (entry->speaker[0]) {
+			draw_line(entry->speaker, text_x, line_y, 0.38f, speaker_color(entry->color), Z_TEXT, text_w);
+			line_y += 15.0f;
+		}
+		char shown[GS_TEXT_LEN];
+		const char *text = entry->text;
+		while (*text == '\n' || *text == ' ') ++text;
+		snprintf(shown, sizeof(shown), "%s", text);
+		for (char *c = shown; *c; ++c) if (*c == '\n') *c = ' ';
+		int lines = entry->speaker[0] ? 2 : 3;
+		const char *rest = shown;
+		for (int line = 0; line < lines && *rest; ++line) {
+			char part[GS_TEXT_LEN];
+			int last = line == lines - 1;
+			size_t length = fit_prefix(rest, text_w, 0.4f, !last);
+			memcpy(part, rest, length);
+			part[length] = '\0';
+			if (last && length < strlen(rest) && length > 3) strcpy(part + length - 3, "...");
+			draw_line(part, text_x, line_y, 0.4f, theme_text(), Z_TEXT, 0.0f);
+			rest += length;
+			while (*rest == ' ') ++rest;
+			line_y += 14.0f;
+		}
+		if (voiced) {   /* a round play button */
+			float d = 28.0f, bx = BOTTOM_W - LIB_PAD - 10.0f - d, by = y + (h - d) / 2.0f;
+			round_rect(bx, by, d, d, d / 2.0f, theme_accent(), Z_BOX + 0.01f);
+			float cx = bx + d * 0.54f, cy = by + d / 2.0f, t = d * 0.22f;
+			C2D_DrawTriangle(cx - t * 0.8f, cy - t, theme_dark_text(), cx - t * 0.8f, cy + t, theme_dark_text(),
+				cx + t, cy, theme_dark_text(), Z_BOX + 0.02f);
+		}
+	}
+	Button close = log_close_button();
+	round_rect(close.x, close.y, close.w, close.h, 14.0f, lighten(theme_item(), 8), Z_BOX);
+	draw_centered(close.label, close.x, close.y, close.w, close.h, 0.5f, theme_text(), Z_TEXT);
+}
+
 static void draw_backlog_touch(void)
 {
+	if (lower_h() > 240.0f) {
+		draw_backlog_cards();
+		return;
+	}
 	const u32 dim = C2D_Color32(150, 170, 165, 255);
 	draw_line("Backlog", 14, 4, 0.5f, theme_accent(), Z_TEXT, 0.0f);
 	char where[32];
@@ -5204,14 +5295,6 @@ static int list_extra_focus;
    Tall lower screen (Android portrait, VN_PORTRAIT on PC): a Continue / Play button and a grid
    of games; the main screen shows the chosen game's last scene, title and last line. Shorter
    lower screens keep the plain list; the main screen shows the chosen game there too. */
-#define LIB_BG C2D_Color32(15, 26, 34, 255)   /* colours: "Ocean slate" */
-#define LIB_CARD C2D_Color32(24, 38, 48, 255)
-#define LIB_ACCENT C2D_Color32(79, 195, 217, 255)
-#define LIB_TEXT C2D_Color32(231, 241, 245, 255)
-#define LIB_DIM C2D_Color32(157, 178, 189, 255)
-#define LIB_ON_ACCENT C2D_Color32(4, 35, 43, 255)
-#define LIB_PAD 14.0f
-#define LIB_GAP 10.0f
 #define LIB_COLUMNS 3
 #define LIB_HERO_Y 44.0f
 #define LIB_HERO_H ((BOTTOM_W - 2.0f * LIB_PAD) * 9.0f / 16.0f)

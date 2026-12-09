@@ -161,7 +161,7 @@ typedef enum {
 typedef struct {
 	Op op;
 	int line;
-	char *a, *b, *c, *d;
+	char *a, *b, *c, *d, *e;
 	float seconds, loop_fade;
 	float transition;
 	int target;
@@ -310,6 +310,28 @@ int gs_variable_set_number(GsState *state, const char *name, long number)
 	memset(&value, 0, sizeof(value));
 	value.num = number;
 	return set_var(state, name, &value);
+}
+
+int gs_phone_new_mail(GsState *state)
+{
+	static const char fields[] = "fsbvraw";
+	long k = gs_variable_number(state, "_phn") + 1;
+	if (k > GS_PHONE_MAX_MAILS) {   /* full: the oldest goes, the rest move down one */
+		for (long to = 1; to < GS_PHONE_MAX_MAILS; ++to) {
+			for (const char *f = fields; *f; ++f) {
+				char from_name[GS_NAME_LEN], to_name[GS_NAME_LEN];
+				snprintf(from_name, sizeof(from_name), "_ph%ld%c", to + 1, *f);
+				snprintf(to_name, sizeof(to_name), "_ph%ld%c", to, *f);
+				const GsValue *value = find_var(state, from_name);
+				GsValue copy;
+				if (value != NULL) copy = *value;
+				else copy = make_string("");
+				if (!set_var(state, to_name, &copy)) return 0;
+			}
+		}
+		k = GS_PHONE_MAX_MAILS;
+	}
+	return gs_variable_set_number(state, "_phn", k) ? (int)k : 0;
 }
 
 int gs_variable_set_text(GsState *state, const char *name, const char *text)
@@ -1061,12 +1083,21 @@ static int compile_line(Compiler *compiler, const char *line)
 
 	/* the phone (Steins;Gate-style): mails with reply words, calls, D-mails */
 	if (is_word(&tokens[0], "phonemail")) {
-		/* phonemail FROM "Subject" "Body" [reply VAR] [sent]: [[word]] in the body is a reply
-		   word; "sent" files it as the player's own mail (read, no "New mail" notice) */
+		/* phonemail FROM "Subject" "Body" [reply VAR] [read VAR] [sent]: [[word]] in the body
+		   is a reply word; "read VAR" sets VAR to 1 when the player opens the mail; "sent" files
+		   it as the player's own mail (read, no "New mail" notice) */
 		int sent = count >= 5 && !tokens[count - 1].is_string && is_word(&tokens[count - 1], "sent");
 		if (sent) --count;
+		const char *read_var = "";
+		if (count >= 6 && !tokens[count - 2].is_string && is_word(&tokens[count - 2], "read")) {
+			if (tokens[count - 1].is_string || !valid_name(tokens[count - 1].text)) {
+				return fail(compiler, "phonemail: bad variable name '%s'", tokens[count - 1].text);
+			}
+			read_var = tokens[count - 1].text;
+			count -= 2;
+		}
 		if (!(count == 4 || (count == 6 && is_word(&tokens[4], "reply")))) {
-			return fail(compiler, "usage: phonemail FROM \"Subject\" \"Body\" [reply VAR] [sent]%s", "");
+			return fail(compiler, "usage: phonemail FROM \"Subject\" \"Body\" [reply VAR] [read VAR] [sent]%s", "");
 		}
 		if (count == 6 && (tokens[5].is_string || !valid_name(tokens[5].text))) {
 			return fail(compiler, "phonemail: bad variable name '%s'", tokens[5].text);
@@ -1082,6 +1113,7 @@ static int compile_line(Compiler *compiler, const char *line)
 		instr->b = dup_string(tokens[2].text);
 		instr->c = dup_string(tokens[3].text);
 		instr->d = dup_string(count == 6 ? tokens[5].text : "");
+		instr->e = dup_string(read_var);
 		instr->seconds = sent ? 1.0f : 0.0f;
 		return 0;
 	}
@@ -1468,6 +1500,7 @@ static void free_instr(Instr *instr)
 	free(instr->b);
 	free(instr->c);
 	free(instr->d);
+	free(instr->e);
 }
 
 void gs_free(GsProgram *program)
@@ -1794,13 +1827,9 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 			/* the inbox lives in variables (saved with the game): _phn = count; for mail k:
 			   _ph<k>f sender, _ph<k>s subject, _ph<k>b body, _ph<k>v reply variable,
 			   _ph<k>r read (0/1), _ph<k>a the reply sent ("" = none) */
-			long k = gs_variable_number(state, "_phn") + 1;
-			if (k > GS_PHONE_MAX_MAILS) {
-				runtime_error(event, instr->line, "phonemail: more than 99 mails");
-				return;
-			}
+			long k = gs_phone_new_mail(state);
 			char name[GS_NAME_LEN], text[GS_STR_LEN];
-			int ok = gs_variable_set_number(state, "_phn", k);
+			int ok = k > 0;
 			interpolate(state, instr->a, text, sizeof(text));
 			snprintf(name, sizeof(name), "_ph%ldf", k);
 			ok = ok && gs_variable_set_text(state, name, text);
@@ -1818,6 +1847,8 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 			ok = ok && gs_variable_set_number(state, name, instr->seconds > 0.0f);   /* sent: read */
 			snprintf(name, sizeof(name), "_ph%lda", k);
 			ok = ok && gs_variable_set_text(state, name, "");
+			snprintf(name, sizeof(name), "_ph%ldw", k);   /* "read VAR": set when opened */
+			ok = ok && gs_variable_set_text(state, name, instr->e != NULL ? instr->e : "");
 			if (!ok) {
 				runtime_error(event, instr->line, "too many variables");
 				return;

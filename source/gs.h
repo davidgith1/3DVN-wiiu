@@ -8,13 +8,14 @@
 
 #include <stddef.h>
 
-#define GS_MAX_VARS 1024   /* big VNDS conversions (Kanon) need several hundred */
+#define GS_MAX_VARS 2048   /* big VNDS conversions (Kanon) need several hundred; STEINS;GATE's
+                              phone (its inbox and reply mails) over a thousand */
 #define GS_MAX_CALLS 32
 #define GS_MAX_CHOICES 8
 #define GS_NAME_LEN 32
 #define GS_STR_LEN 256
 #define GS_TEXT_LEN 512
-#define GS_PHONE_MAX_MAILS 99
+#define GS_PHONE_MAX_MAILS 99   /* the inbox keeps the newest; older mails make room */
 
 typedef enum {
 	GS_EV_END,
@@ -95,6 +96,10 @@ void gs_state_init(const GsProgram *program, GsState *state);
 int gs_variable_truthy(const GsState *state, const char *name);
 /* Sets a number variable (creating it); returns 0 when the variable table is full. */
 int gs_variable_set_number(GsState *state, const char *name, long number);
+/* A new place in the phone's inbox for one more mail: its number k (1.._phn, _phn raised by
+   one); when the inbox is full the oldest mail goes and the others move down a place. 0 if
+   the variables ran out. The caller fills _ph<k>f/s/b/v/r/a/w. */
+int gs_phone_new_mail(GsState *state);
 /* Sets a text variable (creating it); returns 0 when the variable table is full. */
 int gs_variable_set_text(GsState *state, const char *name, const char *text);
 /* Number value of a variable (0 when unset; a text variable's value is 0). */

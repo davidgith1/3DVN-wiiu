@@ -467,7 +467,7 @@ blocks. Words are separated by spaces; text containing spaces goes in
                                    thumbnail folder is reported as an error.
 
 6.10d The phone (mails, calls, messages to the past)
-    phonemail FROM "Subject" "Body" [reply VAR] [sent]
+    phonemail FROM "Subject" "Body" [reply VAR] [read VAR] [sent]
   A mail arrives: a notice shows for a few seconds and the story goes on at once.
   FROM is a character ID (its display name is used) or a quoted name. Mark reply
   words in the body as [[word]]; with "reply VAR" the player may answer with one
@@ -476,6 +476,8 @@ blocks. Words are separated by spaces; text containing spaces goes in
   body may hold up to 255 characters and {variables}; "\n" breaks a line. A
   longer mail goes in a text file in the game folder, named as "file:PATH"
   (e.g. "file:mail/17.txt", up to 16 KB); up / down scroll a long mail.
+  "read VAR" sets VAR to 1 when the player opens the mail (set VAR to 0 first), so
+  the story can tell whether the player read it in time.
   "sent" files the mail as the player's own (FROM e.g. "To: Daru"): already read,
   with a "Mail sent" notice instead of "New mail". For a reply, the script may
   set VAR_Nf / VAR_Ns / VAR_Nb (to, subject, body) for reply word N: the phone
@@ -522,7 +524,7 @@ blocks. Words are separated by spaces; text containing spaces goes in
   mouse works on PC. Optional sounds in audio/: phone_mail (a mail arrives),
   phone_ring (loops while a call rings), phone_send (a reply or message sent).
   The inbox is kept in variables (_phn, _ph<k>...), so it is saved with the game;
-  up to 99 mails a game. A demo: python3 tools/make_phone_demo.py FOLDER.
+  the inbox keeps the newest 99 mails (an older one makes room). A demo: python3 tools/make_phone_demo.py FOLDER.
   A game's own phone picture (game.3vc): phone_img NAME (ui/NAME.png, with a
   bigger hd/ui/NAME.png on PC and Wii U) and phone_screen_x / _y / _w / _h, where
   its screen is in that picture (pixels of ui/NAME.png). The phone is scaled so

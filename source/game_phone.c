@@ -996,16 +996,18 @@ static void phone_input(u32 down, float dt)
 					snprintf(subject, sizeof(subject), "%s", gs_variable_text(&state, key) ? gs_variable_text(&state, key) : "");
 					snprintf(key, sizeof(key), "%s_%db", reply_var_copy, phone_word + 1);
 					snprintf(text, sizeof(text), "%s", gs_variable_text(&state, key) ? gs_variable_text(&state, key) : "");
-					long k = gs_variable_number(&state, "_phn") + 1;
-					if (k <= GS_PHONE_MAX_MAILS) {
+					int was_full = phone_mail_count() >= GS_PHONE_MAX_MAILS;
+					long k = gs_phone_new_mail(&state);
+					if (was_full && phone_reading > 1) --phone_reading;   /* every mail moved down one */
+					if (k > 0) {
 						char field[GS_NAME_LEN];
-						gs_variable_set_number(&state, "_phn", k);
 						snprintf(field, sizeof(field), "_ph%ldf", k); gs_variable_set_text(&state, field, from);
 						snprintf(field, sizeof(field), "_ph%lds", k); gs_variable_set_text(&state, field, subject);
 						snprintf(field, sizeof(field), "_ph%ldb", k); gs_variable_set_text(&state, field, text);
 						snprintf(field, sizeof(field), "_ph%ldv", k); gs_variable_set_text(&state, field, "");
 						snprintf(field, sizeof(field), "_ph%ldr", k); gs_variable_set_number(&state, field, 1);
 						snprintf(field, sizeof(field), "_ph%lda", k); gs_variable_set_text(&state, field, "");
+						snprintf(field, sizeof(field), "_ph%ldw", k); gs_variable_set_text(&state, field, "");
 					}
 				}
 			}
@@ -1051,6 +1053,12 @@ static void phone_input(u32 down, float dt)
 		char name[GS_NAME_LEN];
 		snprintf(name, sizeof(name), "_ph%dr", phone_reading);
 		gs_variable_set_number(&state, name, 1);
+		const char *read_var = phone_field(phone_reading, 'w');   /* "read VAR" */
+		if (read_var[0] != '\0') {
+			char var[GS_NAME_LEN];
+			snprintf(var, sizeof(var), "%s", read_var);
+			gs_variable_set_number(&state, var, 1);
+		}
 		phone_word = 0;
 		phone_mode = PHONE_READ;
 	}

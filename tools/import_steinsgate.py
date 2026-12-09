@@ -246,6 +246,21 @@ def expr_tokens(d, i):
     return out
 
 
+# The phone's five mail threads (MAIN00 at each chapter's start, ScrWork[6825 + k]): the first
+# mail of each, ("read", A, B): B if mail A was read, else none (Kurisu's chain goes on only when
+# her last mail was opened: the guide's True ending flags), ("unread", A, B): B if A was not read
+SLOTS = 5
+CHAPTER_SLOTS = {
+    1: [None, 388, 473, None, 576], 2: [None, 401, 483, 527, 583], 3: [None, 418, 504, 545, 592],
+    4: [297, 425, 518, 550, 614],
+    5: [("read", 334, 335), ("unread", 334, 443), 522, 573, 628],
+    7: [("read", 340, 341), ("unread", 334, 448), None, None, None],
+    8: [("read", 371, 377), ("unread", 334, 460), None, None, None],
+    9: [("read", 380, 381), ("unread", 334, 468), None, None, None],
+    10: [("read", 385, 386), None, None, None, None],
+}
+THREAD_ROOTS = {x if isinstance(x, int) else x[2] for slots in CHAPTER_SLOTS.values() for x in slots if x}
+THREAD_READ = {x[1] for slots in CHAPTER_SLOTS.values() for x in slots if isinstance(x, tuple)}
 # the story's date (ScrWork[1430] = month * 100 + day, as 728), shown on the phone's status
 # plate; the story is set in 2010
 DATE_WORK = 1430
@@ -731,30 +746,45 @@ class Converter:
         self.mail(-1)
         return self._mails[2]
 
-    def mail_checkpoint(self, mask):
-        """one step of each optional mail thread in `mask` (see THREAD_WORK)"""
-        records = self.mail_records()
-        if not hasattr(self, "threads"):
-            linked = {x for r in records for x in r[4:12] if x != 999}
-            self.roots = sorted((r[1], r[2], i) for i, r in enumerate(records)
-                                if r[0] == 2 and i not in linked)
-            self.threads = {}
+    def chapter_start(self, chapter):
+        """script lines for a chapter's start: its mail threads in the phone's five slots
+        (CHAPTER_SLOTS, MAIN00's ScrWork[6825-6829]), each thread from its first mail"""
+        self.slot_roots = {}
+        self.thread_mask = 0   # no slot picked yet (Kurisu's moves anyway)
         out = []
-        for bit in range(16):
-            if not mask & (1 << bit):
-                continue
-            if bit not in self.threads:
-                taken = set(self.threads.values())
-                due = [i for d, t, i in self.roots if i not in taken and d <= getattr(self, "date", 0)]
-                if not due:
-                    continue
-                self.threads[bit] = due[0]
-                self.prelude.append(f"set mt{due[0]} = 0")
-            out += self.thread_step(self.threads[bit])
+        for k, slot in enumerate(CHAPTER_SLOTS.get(chapter, [None] * SLOTS)):
+            choices = []   # (condition or None, root)
+            if isinstance(slot, int):
+                choices = [(None, slot)]
+            elif isinstance(slot, tuple) and slot[0] == "read":     # the last one read: go on
+                choices = [(f"mo{slot[1]} == 1", slot[2])]
+            elif isinstance(slot, tuple) and slot[0] == "unread":   # instead of Kurisu's
+                choices = [(f"mo{slot[1]} != 1", slot[2])]
+            out.append(f"set sl{k} = 999")
+            for cond, root in choices:
+                out += [f"set mt{root} = 0"]
+                out += [f"if {cond}", f"  set sl{k} = {root}", "end"] if cond else [f"set sl{k} = {root}"]
+            self.slot_roots[k] = [root for _, root in choices]
+        return out
+
+    def mail_checkpoint(self, slot):
+        """a checkpoint (InstPhoneSG 19): the next mail of the thread in slot `slot`
+        (ScrWork[1421], set by the scene) and of Kurisu's (slot 0, whose next mail comes at the
+        first checkpoint after the player replied; the game's MACROSYS2 321 picks it)"""
+        out = []
+        for k in sorted({0, slot} if isinstance(slot, int) and 0 <= slot < SLOTS else {0}):
+            for root in getattr(self, "slot_roots", {}).get(k, []):
+                step = self.thread_step(root)
+                if step:
+                    out += [f"if sl{k} == {root}"] + step + ["end"]
         return out
 
     def thread_step(self, root):
-        """the script for one step of the thread from `root`: the next mail after the reply given"""
+        """the script for one step of the thread from `root`: the next mail after the reply given.
+        A mail's links to Okabe's replies (box 3) go with its reply words, in order; a link to
+        another received mail (box 2) is a follow-up that comes at the next step, and when the
+        mail also has reply words, it comes instead of a reply not given (Kurisu's chain:
+        mail 334 and others go on to their follow-up when left unanswered)"""
         records = self.mail_records()
         var, out, seen, todo = f"mt{root}", [], set(), [root]
         while todo:   # every received mail of the thread, and where each reply leads
@@ -762,7 +792,9 @@ class Converter:
             if m in seen or m >= len(records):
                 continue
             seen.add(m)
-            replies = [x for x in records[m][4:12] if x != 999 and x < len(records)]
+            links = [x for x in records[m][4:12] if x != 999 and x < len(records)]
+            replies = [x for x in links if records[x][0] in (1, 3)]
+            direct = [x for x in links if records[x][0] in (0, 2)]
             words = [w.strip() for w in re.findall(r"\[\[(.+?)\]\]", self.mail_text(m)[2])]
             branches = []
             for word, reply in zip(words, replies):
@@ -770,7 +802,10 @@ class Converter:
                 branches.append((word, reply, follow[0] if follow else None))
                 if follow:
                     todo.append(follow[0])
-            if not branches:
+            direct = [x for x in direct if x not in THREAD_ROOTS]   # a later chapter's start
+            if direct:
+                todo.append(direct[0])
+            if not branches and not direct:
                 continue
             out.append(f"if {var} == {m}")
             for j, (word, reply, follow) in enumerate(branches):
@@ -779,7 +814,13 @@ class Converter:
                 if follow is not None:
                     out += self.mail(follow, again=True)
                 out.append(f"set {var} = {follow if follow is not None else 1}")
-            out.append("end")
+            if direct:
+                if branches:
+                    out.append("else")
+                out += self.mail(direct[0], again=True) + [f"set {var} = {direct[0]}"]
+            if branches or direct:
+                if branches:
+                    out.append("end")
             out.append("end")
         out += [f"if {var} == 0"] + self.mail(root, again=True) + [f"set {var} = {root}", "end"]
         return out
@@ -1630,7 +1671,7 @@ def write_game(conv, scripts, out, chapters=None):
     """the whole story: s/<scene>.3vs per scene, each ending in where MAIN00 goes on; main.3vs
     starts it. Branches are converted from the scene state before them (save_state)"""
     name_of = {eid: n[:-4] for eid, (n, _, _) in scripts.by_id.items()}
-    conv.read_mails |= FLOW_READ_MAILS
+    conv.read_mails |= FLOW_READ_MAILS | THREAD_READ
 
     def chapter(sid):
         return int(name_of[sid][2:4])
@@ -1640,7 +1681,8 @@ def write_game(conv, scripts, out, chapters=None):
     def walk(sid):
         while isinstance(sid, int) and sid not in bodies and (chapters is None or chapter(sid) <= chapters):
             print(f"converting {name_of[sid]}", file=sys.stderr)
-            bodies[sid] = conv.scene(name_of[sid])
+            start = conv.chapter_start(chapter(sid)) if name_of[sid].endswith("_01") else []
+            bodies[sid] = start + conv.scene(name_of[sid])
             order.append(sid)
             nexts = flow_next(sid)
             for _, target in nexts[:-1]:   # the other ways first, then back to this state
@@ -1670,7 +1712,9 @@ def write_game(conv, scripts, out, chapters=None):
                 tail += [f"if {cond}"] + ["  " + line for line in goto(target)] + ["end"]
         with open(os.path.join(out, "s", name_of[sid] + ".3vs"), "w", encoding="utf-8") as f:
             f.write("\n".join(head + bodies[sid] + tail + [""]))
-    start = ["set sg_next = 0", 'set mr304 = ""', 'set mr386 = ""', "set mo334 = 0"]
+    start = ["set sg_next = 0", 'set mr304 = ""', 'set mr386 = ""'] + \
+        [f"set mo{m} = 0" for m in sorted(FLOW_READ_MAILS | THREAD_READ)] + \
+        [f"set sl{k} = 999" for k in range(SLOTS)]
     with open(os.path.join(out, "main.3vs"), "w", encoding="utf-8") as f:
         f.write("\n".join(head + conv.prelude + start + [f"script s/{name_of[FIRST_SCENE]}", ""]))
     with open(os.path.join(out, "endings.txt"), "w", encoding="utf-8") as f:

@@ -249,6 +249,33 @@ static void stop_sfx(void)
 	next_sfx = 0;
 }
 
+/* Stops the sounds that are not loops (a line's voice, one-shot effects); looping ambience
+   (cicadas, rain: "sfx NAME loop") keeps playing until "sfx stop". */
+void audio_stop_sfx_oneshots(void)
+{
+	if (!ready) {
+		return;
+	}
+	AUDIO_LOCK();
+#ifdef VN_AUDIO_THREAD
+	int kept = 0;
+	for (int r = 0; r < request_count; ++r) {
+		if (requests[r].loop) requests[kept++] = requests[r];
+	}
+	request_count = kept;
+	if (loading && !loading_loop) {
+		++sfx_generation;   /* the voice being loaded is dropped when it arrives */
+		loading = 0;
+	}
+#endif
+	for (int index = 0; index < SFX_SLOTS; ++index) {
+		if (sfx[index].loop) continue;
+		ndspChnReset(SFX_FIRST + index);
+		sfx_release(&sfx[index]);
+	}
+	AUDIO_UNLOCK();
+}
+
 void audio_stop_sfx(void)
 {
 	if (!ready) {
@@ -285,6 +312,39 @@ static int sfx_playing(void)
 		}
 	}
 	return 0;
+}
+
+/* A voice's loudness every `step_ms` (0-255, the loudest step 255), for moving mouths.
+   Ogg Vorbis only; returns how many steps were measured (0: none). */
+int audio_envelope(const char *path, unsigned char *levels, int max, int step_ms)
+{
+	int error = 0;
+	stb_vorbis *vorbis = stb_vorbis_open_filename(path, &error, NULL);
+	if (vorbis == NULL) return 0;
+	stb_vorbis_info info = stb_vorbis_get_info(vorbis);
+	int step = (int)((long)info.sample_rate * step_ms / 1000);
+	if (step < 1) step = 1;
+	static short buffer[2 * 4096];
+	int count = 0, in_step = 0, peak = 0, loudest = 1;
+	int raw[1024];
+	if (max > 1024) max = 1024;
+	for (;;) {
+		int frames = stb_vorbis_get_samples_short_interleaved(vorbis, 2, buffer, 2 * 4096);
+		if (frames <= 0) break;
+		for (int i = 0; i < frames && count < max; ++i) {
+			int v = abs(buffer[2 * i]) + abs(buffer[2 * i + 1]);
+			if (v > peak) peak = v;
+			if (++in_step >= step) {
+				raw[count++] = peak;
+				if (peak > loudest) loudest = peak;
+				peak = in_step = 0;
+			}
+		}
+		if (count >= max) break;
+	}
+	stb_vorbis_close(vorbis);
+	for (int i = 0; i < count; ++i) levels[i] = (unsigned char)(raw[i] * 255 / loudest);
+	return count;
 }
 
 int audio_sfx_playing(void)

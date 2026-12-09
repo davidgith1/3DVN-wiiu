@@ -486,6 +486,16 @@ static void draw_top(C3D_RenderTarget *target)
 		draw_gallery();
 		return;
 	}
+	if (waiting == PLAY_PHONE) {
+		draw_scene();
+		/* the game's own phone leaves the line on screen under it (as the game does) */
+		if (phone_prev_wait == PLAY_TEXT && config.images[IMG_PHONE][0] && !phone_by_script
+			&& !ui_hidden && !bottom_text_active()) {
+			draw_textbox();
+		}
+		draw_phone();
+		return;
+	}
 	draw_scene();
 #ifdef __ANDROID__
 	draw_drawer();   /* sideways: the side panel, after a swipe in from the right edge */
@@ -518,6 +528,9 @@ static void draw_top(C3D_RenderTarget *target)
 		/* Only over an empty screen: games that show their own end card keep it clean. */
 		draw_line("THE END", 150, 100, 0.8f, C2D_Color32(255, 255, 255, 255), Z_TEXT, 0.0f);
 	}
+	draw_phone_shown();
+	draw_phone_status();
+	if (!ui_hidden) draw_mode_badges();   /* with the text box */
 	if (ff_blocked && panel == PANEL_NONE && waiting == PLAY_TEXT) {
 		draw_line(HINT("UNREAD - press A"), TOP_W - 128, 4, 0.45f, COLOR_ACCENT, Z_HEADER_TEXT, 0.0f);
 	} else if (fast_forward && panel == PANEL_NONE && waiting != PLAY_MENU && waiting != PLAY_END) {
@@ -629,6 +642,10 @@ static void draw_bottom(C3D_RenderTarget *target)
 		draw_line(video.skippable ? "A or touch: skip" : "Please wait", 14, 40, 0.45f, dim, Z_TEXT, 0.0f);
 		return;
 	}
+	if (waiting == PLAY_PHONE) {
+		draw_phone_lower();
+		return;
+	}
 	if (waiting == PLAY_GALLERY) {
 		draw_line("CG Gallery", 14, 6, 0.55f, theme_accent(), Z_TEXT, BOTTOM_W - 28);
 		draw_line(gallery_detail ? HINT("Left/Right browse  A grid") : HINT("D-pad choose  A preview"),
@@ -672,7 +689,7 @@ static void draw_bottom(C3D_RenderTarget *target)
 			const Button *b = &strip[index];
 			int action = strip_actions[index];
 			int icon = action == SKIP_ACTION ? ICON_SKIP : action == AUTO_BUTTON ? ICON_AUTO
-				: action == 1 ? LABEL_BACKLOG : action == 5 ? LABEL_GUIDE : ICON_MENU;
+				: action == 1 ? LABEL_BACKLOG : action == 5 ? LABEL_GUIDE : action == PHONE_ACTION ? ICON_PHONE : ICON_MENU;
 			const char *label = action == SKIP_ACTION ? "Skip" : b->label;
 			if (on) round_rect(b->x + 2.0f, b->y + 2.0f, b->w - 4.0f, b->h - 4.0f, (b->h - 4.0f) / 2.0f, LIB_ACCENT, Z_BOX);
 			u32 ink = on ? LIB_ON_ACCENT : LIB_TEXT;
@@ -897,6 +914,15 @@ int main(int argc, char **argv)
 		}
 #endif
 #if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__)
+		{   /* a phone upright: a tap on the scene while the phone is in use chooses what is under
+			   it (an icon, a mail, a reply word); elsewhere it does nothing (not A on the selection) */
+			float tx, ty;
+			if (vn_take_top_tap(&tx, &ty) && mode == MODE_PLAY && waiting == PLAY_PHONE && (down & KEY_A)) {
+				int hit = ui_target_under(tx, ty);
+				if (hit >= 0 && ui_targets[hit].cursor != NULL) *ui_targets[hit].cursor = ui_targets[hit].what;
+				else down &= ~(u32)KEY_A;
+			}
+		}
 #ifdef __ANDROID__
 		if (!drawer_open)   /* (the side panel reads its own taps) */
 #endif
@@ -1149,6 +1175,9 @@ int main(int argc, char **argv)
 			menu_on_main = 1;
 		}
 #endif
+		/* the phone in use is such a menu too: right click goes back, the wheel scrolls, a click
+		   opens a mail, picks a reply word or a menu icon */
+		if (mode == MODE_PLAY && waiting == PLAY_PHONE && panel == PANEL_NONE && !lower_screen_shown) menu_on_main = 1;
 		if (panel == PANEL_GUIDE && guide_on_main) lower_screen_shown = menu_on_main = 0;
 #ifdef __ANDROID__
 		if (drawer_open) {   /* the side panel: taps are the engine's (vn_mouse_top), Back closes it */
@@ -1196,6 +1225,10 @@ int main(int argc, char **argv)
 				|| !strcmp(scene.bg, "black") || !strcmp(scene.bg, "white"))) {
 				/* black / white screens keep the last crop, so the layout does not jump */
 				if (crop1 <= crop0) crop0 = top_clip0, crop1 = top_clip1;
+			}
+			if (vn_phone_portrait() && layout == 1 && mode == MODE_PLAY && waiting == PLAY_PHONE) {
+				/* the phone in use: only it, as large as the screen allows above the page's buttons */
+				phone_extent(&crop0, &crop1);
 			}
 			top_clip0 = crop0;
 			top_clip1 = crop1;

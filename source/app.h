@@ -136,7 +136,7 @@ typedef enum { TITLE_START, TITLE_LOAD, TITLE_OPTIONS, TITLE_EXTRAS, TITLE_ENDIN
 	TITLE_CONTINUE, TITLE_WAIT, TITLE_HERE, TITLE_SERVER, TITLE_KIRIKIRI, TITLE_KIRIKIRI_IMPORT,
 	TITLE_ONSCRIPTER, TITLE_ONSCRIPTER_IMPORT } TitleItem;
 typedef enum {
-	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY
+	PLAY_NONE, PLAY_TEXT, PLAY_MENU, PLAY_TIMER, PLAY_END, PLAY_VIDEO, PLAY_WAITBG, PLAY_GALLERY, PLAY_PHONE
 } Wait;
 /* A phone upright: the bottom buttons (Exit, Game list, Close, Back) lifted off the screen's
    bottom edge, nearer the thumb and the choices above them */
@@ -227,10 +227,11 @@ enum { EXIT_HBL, EXIT_WIIU_MENU };
 #define CC(c) ((Clay_Color){(float)(((c) >> 0) & 0xFF), (float)(((c) >> 8) & 0xFF), (float)(((c) >> 16) & 0xFF), (float)(((c) >> 24) & 0xFF)})
 #define AUTO_BUTTON 4        /* in strip_buttons */
 #define SKIP_ACTION 8   /* 5 is Guide: an index into the panels a strip button opens */
+#define PHONE_ACTION 9   /* Reader: the player looks at the phone (as D-pad right) */
 #define LIST_EXTRA_Y (lower_h() - 36.0f - TALL_LIFT)
 #define SLOT_VISIBLE slot_visible()
 
-enum { ICON_SKIP = -1, ICON_AUTO = -2, ICON_MENU = -3 };   /* icons besides the menu's items */
+enum { ICON_SKIP = -1, ICON_AUTO = -2, ICON_MENU = -3, ICON_PHONE = -4 };   /* icons besides the menu's items */
 enum { SYNC_ADDRESS, SYNC_WORKING, SYNC_REVIEW, SYNC_DONE };
 enum { SYNC_SAME, SYNC_LOCAL_NEWER, SYNC_REMOTE_NEWER, SYNC_LOCAL_ONLY, SYNC_REMOTE_ONLY };
 enum { WORK_NONE, WORK_SCAN, WORK_PULL, WORK_PUSH, WORK_NEWEST };
@@ -506,6 +507,30 @@ int phone_bar_active(void);
 extern int page_rebuild_pending;
 void draw_bottom_dialogue(void);
 void handle_play_input(u32 down, u32 held, float dt);
+void start_effect(const GsEvent *e);
+void draw_mode_badges(void);
+
+/* game_phone.c: a game's phone (phonemail / phonecall / dmail / phone), mouths, the date plate */
+extern char talking[16];
+extern unsigned char talk_levels[1024];
+extern int talk_level_count;
+extern u32 talk_started;
+extern int gloss_watch_ready;
+extern Wait phone_prev_wait;
+extern int phone_by_script;
+void glossary_watch(void);
+int phone_event(const GsEvent *e);
+const char *talking_frame(const char *asset);
+Picture *date_plate_picture(void);
+float phone_left_edge(void);
+void phone_extent(float *x0, float *x1);
+void draw_phone(void);
+void draw_phone_shown(void);
+void draw_phone_status(void);
+void draw_phone_lower(void);
+int phone_available(void);
+void player_open_phone(void);
+int phone_play_input(u32 *down, float dt);
 
 /* ui_library.c */
 void write_resume_thumb(void);

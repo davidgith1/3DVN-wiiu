@@ -630,10 +630,21 @@ int save_slot(int slot)
    removed elsewhere (the 3DS system font has no italics). */
 void apply_italics(char *text)
 {
-	if (strstr(text, "[i]") == NULL && strstr(text, "[/i]") == NULL) return;
+	if (strstr(text, "[i]") == NULL && strstr(text, "[/i]") == NULL
+		&& strstr(text, "[h]") == NULL && strstr(text, "[/h]") == NULL) return;
 	char *out = text;
 	for (const char *in = text; *in; ) {
-		if (!strncmp(in, "[i]", 3)) {
+		if (!strncmp(in, "[h]", 3)) {   /* highlighted words (game.3vc highlight) */
+#ifdef VN_HAS_HIGHLIGHT
+			*out++ = VN_HIGHLIGHT_ON;
+#endif
+			in += 3;
+		} else if (!strncmp(in, "[/h]", 4)) {
+#ifdef VN_HAS_HIGHLIGHT
+			*out++ = VN_HIGHLIGHT_OFF;
+#endif
+			in += 4;
+		} else if (!strncmp(in, "[i]", 3)) {
 #ifdef VN_HAS_ITALICS
 			*out++ = VN_ITALIC_ON;
 #endif
@@ -863,6 +874,7 @@ int load_slot(int slot)
 	state = data->state;
 	say_held = 0;
 	globals_apply();
+	gloss_watch_ready = 0;   /* what is visible now is not new */
 	scene = data->scene;
 	leaving_count = hidden_now_count = 0;
 	event = data->event;
@@ -1002,6 +1014,9 @@ static void load_game_extras(void)
 		free(text);
 	}
 	set_game_font(config.font);
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__)
+	vn_set_keyboard_mages(config.num[NUM_KEYBOARD_MAGES]);
+#endif
 	custom_textbox_available = config.images[IMG_TEXTBOX][0] != '\0'
 		&& get_picture("ui", config.images[IMG_TEXTBOX]) != NULL;
 	custom_nvl_available = config.images[IMG_NVL_TEXTBOX][0] != '\0'
@@ -1026,6 +1041,9 @@ static void load_game_extras(void)
 				used ? "; " : "");
 		}
 	}
+#ifdef VN_HAS_HIGHLIGHT
+	vn_set_highlight_color(config.has_highlight ? config.highlight : 0xFF7896);   /* [h] words */
+#endif
 	snprintf(path, sizeof(path), "%s/glossary.3vg", game_dir);
 	text = read_file(path, &size);
 	if (text != NULL) {
@@ -1239,6 +1257,7 @@ void begin_game(void)
 	say_held = 0;
 	gs_state_init(program, &state);
 	globals_apply();
+	gloss_watch_ready = 0;   /* what is visible now is not new */
 	memset(&backlog, 0, sizeof(backlog));
 	memset(log_layout, 0, sizeof(log_layout));
 	memset(log_voice, 0, sizeof(log_voice));

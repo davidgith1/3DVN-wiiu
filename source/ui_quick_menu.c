@@ -143,6 +143,9 @@ void draw_menu_icon(int item, float cx, float cy, u32 color, float z)
 	case ICON_AUTO:   /* a play triangle */
 		L(-5, -8, 7, 0); L(7, 0, -5, 8); L(-5, 8, -5, -8);
 		break;
+	case ICON_PHONE:   /* a flip phone: its screen */
+		L(-5, -9, 5, -9); L(5, -9, 5, 9); L(5, 9, -5, 9); L(-5, 9, -5, -9); L(-2, 6, 2, 6);
+		break;
 	case ICON_MENU:   /* three bars */
 		L(-8, -6, 8, -6); L(-8, 0, 8, 0); L(-8, 6, 8, 6);
 		break;

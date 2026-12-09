@@ -1,4 +1,5 @@
 /* SDL2 implementation of the 3DS API subset in sdl_compat.h. See that file for the model. */
+#include <time.h>
 #include "sdl_compat.h"
 
 #include <SDL.h>
@@ -337,10 +338,49 @@ static float snap_fit(float fit)
 	return k >= 1.0f ? k * art_density : fit;
 }
 
-/* Reader layout: the scene's scale for a phone this wide */
+/* Reader layout: the scene's scale for a phone this wide. Cropped to a narrow part (a game's
+   phone in use) it grows, but leaves the page below a quarter of the height for its buttons. */
 static float top_fit_for_width(int width)
 {
-	return snap_fit((float)width / top_shown_w());
+	float fit = (float)width / top_shown_w();
+	if (phone_portrait() && reader_layout == 1 && top_crop_x1 > top_crop_x0) {
+		Output *out = &outputs[targets[GFX_TOP].output];
+		int band_top, band_bottom;
+		usable_band(out, &band_top, &band_bottom);
+		float most = (float)(band_bottom - band_top) * 0.74f / (float)TOP_H;
+		if (most > 0.0f && fit > most) fit = most;
+	}
+	return snap_fit(fit);
+}
+
+/* A phone upright: where the last tap on the scene landed, in scene units (the crop allowed
+   for), for the engine to hit-test what is drawn there (the game's phone) */
+static float top_tap_x, top_tap_y;
+static int top_tap_pending;
+
+static void note_top_tap(int output, float x, float y)
+{
+	C3D_RenderTarget *t = &targets[GFX_TOP];
+	if (t->output != output || t->place.w <= 0 || t->place.h <= 0) return;
+	if (x < t->place.x || y < t->place.y || x >= t->place.x + t->place.w || y >= t->place.y + t->place.h) {
+		/* beside the scene (the bars round the enlarged phone): a tap on nothing */
+		top_tap_x = top_tap_y = -1.0f;
+		top_tap_pending = 1;
+		return;
+	}
+	float x0 = top_crop_x1 > top_crop_x0 ? top_crop_x0 : 0.0f;
+	top_tap_x = x0 + (x - (float)t->place.x) * top_shown_w() / (float)t->place.w;
+	top_tap_y = (y - (float)t->place.y) * (float)TOP_H / (float)t->place.h;
+	top_tap_pending = 1;
+}
+
+int vn_take_top_tap(float *x, float *y)
+{
+	if (!top_tap_pending) return 0;
+	top_tap_pending = 0;
+	*x = top_tap_x;
+	*y = top_tap_y;
+	return 1;
 }
 
 static void place_targets(void)
@@ -1232,6 +1272,21 @@ static int use_pgf(C2D_Font font, const char *text)
 }
 #endif
 
+/* Style markers in drawn text: italic on / off, highlight on / off. They take no space. */
+static int text_marker(char c)
+{
+#ifdef VN_HAS_HIGHLIGHT
+	if (c == VN_HIGHLIGHT_ON || c == VN_HIGHLIGHT_OFF) return 1;
+#endif
+	return c == VN_ITALIC_ON || c == VN_ITALIC_OFF;
+}
+
+static int has_text_markers(const char *str)
+{
+	for (; *str; ++str) if (text_marker(*str)) return 1;
+	return 0;
+}
+
 /* Width of a single line in logical units. Measured at 4x for sub-pixel accuracy. */
 static float measure_line(C2D_Font font, const char *line, size_t length, float scale)
 {
@@ -1251,7 +1306,7 @@ static float measure_line(C2D_Font font, const char *line, size_t length, float 
 	char *copy = length < sizeof(stack) ? stack : malloc(length + 1);
 	size_t kept = 0;
 	for (size_t i = 0; i < length; ++i) {   /* italic markers take no space */
-		if (line[i] != VN_ITALIC_ON && line[i] != VN_ITALIC_OFF) copy[kept++] = line[i];
+		if (!text_marker(line[i])) copy[kept++] = line[i];
 	}
 	copy[kept] = '\0';
 	int width = 0, height = 0;
@@ -1431,6 +1486,13 @@ typedef struct {
 static TextCache text_cache[TEXT_CACHE];
 static unsigned text_clock;
 
+/* The highlight colour (game.3vc highlight); runs between VN_HIGHLIGHT_ON / _OFF take it */
+static SDL_Color highlight_color = {255, 120, 150, 255};
+void vn_set_highlight_color(unsigned rgb)
+{
+	highlight_color = (SDL_Color){(Uint8)(rgb >> 16), (Uint8)(rgb >> 8), (Uint8)rgb, 255};
+}
+
 /* Width of text[0..length) with italic markers, as rendered. */
 static int styled_width(TTF_Font *ttf, const char *text, size_t length, int italic)
 {
@@ -1439,7 +1501,7 @@ static int styled_width(TTF_Font *ttf, const char *text, size_t length, int ital
 	size_t used = 0;
 	for (size_t i = 0; i <= length; ++i) {
 		char c = i < length ? text[i] : '\0';
-		if (c == '\0' || c == VN_ITALIC_ON || c == VN_ITALIC_OFF) {
+		if (c == '\0' || text_marker(c)) {
 			if (used) {
 				run[used] = '\0';
 				int w = 0, h = 0;
@@ -1516,17 +1578,18 @@ static SDL_Surface *render_styled(TTF_Font *ttf, const char *str, int wrap)
 	SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
 	SDL_FillRect(surface, NULL, SDL_MapRGBA(surface->format, 255, 255, 255, 0));
 	SDL_Color white = {255, 255, 255, 255};
+	int lit = 0;   /* in a highlighted run (it may go on across lines) */
 	for (int l = 0; l < count; ++l) {
 		int x = 0, style = italic_at[l];
 		char run[1024];
 		size_t used = 0;
 		for (size_t i = 0; i <= lengths[l]; ++i) {
 			char c = i < lengths[l] ? starts[l][i] : '\0';
-			if (c == '\0' || c == VN_ITALIC_ON || c == VN_ITALIC_OFF) {
+			if (c == '\0' || text_marker(c)) {
 				if (used) {
 					run[used] = '\0';
 					TTF_SetFontStyle(ttf, style ? TTF_STYLE_ITALIC : TTF_STYLE_NORMAL);
-					SDL_Surface *part = TTF_RenderUTF8_Blended(ttf, run, white);
+					SDL_Surface *part = TTF_RenderUTF8_Blended(ttf, run, lit ? highlight_color : white);
 					if (part != NULL) {
 						SDL_SetSurfaceBlendMode(part, SDL_BLENDMODE_BLEND);
 						SDL_Rect at = {x, l * skip, part->w, part->h};
@@ -1541,6 +1604,10 @@ static SDL_Surface *render_styled(TTF_Font *ttf, const char *str, int wrap)
 				}
 				if (c == VN_ITALIC_ON) style = 1;
 				if (c == VN_ITALIC_OFF) style = 0;
+#ifdef VN_HAS_HIGHLIGHT
+				if (c == VN_HIGHLIGHT_ON) lit = 1;
+				if (c == VN_HIGHLIGHT_OFF) lit = 0;
+#endif
 			} else if (used < sizeof(run) - 1) {
 				run[used++] = c;
 			}
@@ -1574,7 +1641,7 @@ static TextCache *render_text(int output, C2D_Font font, const char *str, int pi
 	TTF_Font *ttf = surface == NULL ? font_at(font, pixels) : NULL;
 	if (surface == NULL && ttf == NULL) return NULL;
 	SDL_Color white = {255, 255, 255, 255};
-	if (surface == NULL) surface = strchr(str, VN_ITALIC_ON) != NULL || strchr(str, VN_ITALIC_OFF) != NULL
+	if (surface == NULL) surface = has_text_markers(str)
 		? render_styled(ttf, str, wrap)
 		: wrap > 0 ? TTF_RenderUTF8_Blended_Wrapped(ttf, str, white, (Uint32)wrap)
 		: TTF_RenderUTF8_Blended(ttf, str, white);
@@ -2406,6 +2473,28 @@ void vn_wiiu_exit_to_menu(void)
 }
 #endif
 
+/* Keyboard layouts and function keys (PC) */
+static int keyboard_mages;   /* the MAGES. games' layout (game.3vc keyboard_mages 1) */
+static int fkey_pending;     /* F1, F4, F5, F6, F9, F10, F12 pressed, for main.c */
+static char shot_request[48];
+
+void vn_set_keyboard_mages(int on) { keyboard_mages = on; }
+
+int vn_take_fkey(void)
+{
+	int key = fkey_pending;
+	fkey_pending = 0;
+	return key;
+}
+
+/* F12: a screenshot of the window into <root>/shots (or VN_SHOTS) on the next frame */
+void vn_screenshot(void)
+{
+	time_t now = time(NULL);
+	strftime(shot_request, sizeof(shot_request), "shot-%Y%m%d-%H%M%S", localtime(&now));
+	pending_shot = shot_request;
+}
+
 int vn_desktop_mode(void)
 {
 	return desktop;
@@ -2658,6 +2747,14 @@ bool aptMainLoop(void)
 	}
 #endif
 	while (SDL_PollEvent(&e)) {
+		if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+			static const SDL_Keycode fkeys[] = {SDLK_F1, SDLK_F4, SDLK_F5, SDLK_F6, SDLK_F9, SDLK_F10, SDLK_F12};
+			static const int numbers[] = {1, 4, 5, 6, 9, 10, 12};
+			for (size_t f = 0; f < sizeof(fkeys) / sizeof(fkeys[0]); ++f) {
+				if (e.key.keysym.sym == fkeys[f]) fkey_pending = numbers[f];
+			}
+			if (keyboard_mages && e.key.keysym.sym == SDLK_e) fkey_pending = 100;   /* skip mode */
+		}
 		if (e.type == SDL_QUIT) running = 0;
 		if (e.type == SDL_KEYDOWN && !e.key.repeat) key_taps |= key_of_scancode(e.key.keysym.scancode);
 		if (e.type == SDL_KEYDOWN || e.type == SDL_FINGERDOWN || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEWHEEL
@@ -2680,7 +2777,10 @@ bool aptMainLoop(void)
 		if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
 			touch_held = to_bottom(output_of_window(e.button.windowID), (float)e.button.x, (float)e.button.y, &touch_pos);
 			touch_pressed_now = touch_held;
-			if (!touch_held && phone_portrait()) mouse_keys |= KEY_A;   /* a tap on the scene = next line */
+			if (!touch_held && phone_portrait()) {   /* a tap on the scene = next line (A) */
+				mouse_keys |= KEY_A;
+				note_top_tap(output_of_window(e.button.windowID), (float)e.button.x, (float)e.button.y);
+			}
 		} else if (e.type == SDL_MOUSEMOTION && touch_held) {
 			to_bottom(output_of_window(e.motion.windowID), (float)e.motion.x, (float)e.motion.y, &touch_pos);
 		} else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
@@ -2735,8 +2835,16 @@ static u32 read_keys(void)
 	   Esc = START, Shift = SELECT, arrows = D-pad. */
 	/* SELECT, MENU, AUDIOPLAY, AUDIOFASTFORWARD, AUDIOREWIND: an Android TV remote (Shield)
 	   or a media keyboard: its centre button, Menu, play/pause (auto), fast-forward, rewind */
-	if (k[SDL_SCANCODE_Z] || k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_SPACE] || k[SDL_SCANCODE_SELECT]
-		|| k[SDL_SCANCODE_KP_ENTER]) keys |= KEY_A;
+	if ((k[SDL_SCANCODE_Z] && !keyboard_mages) || k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_SPACE]
+		|| k[SDL_SCANCODE_SELECT] || k[SDL_SCANCODE_KP_ENTER]) keys |= KEY_A;
+	/* every game: Ctrl held = skip, Insert / F2 = backlog, Delete / F3 = auto (as in the MAGES.
+	   games; these keys were free) */
+	if (k[SDL_SCANCODE_LCTRL] || k[SDL_SCANCODE_RCTRL]) keys |= KEY_R;
+	if (k[SDL_SCANCODE_INSERT] || k[SDL_SCANCODE_F2]) keys |= KEY_L;
+	if (k[SDL_SCANCODE_DELETE] || k[SDL_SCANCODE_F3]) keys |= KEY_Y;
+	/* keyboard_mages (STEINS;GATE's own keys): Tab = the menu, Shift = hide the text, Z / C =
+	   the phone; elsewhere Tab skips, Shift quits, Z advances */
+	if (keyboard_mages && (k[SDL_SCANCODE_Z] || k[SDL_SCANCODE_C])) keys |= KEY_DRIGHT;
 	if (k[SDL_SCANCODE_MENU] || k[SDL_SCANCODE_APPLICATION]) keys |= KEY_X;
 	if (k[SDL_SCANCODE_AUDIOPLAY]) keys |= KEY_Y;
 	if (k[SDL_SCANCODE_AUDIOFASTFORWARD]) keys |= KEY_R;
@@ -2745,7 +2853,8 @@ static u32 read_keys(void)
 	if (k[SDL_SCANCODE_S]) keys |= KEY_X;
 	if (k[SDL_SCANCODE_A]) keys |= KEY_Y;
 	if (k[SDL_SCANCODE_Q]) keys |= KEY_L;
-	if (k[SDL_SCANCODE_W] || k[SDL_SCANCODE_TAB]) keys |= KEY_R;
+	if (k[SDL_SCANCODE_W] || (k[SDL_SCANCODE_TAB] && !keyboard_mages)) keys |= KEY_R;
+	if (k[SDL_SCANCODE_TAB] && keyboard_mages) keys |= KEY_X;
 	/* Esc: START (exit) in the two-screen layout; in desktop mode menu / back instead, and the
 	   window's close button (or the game list's Exit) quits */
 	{   /* Esc: the menu (desktop, nothing open), back (a panel open), or START. Decided when it
@@ -2756,11 +2865,11 @@ static u32 read_keys(void)
 		else if (esc_means == 0) esc_means = desktop ? (overlay_visible ? KEY_B : KEY_X) : KEY_START;
 		keys |= esc_means;
 	}
-	if (k[SDL_SCANCODE_LSHIFT] || k[SDL_SCANCODE_RSHIFT]) keys |= KEY_SELECT;
+	if (k[SDL_SCANCODE_LSHIFT] || k[SDL_SCANCODE_RSHIFT]) keys |= keyboard_mages ? KEY_B : KEY_SELECT;
 	if (k[SDL_SCANCODE_UP]) keys |= KEY_DUP;
 	if (k[SDL_SCANCODE_DOWN]) keys |= KEY_DDOWN;
 	if (k[SDL_SCANCODE_LEFT]) keys |= KEY_DLEFT;
-	if (k[SDL_SCANCODE_RIGHT]) keys |= KEY_DRIGHT;
+	if (k[SDL_SCANCODE_RIGHT] || k[SDL_SCANCODE_P]) keys |= KEY_DRIGHT;   /* P: the phone */
 	/* Controllers. On Wii U, SDL reports the GamePad buttons by their printed labels
 	   (A = A). Elsewhere SDL names buttons by position (A = bottom, Xbox style). Android
 	   (phones, Android TV: the Shield controller and other Xbox-style pads) keeps the

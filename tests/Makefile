@@ -20,6 +20,7 @@ TOOLS := test_kirikiri_bridge test_kirikiri_share test_onscripter_bridge test_wa
 SOURCES_test_kirikiri_save := kirikiri_save.c xp3.c
 SOURCES_test_xp3 := xp3.c kirikiri_save.c
 SOURCES_test_wrap := wrap.c unibreak_impl.c
+SOURCES_test_phone := gs.c
 
 TESTS := $(filter-out $(TOOLS),$(basename $(notdir $(wildcard test_*.c))))
 sources = $(addprefix $(ROOT)/source/,$(or $(SOURCES_$(1)),$(notdir $(wildcard $(ROOT)/source/$(1:test_%=%).c))))

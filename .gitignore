@@ -20,6 +20,7 @@
 !/tests/test_inspect_mahoyo_chart.py
 !/tests/test_inspect_mahoyo_opening_timeline.py
 !/tests/check_scripts.c
+!/tests/test_phone.c
 !/tests/test_display_options.c
 !/tests/test_wav_adpcm.c
 !/tests/walk_story.c

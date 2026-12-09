@@ -5,9 +5,9 @@
 
 /* Per-game menu appearance (game.3vc) and glossary (glossary.3vg) parsing. */
 
-#define CFG_MAX_TERMS 64
+#define CFG_MAX_TERMS 256   /* STEINS;GATE: 189 TIPS */
 #define CFG_TERM_LEN 48
-#define CFG_TEXT_LEN 500
+#define CFG_TEXT_LEN 1600   /* its longest TIPS text: ~1480 */
 #define CFG_LABEL_LEN 32
 #define CFG_PATH_LEN 128
 
@@ -28,7 +28,9 @@ typedef struct {
 
 enum {
 	IMG_MENU_BG, IMG_BACKLOG_BG, IMG_BOTTOM_BG, IMG_TEXTBOX, IMG_NAMEBOX,
-	IMG_CHOICE, IMG_CHOICE_SEL, IMG_ITEM, IMG_ITEM_SEL, IMG_NVL_TEXTBOX, IMG_ADVANCE, IMG_COUNT
+	IMG_CHOICE, IMG_CHOICE_SEL, IMG_ITEM, IMG_ITEM_SEL, IMG_NVL_TEXTBOX, IMG_ADVANCE, IMG_PHONE,
+	IMG_PHONE_BAR, IMG_PHONE_BG, IMG_PHONE_TITLE, IMG_PHONE_PAPER, IMG_NAMEBOX_RIGHT,
+	IMG_AUTO_BADGE, IMG_SKIP_BADGE, IMG_PHONE_MENU, IMG_PHONE_MAIL_ICON, IMG_COUNT
 };
 
 enum {
@@ -39,12 +41,15 @@ enum {
 	NUM_NVL_DIM, NUM_NVL_BORDER, NUM_NVL_MARGIN_X, NUM_NVL_MARGIN_Y,
 	NUM_ADVANCE_FRAMES, NUM_ADVANCE_FRAME_MS, NUM_ADVANCE_SCALE,
 	NUM_NVL_ACCUMULATE, NUM_FACE_BOX, NUM_NVL_NAMES, NUM_TEXT_SHADOW,
+	NUM_PHONE_SCREEN_X, NUM_PHONE_SCREEN_Y, NUM_PHONE_SCREEN_W, NUM_PHONE_SCREEN_H,
+	NUM_NAME_CENTER, NUM_PHONE_X, NUM_PHONE_Y, NUM_PHONE_SIZE,
+	NUM_KEYBOARD_MAGES, NUM_PHONE_DATE_X, NUM_PHONE_DATE_Y, NUM_BADGES_X, NUM_BADGES_Y, NUM_ADVANCE_Y,
 	NUM_COUNT
 };
 
 typedef struct {
-	int has_accent, has_panel, has_text, has_bg;
-	unsigned accent, panel, text, bg;  /* 0xRRGGBB */
+	int has_accent, has_panel, has_text, has_bg, has_highlight;
+	unsigned accent, panel, text, bg, highlight;  /* 0xRRGGBB; highlight: [h] words */
 	char images[IMG_COUNT][CFG_PATH_LEN];
 	int num[NUM_COUNT];
 	char font[CFG_PATH_LEN];

@@ -224,6 +224,8 @@ blocks. Words are separated by spaces; text containing spaces goes in
     \n       a line break
     \{       a literal { (so it is not treated as a variable)
     [i]...[/i]  italics (PC and Wii U; the 3DS shows the text upright)
+    [h]...[/h]  highlighted words, in game.3vc's highlight colour (PC, Android, Wii U;
+                plain on the 3DS and PSP)
   Text types out gradually; A completes it, A again continues.
   An accumulating NVL game retains dialogue until a separate `page` command.
   `page` clears the accumulated text without an extra button press. Include
@@ -275,6 +277,10 @@ blocks. Words are separated by spaces; text containing spaces goes in
   bottom (c or no angle returns to normal) over SECONDS (default 0.5).
   small is a gentler version. It stays in effect until the next camera
   command, is not saved, and does not affect the text box.
+    camera view X Y W H [SECONDS]
+  Zooms so that the rectangle X, Y, W, H of the scene (its units: 400x240,
+  centred on 200,120) fills the screen: background and sprites together, as
+  a game's close-up of the whole picture. "camera c" returns to normal.
 
     hop ID
   Makes the sprite shown as ID bounce briefly. Does nothing if absent.
@@ -306,6 +312,11 @@ blocks. Words are separated by spaces; text containing spaces goes in
     show mira at 120 20
     show mira mira_smile at right
     hide mira fade 0.5
+  Talking mouths: when sprites/IMG_m1 and IMG_m2 exist next to sprites/IMG,
+  the sprite's mouth moves (IMG, _m1, _m2, _m1 ...) while a voice plays whose
+  file name starts the same way up to the first "_" (voice v/may_0001 and
+  sprite may_ama: "may"). The mouth opens as far as the voice is loud (Ogg
+  voices; others move it on a timer).
   Special position "face" (show face portrait at face) draws the sprite as a
   speaker portrait just above the top-left corner of the ADV text box, fixed
   on screen (not moved by camera or shake) and hidden in NVL mode.
@@ -435,7 +446,8 @@ blocks. Words are separated by spaces; text containing spaces goes in
                                    sounds come and go, and does not count as a voice
                                    still playing for auto mode.
     sfx stop                       Silences all playing sound effects, loops included
-                                   (music keeps playing).
+                                   (music keeps playing). Advancing to the next line stops
+                                   voices and other sounds but not loops.
 
 6.10b Video command
     video NAME [noskip]            Play video/NAME.3vv full screen on the top
@@ -453,6 +465,86 @@ blocks. Words are separated by spaces; text containing spaces goes in
                                    L/R changes gallery pages. The viewer loads only the visible thumbnails
                                    and current full-size CG, keeping texture use bounded. An empty or missing
                                    thumbnail folder is reported as an error.
+
+6.10d The phone (mails, calls, messages to the past)
+    phonemail FROM "Subject" "Body" [reply VAR] [sent]
+  A mail arrives: a notice shows for a few seconds and the story goes on at once.
+  FROM is a character ID (its display name is used) or a quoted name. Mark reply
+  words in the body as [[word]]; with "reply VAR" the player may answer with one
+  of them, which sets VAR to that word (text). VAR stays as it was until the
+  player replies, so set it first ("set food = \"\"") and test it later. The
+  body may hold up to 255 characters and {variables}; "\n" breaks a line. A
+  longer mail goes in a text file in the game folder, named as "file:PATH"
+  (e.g. "file:mail/17.txt", up to 16 KB); up / down scroll a long mail.
+  "sent" files the mail as the player's own (FROM e.g. "To: Daru"): already read,
+  with a "Mail sent" notice instead of "New mail". For a reply, the script may
+  set VAR_Nf / VAR_Ns / VAR_Nb (to, subject, body) for reply word N: the phone
+  files that mail as sent the moment the player replies with word N. A game with its own phone
+  (phone_img) shows no "Mail N" badge; the notice tells of new mail. Such a phone
+  stands behind the text box, which stays on screen while it is open, and the
+  scene is not dimmed. phone_menu_img (4 x 2 icons: mail, contacts, web,
+  settings; the lower row lit for the cursor) gives it a menu the player sees
+  first (mail opens the inbox, B goes back); phone_mail_icon_img shows in its
+  status bar while mail is unread, and "phone date IMG" uses ui/IMGm then.
+    phonecall FROM VAR [ring SECONDS]
+  The phone rings and the story waits: A answers (VAR = 1), B ignores (VAR = 0).
+  With ring, the call ends unanswered after SECONDS.
+    dmail VAR "message" "message" ...
+  The player picks one of up to 8 messages to send to the past, or none: VAR =
+  1 for the first message, 2 for the second ..., 0 for none. Sending flashes the
+  screen white.
+    phone
+  Opens the phone and waits until the player closes it (B).
+    phone up / phone down
+  Shows the phone without input (its screen dark, e.g. during a call in the
+  story) or puts it away; the story goes on at once. The phone slides up and
+  down; a save remembers whether it is up. While it is up at the side, the
+  lines wrap before it.
+    phone screen KIND ["A" ["B" ["C"]]]
+  What the shown phone's screen has (with "phone up"; the player's own use of
+  the phone is not changed): dark (the default), receiving, calling "NAME"
+  "NUMBER", gotmail, mail "WHEN" (the newest mail), attach "WHEN" (its
+  attachment), video (static), address "NAME|NAME|..." "SELECTED" "POPUP"
+  (Call / Mail), outgoing (the newest mail, as written), sent.
+  page TEXT (or "file:PATH" in the game folder): a page read on the phone,
+  held up close over a white haze and scrolled slowly (e.g. a web page).
+    phone date IMG
+  The phone's status plate (e.g. the date): ui/IMG, shown in the top-left
+  corner while the player has the phone open (game.3vc phone_date_x /
+  phone_date_y place it). A phone shown by "phone up" stands behind the text box.
+    phone plate on|off
+  Shows the status plate on every screen (on), not only with the phone (off,
+  the default), as STEINS;GATE shows its date. Saved with the game.
+  The player can open the phone any time a line or a choice is shown: D-pad
+  right (P or the right arrow on a PC keyboard). A badge in the top-left corner
+  counts unread mails. In the inbox: up/down choose, A reads, B closes; reading
+  a mail with reply words: left/right choose a word, A replies, B goes back. The
+  mouse works on PC. Optional sounds in audio/: phone_mail (a mail arrives),
+  phone_ring (loops while a call rings), phone_send (a reply or message sent).
+  The inbox is kept in variables (_phn, _ph<k>...), so it is saved with the game;
+  up to 99 mails a game. A demo: python3 tools/make_phone_demo.py FOLDER.
+  A game's own phone picture (game.3vc): phone_img NAME (ui/NAME.png, with a
+  bigger hd/ui/NAME.png on PC and Wii U) and phone_screen_x / _y / _w / _h, where
+  its screen is in that picture (pixels of ui/NAME.png). The phone is scaled so
+  its screen is 200 high, near the top; the rest of it may go off the bottom.
+  Its screen's own graphics, all optional: phone_bar_img (a status bar across the
+  top), phone_bg_img (the wallpaper), phone_title_img (the inbox's title strip)
+  and phone_paper_img (a light sheet a mail is read on, in dark ink).
+  Without phone_img a plain phone is drawn. Right (P) again, B, Start or Esc puts
+  the phone away. Where it is: phone_x (its screen's centre on the 400-wide
+  scene; 0 = the middle), phone_y (the screen's top) and phone_size (the
+  screen's height, 80-220; default 200).
+
+  auto_badge_img / skip_badge_img: pictures of two rows (off above, on below)
+  shown side by side at badges_x / badges_y while reading.
+
+  PC keys (every game): Ctrl held skips, Insert or F2 opens the backlog, Delete
+  or F3 switches auto on and off, F1 the guide, F4 the glossary (TIPS), F5
+  load, F6 save, F9 options, F10 back to the title (asked first), F11 full
+  screen, F12 a screenshot (into shots/). game.3vc keyboard_mages 1 uses the
+  MAGES. games' own keys too: Tab opens the menu, Shift hides the text, Z or C
+  the phone, E switches skip on and off (Z, Tab and Shift then no longer
+  advance, skip or quit).
 
 6.11 Complete example
     character mira "Mira" #e87890
@@ -582,6 +674,7 @@ General
                             (up to 31 characters each)
     default_display adv|nvl  Initial display style when no preference is saved
     accent      #RRGGBB     Highlights, titles, default speaker-name color
+    highlight   #RRGGBB     Words marked [h]...[/h] in the text (default #FF7896)
     panel       #RRGGBB     Box / button color when no image is given
     text        #RRGGBB     Text color
     bottom_color #RRGGBB    Background color of the bottom screen
@@ -620,6 +713,9 @@ Dialogue box (pixels on the 400x240 top screen; defaults in brackets)
     text_y [26]            ... from its top when someone is speaking
     narration_y [10]       ... from its top for narration (no speaker)
     text_size [50]         Dialogue size in percent
+    name_center [0]        1: the name is centred in the box (name_x moves it from the
+                           middle); with namebox_right_img the plate's left half
+                           (namebox_img) and right half are drawn either side of it
     name_x [10] name_y [5] Speaker name position, relative to the box; may be
                            negative (to put the name above the box)
     name_size [55]         Name size in percent
@@ -714,8 +810,8 @@ themes modest. See games/demo/game.3vc and games/demo/ui/.
 If glossary.3vg contains at least one term, a Glossary entry appears in the
 menu. Format: a line "term NAME" starts an entry; following lines (until the
 next term) are its description. Blank lines and line breaks are kept; lines
-starting with # are comments. Descriptions are limited to 500 characters
-(scrollable in the detail view); up to 64 terms.
+starting with # are comments. Descriptions are limited to 1600 characters
+(scrollable in the detail view); up to 256 terms.
 
 Terms are visible by default. To hide a term until a story variable is true,
 add an @unlock directive within that entry:
@@ -768,7 +864,7 @@ You can check a script on a PC without the 3DS (see Testing).
     Cached textures ..................... 32
     Video size .......................... 512x256; 256 KB per frame; 100000 frames
     Save slots per game ................. 15
-    Glossary terms ...................... 64 (500 characters each)
+    Glossary terms ...................... 256 (1600 characters each)
     Backlog entries kept ................ 40 (each up to 12 wrapped lines)
     Words on one script line ............ 16
     Script line length .................. 1023 bytes

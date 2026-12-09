@@ -14,6 +14,7 @@
 #define GS_NAME_LEN 32
 #define GS_STR_LEN 256
 #define GS_TEXT_LEN 512
+#define GS_PHONE_MAX_MAILS 99
 
 typedef enum {
 	GS_EV_END,
@@ -32,7 +33,13 @@ typedef enum {
 	GS_EV_PAGE, /* clear the accumulated NVL page without waiting */
 	GS_EV_EFFECT, /* asset = "shake" or "flash"; seconds = duration; pos = "white"/"black" for flash; choice_count unused; text = amplitude in pixels */
 	GS_EV_SCRIPT, /* asset = script file to switch to; the VM is already reset to its start */
-	GS_EV_GALLERY /* open gallery viewer; B returns to script */
+	GS_EV_GALLERY, /* open gallery viewer; B returns to script */
+	GS_EV_PHONE /* the phone: asset = "mail" (a mail arrived, already in the inbox; name = sender,
+	               text = subject; does not wait), "call" (an incoming call: name = caller, text =
+	               the variable to set, seconds = ring time, 0 = until answered), "dmail" (send a
+	               D-mail: text = the variable to set, choices = the messages), "open" (the
+	               player looks at the phone until they close it), "up" / "down" (shown
+	               without input / put away; does not wait) */
 } GsEventType;
 
 typedef struct {
@@ -88,6 +95,10 @@ void gs_state_init(const GsProgram *program, GsState *state);
 int gs_variable_truthy(const GsState *state, const char *name);
 /* Sets a number variable (creating it); returns 0 when the variable table is full. */
 int gs_variable_set_number(GsState *state, const char *name, long number);
+/* Sets a text variable (creating it); returns 0 when the variable table is full. */
+int gs_variable_set_text(GsState *state, const char *name, const char *text);
+/* Number value of a variable (0 when unset; a text variable's value is 0). */
+long gs_variable_number(const GsState *state, const char *name);
 /* Text of a string variable, or NULL when it is unset or numeric. */
 const char *gs_variable_text(const GsState *state, const char *name);
 

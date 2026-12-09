@@ -40,6 +40,11 @@ typedef void (*ThreadFunc)(void *);
 int vn_psp_ask(const char *message);
 #endif
 int vn_desktop_mode(void);
+/* PC keyboard: the MAGES. games' layout on (1) or off; a function key pressed since the last
+   call (1, 4, 5, 6, 9, 10, 12; 0 = none); a screenshot of the window on the next frame. */
+void vn_set_keyboard_mages(int on);
+int vn_take_fkey(void);
+void vn_screenshot(void);
 /* PC: hide the windows (1) while another program runs, or show and raise them again (0). */
 void vn_hide_windows(int hidden);
 /* Desktop mode: whether the lower screen shows as an overlay (1); 2 = no overlay, but a
@@ -59,6 +64,9 @@ int vn_phone_portrait(void);
 int vn_take_edge_swipe(void);
 void vn_set_reader_layout(int on);
 void vn_set_top_crop(float x0, float x1);   /* Reader: show only this much of the scene's width */
+/* A phone upright: 1 once after a tap on the scene, with where it landed (scene units; the
+   tap is also A). The engine hit-tests the game's phone with it. */
+int vn_take_top_tap(float *x, float *y);
 int vn_bottom_height(void);
 /* Picture scaling (PC, Android): 0 smooth, 1 sharp pixels (whole-number enlargement with
    sharp pixels, then a small smooth step), 2 pixel perfect (the scene at the largest whole
@@ -108,6 +116,14 @@ int vn_battery_percent(void);
 #define VN_ITALIC_ON '\x0e'
 #define VN_ITALIC_OFF '\x0f'
 #define VN_HAS_ITALICS 1
+/* Highlighted words ([h] / [/h]: e.g. STEINS;GATE's TIPS terms), drawn in the game's highlight
+   colour (game.3vc highlight #RRGGBB); not on the PSP's own font renderer */
+#ifndef __PSP__
+#define VN_HIGHLIGHT_ON '\x11'
+#define VN_HIGHLIGHT_OFF '\x12'
+#define VN_HAS_HIGHLIGHT 1
+void vn_set_highlight_color(unsigned rgb);
+#endif
 
 #ifdef __WIIU__
 /* Where the app can exit to on Wii U. vn_wiiu_exit_to_hbl returns 1 when the Homebrew

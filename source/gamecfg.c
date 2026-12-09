@@ -15,7 +15,9 @@ static const char *const label_keys[LABEL_COUNT] = {
 
 static const char *const image_keys[IMG_COUNT] = {
 	"menu_bg", "backlog_bg", "bottom_bg", "textbox_img", "namebox_img",
-	"choice_img", "choice_sel_img", "item_img", "item_sel_img", "nvl_textbox_img", "advance_img"
+	"choice_img", "choice_sel_img", "item_img", "item_sel_img", "nvl_textbox_img", "advance_img",
+	"phone_img", "phone_bar_img", "phone_bg_img", "phone_title_img", "phone_paper_img",
+	"namebox_right_img", "auto_badge_img", "skip_badge_img", "phone_menu_img", "phone_mail_icon_img"
 };
 
 typedef struct {
@@ -39,6 +41,18 @@ static const NumberKey number_keys[NUM_COUNT] = {
 	{"face_box", 0, 0, 1},
 	{"nvl_names", 1, 0, 1},
 	{"text_shadow", 0, 0, 1},
+	/* the phone's picture (phone_img): where its screen is, in that picture's pixels */
+	{"phone_screen_x", 0, 0, 1024}, {"phone_screen_y", 0, 0, 1024},
+	{"phone_screen_w", 0, 0, 1024}, {"phone_screen_h", 0, 0, 1024},
+	{"name_center", 0, 0, 1},
+	/* where the phone is: its screen's centre x (0: the middle), its top and its height */
+	{"phone_x", 0, 0, 400}, {"phone_y", 22, 0, 200}, {"phone_size", 200, 80, 220},
+	{"keyboard_mages", 0, 0, 1},   /* PC: STEINS;GATE's own keys (Tab menu, Shift hide, Z/C phone) */
+	/* the phone's status plate ("phone date IMG"): its top-left corner on the 400-wide scene */
+	{"phone_date_x", 8, -20, 400}, {"phone_date_y", 8, 0, 240},
+	/* auto_badge_img / skip_badge_img (two rows: off, on): side by side from here, while reading */
+	{"badges_x", 2, -40, 400}, {"badges_y", 228, 0, 240},
+	{"advance_y", 0, -20, 20},   /* the wait icon this much lower than its line's top */
 };
 
 void config_defaults(GameConfig *config)
@@ -128,6 +142,9 @@ void config_parse(const char *source, GameConfig *config)
 		if (strcmp(key, "accent") == 0 && parse_color(value, &rgb)) {
 			config->accent = rgb;
 			config->has_accent = 1;
+		} else if (strcmp(key, "highlight") == 0 && parse_color(value, &rgb)) {
+			config->highlight = rgb;
+			config->has_highlight = 1;
 		} else if (strcmp(key, "panel") == 0 && parse_color(value, &rgb)) {
 			config->panel = rgb;
 			config->has_panel = 1;

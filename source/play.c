@@ -202,6 +202,10 @@ void play_audio_event(const GsEvent *e, int is_music)
 	}
 	if (!is_music && !strncmp(e->asset, "v/", 2)) {
 		snprintf(pending_voice, sizeof(pending_voice), "%s", e->asset);   /* for the backlog */
+		/* whose voice: the file name up to its first '_' (may_0001: "may"), for the mouths */
+		const char *base = strrchr(e->asset, '/') + 1;
+		size_t length = strcspn(base, "_");
+		snprintf(talking, sizeof(talking), "%.*s", (int)(length < sizeof(talking) ? length : sizeof(talking) - 1), base);
 	}
 	if (!is_music && fast_forward && !strncmp(e->asset, "v/", 2)) {
 		/* Voices are cut by the next line anyway while fast-forwarding; loading each
@@ -241,6 +245,10 @@ void play_audio_event(const GsEvent *e, int is_music)
 			: audio_play_sfx_loop(path, 1, (float)loop_start, (float)loop_end, err, sizeof(err));
 	} else {
 		ok = audio_play_sfx(path, err, sizeof(err));
+		if (ok && !strncmp(e->asset, "v/", 2)) {   /* a voice: how loud, for the mouths */
+			talk_level_count = audio_envelope(path, talk_levels, (int)sizeof(talk_levels), 50);
+			talk_started = now_ms();
+		}
 	}
 #ifdef VN_SDL
 	u32 took = now_ms() - started;
@@ -303,13 +311,19 @@ static int start_gallery(void)
 	return 1;
 }
 
-static void start_effect(const GsEvent *e)
+void start_effect(const GsEvent *e)
 {
 	if (!strcmp(e->asset, "camera")) {
 		int small = !strcmp(e->text, "small");
 		float zoom = small ? 1.05f : 1.12f, reach = small ? 10.0f : 24.0f;
 		float target[3] = {0.0f, 0.0f, 1.0f};
-		if (e->pos[0] == 'l') { target[0] = reach; target[2] = zoom; }
+		float vx, vy, vw, vh;
+		if (!strcmp(e->pos, "view") && sscanf(e->text, "%f %f %f %f", &vx, &vy, &vw, &vh) == 4 && vw > 1.0f && vh > 1.0f) {
+			/* that rectangle fills the screen: zoomed to its height, its centre to the middle */
+			target[2] = 240.0f / vh;
+			target[0] = -(vx + vw / 2.0f - 200.0f) * target[2];
+			target[1] = -(vy + vh / 2.0f - 120.0f) * target[2];
+		} else if (e->pos[0] == 'l') { target[0] = reach; target[2] = zoom; }
 		else if (e->pos[0] == 'r') { target[0] = -reach; target[2] = zoom; }
 		else if (e->pos[0] == 'd') { target[1] = -reach / 2.0f; target[2] = zoom; }
 		cam_from[0] = cam_pan_x; cam_from[1] = cam_pan_y; cam_from[2] = cam_zoom;
@@ -338,6 +352,7 @@ void advance(void)
 		gs_next(program, &state, &event);
 		if (event.type != GS_EV_HIDE && event.type != GS_EV_BG) hidden_now_count = 0;
 		if (!extras_mode) globals_sync();
+		if (!extras_mode) glossary_watch();
 		if (event.type == GS_EV_SAY) {
 			apply_italics(event.text);
 			held_say = event;
@@ -370,6 +385,9 @@ void advance(void)
 				ui_hidden = 0;
 			}
 			return;
+		case GS_EV_PHONE:
+			if (phone_event(&event)) return;
+			continue;
 		case GS_EV_BG:
 		case GS_EV_BGLOOP:
 		case GS_EV_SHOW:
@@ -491,7 +509,7 @@ static void draw_dialogue_with_advance(const char *text, float x, float y, float
 		wrap_indicator_position(text, width, icon_width, 2.0f, measure_text, NULL,
 			starts, ends, count, &icon_x, &icon_line);
 		float px = x + icon_x;
-		float py = y + icon_line * line_height;
+		float py = y + icon_line * line_height + (float)config.num[NUM_ADVANCE_Y];   /* advance_y: down */
 		if (!advance_visible) {
 			advance_visible = 1;
 			advance_started = now_ms();
@@ -704,7 +722,7 @@ void draw_scene(void)
 		size_t asset_len = strlen(sprite->asset);
 		int close_up = asset_len > 2 && !strcmp(sprite->asset + asset_len - 2, "_b");
 		if (close_up != pass) continue;
-		Picture *picture = sprite->active ? get_picture("sprites", sprite->asset) : NULL;
+		Picture *picture = sprite->active ? get_picture("sprites", talking_frame(sprite->asset)) : NULL;
 		if (picture != NULL && !strcmp(sprite->pos, "face")) {
 			/* Speaker portrait: fixed above the text box's left corner, unaffected by camera effects. */
 			/* face_box puts portraits inside the text box, the default box included */
@@ -730,11 +748,43 @@ void draw_scene(void)
 		rect(0, 0, TOP_W, TOP_H, C2D_Color32(shade, shade, shade, (u8)(255.0f * flash_left / flash_total)),
 			Z_SPRITE + 0.05f);
 	}
+	const char *close_up = gs_variable_number(&state, "_phup") ? gs_variable_text(&state, "_phscr") : NULL;
+	if (close_up != NULL && strncmp(close_up, "video", 5) && strncmp(close_up, "page", 4)) close_up = NULL;
+	/* not over a menu, nor over the phone held up close (a video, a page) */
+	if (gs_variable_number(&state, "_phplate") && panel == PANEL_NONE && close_up == NULL) {   /* "phone plate on": the date on every screen (not over a menu) */
+		Picture *plate = date_plate_picture();
+		if (plate != NULL) {
+			C2D_DrawImageAt(plate->image, (float)SCENE_X + (float)config.num[NUM_PHONE_DATE_X],
+				(float)config.num[NUM_PHONE_DATE_Y], Z_OVERLAY, NULL, 1.0f, 1.0f);
+		}
+	}
 }
 
 /* Where the text box was drawn this frame (for the Auto indicator); w = 0 if not drawn. */
 static float shown_box_x, shown_box_y, shown_box_w;
 u32 shown_box_frame, frame_counter;
+
+/* The game's AUTO / SKIP badges (auto_badge_img, skip_badge_img: off above, on below), with
+   the text box only. */
+void draw_mode_badges(void)
+{
+	if (shown_box_frame != frame_counter || shown_box_w <= 0.0f) return;
+	float x = (float)SCENE_X + (float)config.num[NUM_BADGES_X], y = (float)config.num[NUM_BADGES_Y];
+	const int which[2] = {IMG_AUTO_BADGE, IMG_SKIP_BADGE};
+	const int on[2] = {auto_mode, fast_forward || reader_skip};
+	for (int i = 0; i < 2; ++i) {
+		Picture *badge = config.images[which[i]][0] ? ui_image(which[i]) : NULL;
+		if (badge == NULL) continue;
+		C2D_Image half = badge->image;
+		Tex3DS_SubTexture sub = *half.subtex;
+		float mid = (sub.top + sub.bottom) / 2.0f;   /* top > bottom, as on the 3DS */
+		if (on[i]) sub.top = mid; else sub.bottom = mid;
+		sub.height = (u16)(sub.height / 2);
+		half.subtex = &sub;
+		C2D_DrawImageAt(half, x, y, Z_HEADER, NULL, 1.0f, 1.0f);
+		x += (float)badge->width + 1.0f;
+	}
+}
 
 /* Auto mode: a small play mark inside the text box's top right corner (the screen's top
    right when no box is shown), gently pulsing. */
@@ -902,12 +952,27 @@ static void draw_textbox_contents(void)
 	}
 	if (named) {
 		Picture *plate = custom && !display_options.nvl ? ui_image(IMG_NAMEBOX) : NULL;
+		Picture *plate_right = custom && !display_options.nvl && config.images[IMG_NAMEBOX_RIGHT][0]
+			? ui_image(IMG_NAMEBOX_RIGHT) : NULL;
+		float name_x = display_options.nvl ? (float)n[NUM_NVL_MARGIN_X] : fmaxf((float)n[NUM_NAME_X], face_inset);
+		if (!display_options.nvl && custom && n[NUM_NAME_CENTER]) {
+			/* the name centred in the box (name_x moves it), a plate's two halves either side */
+			float previous = swap_measure_scale((float)n[NUM_NAME_SIZE] / 100.0f);
+			float name_w = measure_text(speaker, strlen(speaker), NULL);
+			swap_measure_scale(previous);
+			name_x = bw / 2.0f + (float)n[NUM_NAME_X] - name_w / 2.0f;
+			if (plate != NULL && plate_right != NULL) {
+				float py = by + (float)n[NUM_NAMEBOX_Y];
+				C2D_DrawImageAt(plate->image, bx + name_x - 4.0f - (float)plate->width, py, Z_BOX + 0.02f, NULL, 1.0f, 1.0f);
+				C2D_DrawImageAt(plate_right->image, bx + name_x + name_w + 4.0f, py, Z_BOX + 0.02f, NULL, 1.0f, 1.0f);
+				plate = NULL;
+			}
+		}
 		if (plate != NULL) {
 			C2D_DrawImageAt(plate->image, bx + (float)n[NUM_NAMEBOX_X], by + (float)n[NUM_NAMEBOX_Y],
 				Z_BOX + 0.02f, NULL, 1.0f, 1.0f);
 		}
-		draw_line(speaker, bx + (display_options.nvl ? (float)n[NUM_NVL_MARGIN_X]
-			: fmaxf((float)n[NUM_NAME_X], face_inset)),
+		draw_line(speaker, bx + name_x,
 			by + (display_options.nvl ? (float)n[NUM_NVL_MARGIN_Y] - 2.0f : (float)n[NUM_NAME_Y]),
 			(float)n[NUM_NAME_SIZE] / 100.0f,
 			speaker_color_value != 0 || custom ? speaker_color(speaker_color_value) : COLOR_ACCENT, Z_TEXT, 0.0f);
@@ -918,6 +983,23 @@ static void draw_textbox_contents(void)
 	float text_y = display_options.nvl ? (float)n[NUM_NVL_MARGIN_Y] + (named ? 22.0f : 0.0f)
 		: (float)(named ? n[NUM_TEXT_Y] : n[NUM_NARRATION_Y]);
 	float width = bw - text_x - right_margin;
+	const float full_width = width;
+	/* the room for the lines: the box below them, or down to the name when a game puts its name
+	   plate under the text (STEINS;GATE), so a long line never runs into the name */
+	float text_room = bh - text_y - 4.0f;
+	if (!display_options.nvl && named && (float)n[NUM_NAME_Y] > text_y && (float)n[NUM_NAME_Y] - text_y < text_room) {
+		text_room = (float)n[NUM_NAME_Y] - text_y;
+	}
+	int phone_narrowed = 0;
+	if (!display_options.nvl && (gs_variable_number(&state, "_phup") || waiting == PLAY_PHONE)) {
+		/* the phone is up at the side ("phone up"): the lines wrap before it (unless they would
+		   not fit then: see below) */
+		float phone_left = phone_left_edge();
+		if (phone_left > bx + text_x + 60.0f && bx + text_x + width > phone_left - 4.0f) {
+			width = phone_left - 4.0f - bx - text_x;
+			phone_narrowed = 1;
+		}
+	}
 	float scale = (float)n[NUM_TEXT_SIZE] / 100.0f;
 	u32 color = custom && config.has_text ? theme_text() : C2D_Color32(235, 235, 235, 255);
 	if (accumulating && nvl_page.length == 0 && waiting == PLAY_TEXT && event.type == GS_EV_SAY) {
@@ -944,7 +1026,7 @@ static void draw_textbox_contents(void)
 	}
 	char whole[2 * GS_TEXT_LEN];
 	if (before_length > 0 && !display_options.nvl) {   /* a long paragraph: only this page's pieces */
-		size_t skip = paragraph_page_start(before, before_length, full, width, bh - text_y - 4.0f, scale);
+		size_t skip = paragraph_page_start(before, before_length, full, width, text_room, scale);
 		before += skip;
 		before_length -= skip;
 	}
@@ -960,7 +1042,10 @@ static void draw_textbox_contents(void)
 		full = whole;
 	}
 	if (!display_options.nvl) {
-		scale = fit_text_scale(full, width, bh - text_y - 4.0f, scale);
+		/* a line too long to fit beside the phone runs on over its lower part, as in STEINS;GATE,
+		   rather than getting smaller */
+		if (phone_narrowed && fit_text_scale(full, width, text_room, scale) < scale) width = full_width;
+		scale = fit_text_scale(full, width, text_room, scale);
 	}
 #ifdef VN_SDL
 	/* lay out the whole line once; draw_text_reveal shows the typed part smoothly */
@@ -1238,11 +1323,12 @@ int strip_set(Button *out, int *actions)
 		}
 		return COUNT_OF(strip_buttons);
 	}
-	static const char *labels[] = {">> Skip", "Auto", "Log", "Guide", "Menu"};
-	static const int does[] = {SKIP_ACTION, AUTO_BUTTON, 1, 5, 0};
+	static const char *labels[] = {">> Skip", "Auto", "Log", "Guide", "Phone", "Menu"};
+	static const int does[] = {SKIP_ACTION, AUTO_BUTTON, 1, 5, PHONE_ACTION, 0};
 	int count = 0;
-	for (int i = 0; i < 5; ++i) {
+	for (int i = 0; i < 6; ++i) {
 		if (does[i] == 5 && guide_file[0] == '\0') continue;   /* a game without a guide */
+		if (does[i] == PHONE_ACTION && !phone_available()) continue;   /* no phone (yet) */
 		out[count] = (Button){0, 0, 0, 0, labels[i]};
 		actions[count++] = does[i];
 	}
@@ -1554,6 +1640,32 @@ void draw_bottom_dialogue(void)
 
 void handle_play_input(u32 down, u32 held, float dt)
 {
+	if (phone_play_input(&down, dt)) return;
+#if defined(VN_SDL) && !defined(__WIIU__) && !defined(__PSP__) && !defined(__ANDROID__)
+	{   /* PC function keys (the MAGES. games' own): F1 help (the guide), F4 TIPS (the glossary),
+		   F5 load, F6 save, F9 options, F10 back to the title (asked first), F12 a screenshot */
+		int fkey = vn_take_fkey();
+		if (fkey == 12) {
+			vn_screenshot();
+		} else if (fkey == 100 && panel == PANEL_NONE) {
+			reader_skip = !reader_skip;   /* E: skip mode on / off */
+		} else if (fkey != 0 && panel == PANEL_NONE && !extras_mode) {
+			Panel open = fkey == 1 && guide_file[0] ? PANEL_GUIDE : fkey == 4 && glossary.count > 0 ? PANEL_GLOSSARY
+				: fkey == 5 ? PANEL_LOAD : fkey == 6 ? PANEL_SAVE : fkey == 9 ? PANEL_OPTIONS
+				: fkey == 10 ? PANEL_QUIT : PANEL_NONE;
+			if (open != PANEL_NONE) {
+				open_panel(open);
+				return;
+			}
+		}
+	}
+#endif
+	/* the phone opens once a mail came, or any time in a game with its own phone (phone_img) */
+	if ((down & KEY_DRIGHT) && panel == PANEL_NONE && phone_available()
+		&& (waiting == PLAY_TEXT || waiting == PLAY_MENU)) {
+		player_open_phone();
+		return;
+	}
 	if (waiting == PLAY_GALLERY) {
 		if (gallery_detail) {
 			if (down & KEY_B) {
@@ -1651,6 +1763,10 @@ void handle_play_input(u32 down, u32 held, float dt)
 			reader_skip = !reader_skip;
 			return;
 		}
+		if (button == PHONE_ACTION) {
+			if (waiting == PLAY_TEXT || waiting == PLAY_MENU) player_open_phone();
+			return;
+		}
 		if (button >= 0) {
 			open_panel(targets[button]);
 			return;
@@ -1700,7 +1816,7 @@ void handle_play_input(u32 down, u32 held, float dt)
 			ff_wait += dt;
 			if (ff_wait >= FF_STEP) {
 				ff_wait = 0.0f;
-				audio_stop_sfx();
+				audio_stop_sfx_oneshots();   /* looping ambience goes on */
 				mark_read(current_script, text_pc);
 				waiting = PLAY_NONE;
 			}
@@ -1708,7 +1824,7 @@ void handle_play_input(u32 down, u32 held, float dt)
 			if (chars_shown < (float)total) {
 				chars_shown = (float)total;
 			} else {
-				audio_stop_sfx();
+				audio_stop_sfx_oneshots();   /* looping ambience goes on */
 				mark_read(current_script, text_pc);
 				waiting = PLAY_NONE;
 			}
@@ -1781,6 +1897,7 @@ void handle_play_input(u32 down, u32 held, float dt)
 	case PLAY_END:
 	case PLAY_VIDEO:
 	case PLAY_GALLERY:
+	case PLAY_PHONE:
 		break;
 	}
 }

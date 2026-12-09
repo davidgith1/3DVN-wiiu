@@ -230,7 +230,8 @@ void red()
         if shutil.which("cc"):
             exe = Path(temp.name) / "walk"
             subprocess.run(["cc", "-O1", f"-I{ROOT / 'source'}", str(walker), str(ROOT / "source" / "gs.c"),
-                            str(ROOT / "source" / "wrap.c"), "-o", str(exe)], check=True)
+                            str(ROOT / "source" / "wrap.c"),
+                            str(ROOT / "source" / "unibreak_impl.c"), "-o", str(exe)], check=True)
             walk = subprocess.run([str(exe), str(out), "8", "1"], capture_output=True, text=True)
             self.assertIn("0 problems", walk.stdout + walk.stderr)
 

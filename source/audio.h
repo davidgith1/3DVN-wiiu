@@ -23,8 +23,12 @@ int audio_play_sfx(const char *path, char *err, int err_size);
    file), then continues at loop_start. Running loops keep their slot. */
 int audio_play_sfx_loop(const char *path, int loop, float loop_start, float loop_end, char *err, int err_size);
 void audio_stop_sfx(void);
+/* Stops all sound effects except looping ones (advancing a line). */
+void audio_stop_sfx_oneshots(void);
 /* 1 while any sound effect (including voice clips) is still playing. */
 int audio_sfx_playing(void);
+/* A voice's loudness every step_ms (0-255), for moving mouths; Ogg only; returns the count. */
+int audio_envelope(const char *path, unsigned char *levels, int max, int step_ms);
 
 /* Volumes 0..1. Sounds under audio/v/ are voices and use voice; other sound effects
    follow master only. Applies to playing sounds at once. */

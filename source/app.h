@@ -507,6 +507,11 @@ int phone_bar_active(void);
 extern int page_rebuild_pending;
 void draw_bottom_dialogue(void);
 void handle_play_input(u32 down, u32 held, float dt);
+/* ui_glossary.c: the glossary (TIPS) on a phone upright or one picture */
+void draw_glossary_clay(int wide);
+void glossary_draw_lower(void);
+void glossary_reset_scroll(void);
+int glossary_clay_input(u32 down, u32 repeat);
 void start_effect(const GsEvent *e);
 void draw_mode_badges(void);
 

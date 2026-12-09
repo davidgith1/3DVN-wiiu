@@ -1102,6 +1102,10 @@ void draw_choices(void)
 
 void draw_glossary(void)
 {
+	if (!ui_two_screens()) {   /* the Clay page (ui_glossary.c): a phone upright draws it below */
+		if (!ui_tall()) draw_glossary_clay(1);
+		return;
+	}
 	draw_backdrop(IMG_MENU_BG, 225);
 	draw_line(config.labels[LABEL_GLOSSARY], 14, 8, 0.5f, theme_accent(), Z_OVERLAY_TEXT, TOP_W - 28);
 	if (gloss_visible_count == 0) {
@@ -1149,10 +1153,12 @@ void glossary_open(void)
 	gloss_layout_for = -1;
 	gloss_detail = 0;
 	gloss_scroll = 0;
+	glossary_reset_scroll();
 }
 
 void glossary_input(u32 down, u32 repeat)
 {
+	if (glossary_clay_input(down, repeat)) return;   /* a phone upright, one picture */
 	if (down & (KEY_B | KEY_X)) {
 		if (gloss_detail) {
 			gloss_detail = 0;

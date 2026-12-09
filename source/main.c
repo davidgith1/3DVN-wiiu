@@ -827,7 +827,7 @@ const Screen screens[] = {
 	[PANEL_BACKLOG] =  {backlog_open,  backlog_draw_main, draw_backlog_touch, backlog_input, NULL,       0, 1},
 	[PANEL_SAVE] =     {saves_open,    draw_slot_list,    draw_slot_panel,   saves_input,    NULL,       0, 1},
 	[PANEL_LOAD] =     {saves_open,    draw_slot_list,    draw_slot_panel,   saves_input,    NULL,       1, 1},
-	[PANEL_GLOSSARY] = {glossary_open, draw_glossary,     NULL,              glossary_input, NULL,       0, 1},
+	[PANEL_GLOSSARY] = {glossary_open, draw_glossary,     glossary_draw_lower, glossary_input, NULL,     0, 0},
 	[PANEL_QUIT] =     {quit_open,     quit_draw_main,    quit_draw_lower,   quit_input,     NULL,       0, 0},
 	[PANEL_OPTIONS] =  {options_open,  options_draw_main, options_draw_lower, options_input, NULL,       1, 0},
 	[PANEL_ENDINGS] =  {endings_open,  draw_endings_top,  endings_draw_lower, endings_input, NULL,       1, 0},
@@ -1200,11 +1200,12 @@ int main(int argc, char **argv)
 			int layout = 0;
 			if (vn_phone_portrait()) {
 				int listing = mode == MODE_SELECT || (mode == MODE_TITLE && panel != PANEL_SYNC)
-					|| (mode == MODE_PLAY && panel != PANEL_NONE && panel != PANEL_SYNC && panel != PANEL_GLOSSARY);
+					|| (mode == MODE_PLAY && panel != PANEL_NONE && panel != PANEL_SYNC);
 				/* the quick menu, the backlog, the guide and the quit question: the scene stays above
 				   (the screen does not jump between reading and these) */
 				int over_scene = panel == PANEL_MENU || panel == PANEL_BACKLOG || panel == PANEL_GUIDE || panel == PANEL_QUIT
-					|| panel == PANEL_SAVE || panel == PANEL_LOAD || panel == PANEL_OPTIONS || panel == PANEL_ENDINGS;
+					|| panel == PANEL_SAVE || panel == PANEL_LOAD || panel == PANEL_OPTIONS || panel == PANEL_ENDINGS
+					|| panel == PANEL_GLOSSARY;
 				if (mode == MODE_PLAY && over_scene && waiting != PLAY_GALLERY) layout = 1;
 				else if (listing && waiting != PLAY_GALLERY) layout = 2;
 				else if (reader_active() && mode == MODE_PLAY) layout = 1;

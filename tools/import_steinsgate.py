@@ -2,7 +2,12 @@
 """Converts scenes of the Steam STEINS;GATE (2016) into a 3DVN game folder.
 
     python3 tools/import_steinsgate.py --steam "STEINS;GATE folder" --out GAME_FOLDER
-        [--patch SGPatch-v2.2.0-Setup.zip | enscript.mpk] [--scenes SG00_01,... | --chapters N]
+        [--patch SGPatch-v2.2.0-Setup.zip | enscript.mpk] [--all | --chapters N | --scenes SG00_01,...]
+
+--all converts the whole game as MAIN00 plays it: every chapter, the routes and their six
+endings (FLOW), a script file per scene (s/SGcc_nn.3vs). The player's phone decides, as in
+the game: calls answered, mails opened in time or replied to, D-mails sent (see TRIGGERS).
+--chapters N stops after chapter N; --scenes converts the scenes given into one main.3vs.
 
 Reads your own copy at conversion time: nothing from the game is in this repository.
 --patch takes Committee of Zero's Steam patch (its zip, or its enscript.mpk) for their
@@ -273,6 +278,40 @@ BATTERY, SIGNAL = (456, 1213, 493, 1235), (498, 1213, 530, 1235)
 MAIL_ICON = (419, 1213, 451, 1235)
 
 
+# ---------------------------------------------------------------------------- the story's flow
+# The player decides in "trigger windows": a phone macro (MACROSYS2 28) opens one for a few
+# lines, after each of which the scene jumps away (InstFlagOnJump 1, FLAG, label) once the
+# player has done something with the phone. The phone itself (in the game's program, not the
+# scripts) sets FLAG: 2606 a new mail (ScrWork[1422], MACROSYS2 56) opened, 2607 a call
+# (ScrWork[1423], macro 121) answered, 2614 a call made, 2615 a mail or D-mail sent. 3DVN asks
+# after the window instead (a call: phonecall; a D-mail: dmail; a call to make: a menu), or, for
+# a mail, looks whether the player opened it in time ("phonemail ... read VAR").
+TRIGGERS = {2606: "read", 2607: "call", 2614: "dial", 2615: "send"}
+# the D-mail compose threads (MACROSYS2 212-215, started in the window) and the mail each sends
+DMAIL_THREADS = {212: 233, 213: 253, 214: 279, 215: 286}
+SEND_WORK = 6817   # the mail Okabe sends (MACROSYS2 109)
+# A scene tells MAIN00 where the story goes on: ScrWork[1023] = the next script's id
+NEXT_WORK = 1023
+# InstPhoneSG 2, BIT, MAIL, label: jump when the mail's bit is set (MACROSYS2: bit 0 received,
+# 3 came as a notice, 1 read, 4 replied to). 3DVN: read = "read mo<MAIL>", replied = mr<MAIL>
+MAIL_BITS = {1: "mo{} == 1", 4: 'mr{} != ""'}
+JUMPS = {"InstJump", "InstFlagOnJump", "InstIf", "InstKeyOnJump", "InstCase"}
+
+
+def label_table(d):
+    """label number -> address, in the header's order (jumps name labels by number)"""
+    first = struct.unpack("<I", d[4:8])[0]
+    out, i, lowest = [], 12, None
+    while i + 4 <= first:
+        a = struct.unpack("<I", d[i:i + 4])[0]
+        if a == 0 or a >= len(d) or (lowest is not None and i >= lowest):
+            break
+        out.append(a)
+        lowest = a if lowest is None else min(lowest, a)
+        i += 4
+    return out
+
+
 PARTIAL_BLOCKS = set()   # blocks() of the last script: those that did not decode to their end
 
 
@@ -332,6 +371,7 @@ class Converter:
         self.cha_reset = set()   # character slots reset by a macro since the last line   # the picture shown; the scene's own (layer 1)
         self.cg_up, self.cg_waiting = False, {}   # an event picture up; shows held back meanwhile
         self.prelude = []   # script lines that go before the story (thread variables)
+        self.read_mails = set()   # mails whose opening a decision looks at ("read mo<id>")
 
     def media(self, kind, eid, write):
         """copies / converts an archive entry once; returns its name (no extension) or None"""
@@ -805,10 +845,12 @@ class Converter:
         def q(text):
             return quote(text.replace("\n", "\x00")).replace("\x00", "\\n")
         sent = " sent" if record[0] in (1, 3) else ""
+        read = f" read mo{mid}" if mid in self.read_mails and not sent else ""
+        first = [f"set mo{mid} = 0"] if read else []
         if has_words:   # the player may answer with one of the highlighted words; each word's
             # reply (Okabe's mail, links 1..) is filed by the phone the moment he replies
-            out = [f"set mr{mid} = \"\"",
-                   f"phonemail {q(contact or '?')} {q(subject)} {q(body)} reply mr{mid}{sent}"]
+            out = first + [f"set mr{mid} = \"\"",
+                           f"phonemail {q(contact or '?')} {q(subject)} {q(body)} reply mr{mid}{read}{sent}"]
             replies = [x for x in record[4:12] if x != 999 and x < len(records)]
             for n, reply in enumerate(replies, 1):
                 r_subject, r_contact, r_body = self.mail_text(reply)
@@ -821,7 +863,7 @@ class Converter:
                 out += [f"set mr{mid}_{n}f = {q('To: ' + r_contact if r_contact else 'Sent')}",
                         f"set mr{mid}_{n}s = {q(r_subject)}", f"set mr{mid}_{n}b = {q(r_body)}"]
             return out
-        return [f"phonemail {q(contact or '?')} {q(subject)} {q(body)}{sent}"]
+        return first + [f"phonemail {q(contact or '?')} {q(subject)} {q(body)}{read}{sent}"]
 
     def date_plate(self, value):
         """the phone's status plate for a date (728: 7/28 (WED)), from the game's own pieces"""
@@ -885,104 +927,273 @@ class Converter:
         return self.speakers[name]
 
     def scene(self, scene):
+        """a scene's script lines: its blocks in story order (by their string numbers), and where
+        the player decides (a trigger window, see TRIGGERS) or the phone's state decides (mail
+        checks), the blocks only one side reaches in "if ... else ... end" after the window"""
         entry = self.scripts.by_name.get(scene.upper() + ".SCX")
         if entry is None:
             raise SystemExit(f"no script {scene} in the archive")
         d = self.scripts.read(entry)
         offs = string_table(d)
+        program = dict(blocks(d))
+        partial = set(PARTIAL_BLOCKS)
         parts, pending = [], []
-        for k, ops in blocks(d):
+        for k, ops in program.items():
             lines = [o[3][-1] for o in ops if o[2] == "InstMes" and isinstance(o[3][-1], int)]
             if lines:
                 # blocks without lines (setup: the opening background, music) go with the next
                 # block that has lines, before it
                 for j, (pk, pops) in enumerate(pending):
-                    parts.append((min(lines), -len(pending) + j, pops))
+                    parts.append((min(lines), -len(pending) + j, pk, pops))
                 pending = []
-                parts.append((min(lines), k, ops))
+                parts.append((min(lines), k, k, ops))
             else:
                 pending.append((k, ops))
         # blocks after the last line (e.g. SG02_02's @channel browser) follow it, if they are
         # code that decodes to its end (tables at the file's end do not)
         for j, (pk, pops) in enumerate(pending):
-            if pops and pk not in PARTIAL_BLOCKS:
-                parts.append((float("inf"), j, pops))
+            if pops and pk not in partial:
+                parts.append((float("inf"), j, pk, pops))
+        parts.sort(key=lambda p: p[:3])
+        decisions, path = self.decisions(scene, d, program)
         out = [f"# {scene}"]
-        for _, k, ops in sorted(parts):
-            for at, key, name, args in ops:
-                if name == "expr":
-                    t = expr_tokens(d, at + 1)
-                    if self.cha_work(t):
-                        continue
-                    if len(t) == 4 and t[0] == "op28" and t[2] == "op14" and isinstance(t[1], int) \
-                            and isinstance(t[3], int) and LAYER_WORK <= t[1] < LAYER_WORK + LAYERS * LAYER_STRIDE \
-                            and (t[1] - LAYER_WORK) % LAYER_STRIDE in LAYER_FIELDS:
-                        field = LAYER_FIELDS[(t[1] - LAYER_WORK) % LAYER_STRIDE]
-                        self.layers[(t[1] - LAYER_WORK) // LAYER_STRIDE][field] = t[3]
-                        continue
-                    if len(t) == 5 and t[0] == "op28" and t[2] == "op14" and t[3] == "op28" \
-                            and all(isinstance(v, int) and LAYER_WORK <= v < LAYER_WORK + LAYERS * LAYER_STRIDE
-                                    for v in (t[1], t[4])) \
-                            and (t[1] - LAYER_WORK) % LAYER_STRIDE in LAYER_FIELDS \
-                            and (t[1] - LAYER_WORK) % LAYER_STRIDE == (t[4] - LAYER_WORK) % LAYER_STRIDE:
-                        field = LAYER_FIELDS[(t[1] - LAYER_WORK) % LAYER_STRIDE]   # one buffer's to another
-                        self.layers[(t[1] - LAYER_WORK) // LAYER_STRIDE][field] = \
-                            self.layers[(t[4] - LAYER_WORK) // LAYER_STRIDE][field]
-                        continue
-                    if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
-                        plate = self.date_plate(t[3])
-                        if plate:
-                            out.append(f"phone date {plate}")
-                    if len(t) == 4 and t[:3] == ["op28", MAIL_WORK, "op14"] and isinstance(t[3], int):
-                        self.mail_work = t[3]
-                    if len(t) == 4 and t[:3] == ["op28", THREAD_WORK, "op14"] and isinstance(t[3], int):
-                        self.thread_mask = t[3]
-                    if len(t) == 4 and t[:3] == ["op28", CONTACT_WORK, "op14"] and isinstance(t[3], int):
-                        self.contact = t[3]
-                    if len(t) == 4 and t[:3] == ["op28", 1, "op14"] and isinstance(t[3], int):
-                        self.work1 = t[3]   # a macro's argument (the browser's first page)
-                    if len(t) == 4 and t[:3] == ["op28", BBS_PAGE_WORK, "op14"] and isinstance(t[3], int):
-                        self.bbs_page = t[3]
-                    if len(t) == 4 and t[:3] == ["op28", SCREEN_WORK, "op14"] and isinstance(t[3], int):
-                        self.screen_next.append([self.screen(SCREENS.get(t[3], "dark")), 1])
-                    if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
-                        self.date = t[3]
-                    continue
-                for line in self.cg_cover(self.op(d, offs, name, args)):
-                    if line.startswith("hide * "):
-                        self.inset_shown = None
-                    # a phone the story showed goes away when the scene changes (the game's own
-                    # macros put it away in ways not followed here)
-                    if line.startswith("bg ") and self.phone_shown:
-                        out.append("phone down")
-                        self.phone_shown = False
-                    if line.startswith("phone up") or line.startswith("phone down"):
-                        self.phone_shown = self.phone_flag = line.startswith("phone up")
-                    if line.startswith("phone screen") and not line.startswith("phone screen page"):
-                        # the phone takes a new screen during the next line (as the game shows;
-                        # opening an attachment a line later still)
-                        self.screen_next.append([line, 2 if line.startswith("phone screen attach") else 1])
-                        continue
-                    out.append(line)
-                    if re.match(r'^(c\d+: )?"', line) and self.screen_next:
-                        for entry in self.screen_next:
-                            entry[1] -= 1
-                        late = [e[0] for e in self.screen_next if e[1] <= 0]
-                        self.screen_next = [e for e in self.screen_next if e[1] > 0]
-                        for screen in late:
-                            out.append(screen)
-                            if self.phone_flag and not self.phone_shown:
-                                out.append("phone up")
-                                self.phone_shown = True
-                    if line.startswith("phone screen") and self.phone_flag and not self.phone_shown:
-                        # the game still has it up (put away here at a scene change): back
-                        out.append("phone up")
-                        self.phone_shown = True
-                    if line.startswith("bg ") and " fade " in line:
-                        # the game closes its text window for a scene change and goes on when
-                        # the new picture is in (A skips the fade)
-                        out.append("waitbg skippable")
+        self.emit_parts(scene, d, offs, parts, decisions, path, (), out)
         return out
+
+    def decisions(self, scene, d, program):
+        """the scene's decisions ([{kind, window, cond, ...}]) and each block's decision path:
+        ((decision, 1 taken / 0 not), ...) for the blocks only one side of a decision reaches"""
+        order = labels_of(d)
+        block_of = {a: k for k, a in enumerate(order)}
+        number = {n: block_of[a] for n, a in enumerate(label_table(d)) if a in block_of}
+        succ = {}
+        for k, ops in program.items():
+            nxt = set()
+            for _, key, name, args in ops:
+                if (name in JUMPS or (name == "InstPhoneSG" and args and args[0] in (2, 3))) \
+                        and isinstance(args[-1], int) and args[-1] in number:
+                    nxt.add(number[args[-1]])
+            if not ops or ops[-1][1] not in STOP:
+                if k + 1 in program:
+                    nxt.add(k + 1)
+            succ[k] = nxt
+
+        def reach(starts, cut=None):
+            """blocks reachable from starts; cut = (window, target): that jump not taken"""
+            seen, todo = set(), list(starts)
+            while todo:
+                k = todo.pop()
+                if k not in seen:
+                    seen.add(k)
+                    todo += [n for n in succ.get(k, ()) if cut is None or (k, n) != cut]
+            return seen
+
+        found = {}   # target block -> decision (the last window block that jumps there)
+        for k, ops in program.items():
+            for at, key, name, args in ops:
+                target = number.get(args[-1]) if args and isinstance(args[-1], int) else None
+                if target is None:
+                    continue
+                if name == "InstFlagOnJump" and args[0] == 1 and args[1] in TRIGGERS:
+                    found[target] = {"kind": TRIGGERS[args[1]], "window": k, "target": target}
+                elif name == "InstPhoneSG" and args[0] == 2 and args[1] in MAIL_BITS and isinstance(args[2], int):
+                    found[target] = {"kind": "mail", "window": k, "target": target,
+                                     "cond": MAIL_BITS[args[1]].format(args[2])}
+                    if args[1] == 1:
+                        self.read_mails.add(args[2])
+        decisions = sorted(found.values(), key=lambda x: (x["window"], x["target"]))
+        for dec in decisions:
+            w, t = dec["window"], dec["target"]
+            taken = reach([t]) - {w}
+            other = reach(succ[w] - {t}, cut=(w, t)) - {w}
+            dec["sides"] = {1: taken - other, 0: other - taken}
+            # not doing it only goes round the window again: the game waits until the player does
+            dec["forced"] = dec["kind"] != "mail" and not dec["sides"][0] and succ[w] - {t} <= {w}
+            self.decision_details(scene, d, program, dec)
+        # outer decisions first: a later one's sides are only the blocks within its window's
+        # own region (a side that runs on past an outer join is cut there)
+        path, kept = {}, []
+        for dec in decisions:
+            head = path.get(dec["window"], ())
+            n = len(kept)
+            for side in (0, 1):
+                dec["sides"][side] = {k for k in dec["sides"][side] if path.get(k, ())[:len(head)] == head}
+            if not (dec["sides"][0] | dec["sides"][1]):
+                print(f"  note: {scene}: the decision at block {dec['window']} changes nothing; left out",
+                      file=sys.stderr)
+                continue
+            kept.append(dec)
+            for side in (0, 1):
+                for k in dec["sides"][side]:
+                    path[k] = head + ((n, side),) + path.get(k, ())[len(head):]
+        for k, p in list(path.items()):   # a block whose path no window leads to: in order
+            if any(path.get(kept[n]["window"], ()) != p[:i] for i, (n, _) in enumerate(p)):
+                print(f"  note: {scene}: block {k} kept in order (no decision leads to it)", file=sys.stderr)
+                path[k] = ()
+        return kept, path
+
+    def decision_details(self, scene, d, program, dec):
+        """what the prompt after a trigger window needs: the mail, the caller, the message"""
+        def works(ks, index):
+            vals = []
+            for k in sorted(ks):
+                for at, key, name, args in program.get(k, ()):
+                    if name == "expr":
+                        t = expr_tokens(d, at + 1)
+                        if len(t) == 4 and t[:3] == ["op28", index, "op14"] and isinstance(t[3], int):
+                            vals.append(t[3])
+            return vals
+        window, taken = [dec["window"]], [dec["target"]]
+        dec["var"] = f"pd_{scene.lower()}_{dec['window']}"
+        if dec["kind"] == "read" and not works(window, MAIL_WORK) and works(taken, SEND_WORK):
+            dec["kind"] = "send"   # no new mail: the window offers to send one (a reply)
+        if dec["kind"] == "read":
+            mails = works(window, MAIL_WORK)
+            dec["mail"] = mails[-1] if mails else None
+            if dec["mail"] is not None:
+                self.read_mails.add(dec["mail"])
+                dec["cond"] = f"mo{dec['mail']} == 1"
+        elif dec["kind"] == "call":
+            who = works(window, CONTACT_WORK)
+            dec["who"] = self.contact_entry(who[-1])[0] if who else ""
+        elif dec["kind"] == "dial":
+            who = works(taken, CONTACT_WORK) or works(window, CONTACT_WORK)
+            dec["who"] = self.contact_entry(who[0])[0] if who else ""
+        elif dec["kind"] == "send":
+            threads = [args[2] for _, key, name, args in program[dec["window"]]
+                       if name == "InstCreateThread" and len(args) >= 3 and args[1] == 7 and args[2] in DMAIL_THREADS]
+            sends = works(taken, SEND_WORK)
+            dec["mail"] = DMAIL_THREADS[threads[-1]] if threads else (sends[0] if sends else None)
+        dec.setdefault("cond", f"{dec['var']} == 1")
+
+    def decision_prompt(self, scene, n, dec):
+        """the script lines that ask the player, after the window's lines"""
+        var, kind = dec["var"], dec["kind"]
+        if kind == "mail" or (kind == "read" and dec.get("mail") is not None):
+            return []   # the phone's own state: the mail opened (read VAR) or replied to
+        if kind == "call":
+            return [f"set {var} = 0", f"phonecall {quote(dec['who'] or 'Unknown')} {var}"]
+        if kind == "send" and dec.get("mail") is not None:
+            subject, _, body = self.mail_text(dec["mail"]) if self.mail_records() else ("", "", "")
+            text = re.sub(r"\s+", " ", (body or subject).replace("[[", "").replace("]]", "")).strip()
+            text = text.encode()[:200].decode(errors="ignore") or "(the message)"
+            return [f"set {var} = 0", f"dmail {var} {quote(text)}"]
+        ask = {"dial": f"Call {dec['who']}" if dec.get("who") else "Make the call",
+               "send": "Send the mail", "read": "Look at the phone"}[kind]
+        return [f"set {var} = 0", "menu", f"  choice {quote(ask)}", f"    set {var} = 1",
+                f"  choice {quote('Leave the phone')}", f"    set {var} = 0", "end"]
+
+    # scene state, kept apart for each side of a decision and each branch of the story
+    KEEP = {"steam", "out", "scripts", "official", "arc", "sprites", "done", "speakers", "prelude",
+            "alpha", "_mails", "_atch", "_phone_sheet", "roots", "read_mails"}
+
+    def save_state(self):
+        import copy
+        return {k: copy.deepcopy(v) for k, v in self.__dict__.items() if k not in self.KEEP}
+
+    def load_state(self, saved):
+        for k in [k for k in self.__dict__ if k not in self.KEEP and k not in saved]:
+            del self.__dict__[k]
+        self.__dict__.update(saved)
+
+    def emit_parts(self, scene, d, offs, parts, decisions, path, prefix, out):
+        """the blocks whose decision path is `prefix`; after a decision's window, its two sides"""
+        for _, _, k, ops in parts:
+            if path.get(k, ()) != prefix:
+                continue
+            self.run_block(d, offs, ops, out)
+            for n, dec in enumerate(decisions):
+                if dec["window"] != k:
+                    continue
+                if dec.get("forced"):
+                    self.emit_parts(scene, d, offs, parts, decisions, path, prefix + ((n, 1),), out)
+                    continue
+                out += self.decision_prompt(scene, n, dec)
+                out.append(f"if {dec['cond']}")
+                saved = self.save_state()
+                self.emit_parts(scene, d, offs, parts, decisions, path, prefix + ((n, 1),), out)
+                self.load_state(saved)
+                out.append("else")
+                self.emit_parts(scene, d, offs, parts, decisions, path, prefix + ((n, 0),), out)
+                out.append("end")
+
+    def run_block(self, d, offs, ops, out):
+        for at, key, name, args in ops:
+            if name == "expr":
+                t = expr_tokens(d, at + 1)
+                if self.cha_work(t):
+                    continue
+                if len(t) == 4 and t[:3] == ["op28", NEXT_WORK, "op14"] and isinstance(t[3], int):
+                    out.append(f"set sg_next = {t[3]}")   # where MAIN00 goes on (FLOW)
+                    continue
+                if len(t) == 4 and t[0] == "op28" and t[2] == "op14" and isinstance(t[1], int) \
+                        and isinstance(t[3], int) and LAYER_WORK <= t[1] < LAYER_WORK + LAYERS * LAYER_STRIDE \
+                        and (t[1] - LAYER_WORK) % LAYER_STRIDE in LAYER_FIELDS:
+                    field = LAYER_FIELDS[(t[1] - LAYER_WORK) % LAYER_STRIDE]
+                    self.layers[(t[1] - LAYER_WORK) // LAYER_STRIDE][field] = t[3]
+                    continue
+                if len(t) == 5 and t[0] == "op28" and t[2] == "op14" and t[3] == "op28" \
+                        and all(isinstance(v, int) and LAYER_WORK <= v < LAYER_WORK + LAYERS * LAYER_STRIDE
+                                for v in (t[1], t[4])) \
+                        and (t[1] - LAYER_WORK) % LAYER_STRIDE in LAYER_FIELDS \
+                        and (t[1] - LAYER_WORK) % LAYER_STRIDE == (t[4] - LAYER_WORK) % LAYER_STRIDE:
+                    field = LAYER_FIELDS[(t[1] - LAYER_WORK) % LAYER_STRIDE]   # one buffer's to another
+                    self.layers[(t[1] - LAYER_WORK) // LAYER_STRIDE][field] = \
+                        self.layers[(t[4] - LAYER_WORK) // LAYER_STRIDE][field]
+                    continue
+                if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
+                    plate = self.date_plate(t[3])
+                    if plate:
+                        out.append(f"phone date {plate}")
+                if len(t) == 4 and t[:3] == ["op28", MAIL_WORK, "op14"] and isinstance(t[3], int):
+                    self.mail_work = t[3]
+                if len(t) == 4 and t[:3] == ["op28", THREAD_WORK, "op14"] and isinstance(t[3], int):
+                    self.thread_mask = t[3]
+                if len(t) == 4 and t[:3] == ["op28", CONTACT_WORK, "op14"] and isinstance(t[3], int):
+                    self.contact = t[3]
+                if len(t) == 4 and t[:3] == ["op28", 1, "op14"] and isinstance(t[3], int):
+                    self.work1 = t[3]   # a macro's argument (the browser's first page)
+                if len(t) == 4 and t[:3] == ["op28", BBS_PAGE_WORK, "op14"] and isinstance(t[3], int):
+                    self.bbs_page = t[3]
+                if len(t) == 4 and t[:3] == ["op28", SCREEN_WORK, "op14"] and isinstance(t[3], int):
+                    self.screen_next.append([self.screen(SCREENS.get(t[3], "dark")), 1])
+                if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
+                    self.date = t[3]
+                continue
+            for line in self.cg_cover(self.op(d, offs, name, args)):
+                if line.startswith("hide * "):
+                    self.inset_shown = None
+                # a phone the story showed goes away when the scene changes (the game's own
+                # macros put it away in ways not followed here)
+                if line.startswith("bg ") and self.phone_shown:
+                    out.append("phone down")
+                    self.phone_shown = False
+                if line.startswith("phone up") or line.startswith("phone down"):
+                    self.phone_shown = self.phone_flag = line.startswith("phone up")
+                if line.startswith("phone screen") and not line.startswith("phone screen page"):
+                    # the phone takes a new screen during the next line (as the game shows;
+                    # opening an attachment a line later still)
+                    self.screen_next.append([line, 2 if line.startswith("phone screen attach") else 1])
+                    continue
+                out.append(line)
+                if re.match(r'^(c\d+: )?"', line) and self.screen_next:
+                    for entry in self.screen_next:
+                        entry[1] -= 1
+                    late = [e[0] for e in self.screen_next if e[1] <= 0]
+                    self.screen_next = [e for e in self.screen_next if e[1] > 0]
+                    for screen in late:
+                        out.append(screen)
+                        if self.phone_flag and not self.phone_shown:
+                            out.append("phone up")
+                            self.phone_shown = True
+                if line.startswith("phone screen") and self.phone_flag and not self.phone_shown:
+                    # the game still has it up (put away here at a scene change): back
+                    out.append("phone up")
+                    self.phone_shown = True
+                if line.startswith("bg ") and " fade " in line:
+                    # the game closes its text window for a scene change and goes on when
+                    # the new picture is in (A skips the fade)
+                    out.append("waitbg skippable")
 
     def op(self, d, offs, name, args):
         if name == "InstMes":
@@ -1389,6 +1600,85 @@ def script_archive(steam, patch):
     return Mpk(patch)
 
 
+# MAIN00's story order, by script id (the archive's: 12 = SG00_01 ... 187 = SG11_08): each scene
+# goes on to the next id unless listed here, as [(condition, next), ..., (None, otherwise)];
+# ("end", N) is ending N (MAIN00 calls CLRFLG's N). sg_next is ScrWork[1023] (NEXT_WORK),
+# mo<id> / mr<id> a mail opened / replied to (MAIL_BITS: MAIN00's InstPhoneSG 2 checks).
+FIRST_SCENE, LAST_SCENE = 12, 187
+FLOW = {
+    34: [("sg_next == 36", 36), (None, 35)], 35: [(None, 38)], 37: [(None, 38)],
+    38: [("sg_next == 41", 41), (None, 39)], 40: [(None, 43)], 42: [(None, 43)],
+    68: [('mr304 != ""', 69), (None, 70)], 69: [(None, 71)],
+    86: [("mo334 == 1", 87), (None, 88)], 87: [(None, 89)],
+    102: [("sg_next == 105", 105), (None, 103)],
+    123: [("sg_next == 124", 124), (None, 126)], 125: [(None, ("end", 5))],
+    138: [("sg_next == 139", 139), (None, 142)], 141: [(None, ("end", 4))],
+    153: [("sg_next == 154", 154), (None, 156)], 155: [(None, ("end", 3))],
+    165: [("sg_next == 166", 166), (None, 167)],
+    171: [("mo334 == 1", 177), (None, 172)], 176: [(None, ("end", 2))],
+    179: [('mr386 != ""', 180), (None, ("end", 1))], 187: [(None, ("end", 6))],
+}
+FLOW_READ_MAILS = {334}   # mails MAIN00 looks at as opened (mo<id>)
+ENDINGS = {1: "kurisu", 2: "mayuri", 3: "ruka", 4: "faris", 5: "suzuha", 6: "true"}
+
+
+def flow_next(sid):
+    return FLOW.get(sid, [(None, sid + 1)])
+
+
+def write_game(conv, scripts, out, chapters=None):
+    """the whole story: s/<scene>.3vs per scene, each ending in where MAIN00 goes on; main.3vs
+    starts it. Branches are converted from the scene state before them (save_state)"""
+    name_of = {eid: n[:-4] for eid, (n, _, _) in scripts.by_id.items()}
+    conv.read_mails |= FLOW_READ_MAILS
+
+    def chapter(sid):
+        return int(name_of[sid][2:4])
+
+    bodies, order = {}, []
+
+    def walk(sid):
+        while isinstance(sid, int) and sid not in bodies and (chapters is None or chapter(sid) <= chapters):
+            print(f"converting {name_of[sid]}", file=sys.stderr)
+            bodies[sid] = conv.scene(name_of[sid])
+            order.append(sid)
+            nexts = flow_next(sid)
+            for _, target in nexts[:-1]:   # the other ways first, then back to this state
+                saved = conv.save_state()
+                walk(target)
+                conv.load_state(saved)
+            sid = nexts[-1][1]
+    walk(FIRST_SCENE)
+
+    def goto(target):
+        if isinstance(target, tuple):
+            return [f"set g_end_{ENDINGS[target[1]]} = 1", "stop"]
+        if target not in bodies:   # past --chapters
+            return ["stop"]
+        return [f"script s/{name_of[target]}"]
+
+    head = ["# STEINS;GATE, converted by tools/import_steinsgate.py from your own copy"]
+    for name, cid in conv.speakers.items():
+        head.append(f"character {cid} {quote(name)} {NAME_COLOR}")
+    os.makedirs(os.path.join(out, "s"), exist_ok=True)
+    for sid in order:
+        tail = []
+        for cond, target in flow_next(sid):
+            if cond is None:
+                tail += goto(target)
+            else:
+                tail += [f"if {cond}"] + ["  " + line for line in goto(target)] + ["end"]
+        with open(os.path.join(out, "s", name_of[sid] + ".3vs"), "w", encoding="utf-8") as f:
+            f.write("\n".join(head + bodies[sid] + tail + [""]))
+    start = ["set sg_next = 0", 'set mr304 = ""', 'set mr386 = ""', "set mo334 = 0"]
+    with open(os.path.join(out, "main.3vs"), "w", encoding="utf-8") as f:
+        f.write("\n".join(head + conv.prelude + start + [f"script s/{name_of[FIRST_SCENE]}", ""]))
+    with open(os.path.join(out, "endings.txt"), "w", encoding="utf-8") as f:
+        f.write("# STEINS;GATE's endings (MAIN00: CLRFLG 1-6)\n" + "".join(
+            f"{ENDINGS[n].capitalize()} ending = g_end_{ENDINGS[n]}\n" for n in (5, 4, 3, 2, 1, 6)))
+    return [line for sid in order for line in bodies[sid]]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--steam", required=True, help="the STEINS;GATE Steam folder (or its USRDIR)")
@@ -1396,30 +1686,29 @@ def main():
     ap.add_argument("--patch", help="Committee of Zero's patch zip or enscript.mpk (their English)")
     ap.add_argument("--font", help="a .ttf / .otf for the text (default: Noto Sans, else Open Sans)")
     ap.add_argument("--scenes", default="SG00_01", help="comma-separated scene scripts (default: the prologue)")
-    ap.add_argument("--chapters", type=int, help="the prologue and chapters 1 to N, in story order")
+    ap.add_argument("--chapters", type=int, help="the prologue and chapters 1 to N, every route in them")
+    ap.add_argument("--all", action="store_true", help="the whole game: every chapter, route and ending")
     a = ap.parse_args()
     steam = a.steam if os.path.basename(a.steam.rstrip("/")) == "USRDIR" else os.path.join(a.steam, "USRDIR")
     scripts = script_archive(steam, a.patch)
     conv = Converter(steam, a.out, scripts)
-    scenes = a.scenes.split(",")
-    if a.chapters:   # the main route's scenes (SGcc_nn, no route letter), as MAIN00 loads them
-        scenes = sorted(n[:-4] for n in scripts.by_name if re.fullmatch(r"SG\d\d_\d\d\.SCX", n)
-                        and int(n[2:4]) <= a.chapters)
-    body = []
-    for scene in scenes:
-        print(f"converting {scene}", file=sys.stderr)
-        body += conv.scene(scene)
-    head = ["# STEINS;GATE, converted by tools/import_steinsgate.py from your own copy"]
-    for name, cid in conv.speakers.items():
-        head.append(f"character {cid} {quote(name)} {NAME_COLOR}")
-    head += conv.prelude
     os.makedirs(a.out, exist_ok=True)
-    with open(os.path.join(a.out, "main.3vs"), "w", encoding="utf-8") as f:
-        f.write("\n".join(head + body + ["stop", ""]))
+    if a.all or a.chapters:   # the story as MAIN00 plays it (FLOW), a file per scene
+        body = write_game(conv, scripts, a.out, None if a.all else a.chapters)
+    else:   # the scenes given, one after another, in main.3vs
+        body = []
+        for scene in a.scenes.split(","):
+            print(f"converting {scene}", file=sys.stderr)
+            body += conv.scene(scene)
+        head = ["# STEINS;GATE, converted by tools/import_steinsgate.py from your own copy"]
+        for name, cid in conv.speakers.items():
+            head.append(f"character {cid} {quote(name)} {NAME_COLOR}")
+        with open(os.path.join(a.out, "main.3vs"), "w", encoding="utf-8") as f:
+            f.write("\n".join(head + conv.prelude + body + ["stop", ""]))
     font = write_theme(a.out, steam, a.patch, a.font)
     print(f"glossary: {write_glossary(a.out, scripts)} TIPS", file=sys.stderr)
     with open(os.path.join(a.out, "game.3vc"), "w") as f:
-        name = f"STEINS;GATE (to chapter {a.chapters})" if a.chapters else "STEINS;GATE"
+        name = f"STEINS;GATE (to chapter {a.chapters})" if a.chapters and not a.all else "STEINS;GATE"
         f.write(f"title {name}\nmenu_title STEINS;GATE\n" + ("font sgfont\n" if font else "") + THEME)
     print(f"theme: the game's dialogue box and name plate; font: {font or '3DVN default'}", file=sys.stderr)
     says = sum(1 for line in body if line.startswith('"') or re.match(r"c\d+: ", line))

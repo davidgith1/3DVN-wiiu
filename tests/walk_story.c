@@ -23,7 +23,7 @@ static char scripts[MAX_SCRIPTS][96];
 static int script_hits[MAX_SCRIPTS], script_count;
 static char problems[MAX_PROBLEMS][200];
 static int problem_count, problem_total;
-static struct { char name[GS_NAME_LEN]; long value; } globals[1024];   /* Tsukihime keeps ~310 */
+static struct { char name[GS_NAME_LEN]; long value; } globals[GS_MAX_VARS];   /* Tsukihime keeps ~310 */
 static int global_count;
 
 static char *read_all(const char *path)
@@ -142,6 +142,42 @@ static const char *play(char *last, size_t last_size)
 		case GS_EV_MENU:
 			gs_choose(program, &state, rand() % event.choice_count);
 			break;
+		case GS_EV_PHONE:
+			/* the player's phone, at random: a call answered or not, a D-mail sent or not, a
+			   new mail opened ("read VAR") and answered with one of its reply words, or not */
+			if (!strcmp(event.asset, "call")) {
+				gs_variable_set_number(&state, event.text, rand() % 2);
+			} else if (!strcmp(event.asset, "dmail")) {
+				gs_variable_set_number(&state, event.text, rand() % (event.choice_count + 1));
+			} else if (!strcmp(event.asset, "mail") && event.seconds <= 0.0f) {
+				char name[GS_NAME_LEN];
+				long k = gs_variable_number(&state, "_phn");
+				snprintf(name, sizeof(name), "_ph%ldw", k);
+				const char *read_var = gs_variable_text(&state, name);
+				if (read_var != NULL && read_var[0] && rand() % 2) {
+					char var[GS_NAME_LEN];
+					snprintf(var, sizeof(var), "%s", read_var);
+					gs_variable_set_number(&state, var, 1);
+				}
+				snprintf(name, sizeof(name), "_ph%ldv", k);
+				const char *reply_var = gs_variable_text(&state, name);
+				snprintf(name, sizeof(name), "_ph%ldb", k);
+				const char *body = gs_variable_text(&state, name);
+				char words[8][GS_NAME_LEN];
+				int count = 0;
+				for (const char *p = body != NULL ? strstr(body, "[[") : NULL; p != NULL && count < 8; p = strstr(p, "[[")) {
+					const char *end = strstr(p + 2, "]]");
+					if (end == NULL) break;
+					snprintf(words[count++], GS_NAME_LEN, "%.*s", (int)(end - p - 2), p + 2);
+					p = end + 2;
+				}
+				if (reply_var != NULL && reply_var[0] && count > 0 && rand() % 3) {
+					char var[GS_NAME_LEN];
+					snprintf(var, sizeof(var), "%s", reply_var);
+					gs_variable_set_text(&state, var, words[rand() % count]);
+				}
+			}
+			break;
 		case GS_EV_BG: check_asset("background", "bg", event.asset, last); break;
 		case GS_EV_SHOW: check_asset("sprite", "sprites", event.asset, last); break;
 		case GS_EV_MUSIC: check_asset("music", "audio", event.asset, last); break;
@@ -175,7 +211,7 @@ done:
 				found = 1;
 			}
 		}
-		if (!found && global_count < 1024) {
+		if (!found && global_count < GS_MAX_VARS) {
 			snprintf(globals[global_count].name, sizeof(globals[0].name), "%s", var->name);
 			globals[global_count++].value = var->value.num;
 		}

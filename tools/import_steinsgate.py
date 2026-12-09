@@ -248,11 +248,16 @@ def expr_tokens(d, i):
 
 # The phone's five mail threads (MAIN00 at each chapter's start, ScrWork[6825 + k]): the first
 # mail of each, ("read", A, B): B if mail A was read, else none (Kurisu's chain goes on only when
-# her last mail was opened: the guide's True ending flags), ("unread", A, B): B if A was not read
+# her last mail was opened: the guide's True ending flags), ("unread", A, B): B if A was not read,
+# ("if", CONDITION, B): B when the script condition holds. Kurisu's chain (mail
+# 297) only starts once Mayuri's ending was seen: the first playthrough always ends there, and
+# her route and the True ending open on a later one (the user's rule; the scripts do not check
+# it, the game's program does)
+KURISU_OPENS = "g_end_mayuri == 1"
 SLOTS = 5
 CHAPTER_SLOTS = {
     1: [None, 388, 473, None, 576], 2: [None, 401, 483, 527, 583], 3: [None, 418, 504, 545, 592],
-    4: [297, 425, 518, 550, 614],
+    4: [("if", KURISU_OPENS, 297), 425, 518, 550, 614],
     5: [("read", 334, 335), ("unread", 334, 443), 522, 573, 628],
     7: [("read", 340, 341), ("unread", 334, 448), None, None, None],
     8: [("read", 371, 377), ("unread", 334, 460), None, None, None],
@@ -260,7 +265,7 @@ CHAPTER_SLOTS = {
     10: [("read", 385, 386), None, None, None, None],
 }
 THREAD_ROOTS = {x if isinstance(x, int) else x[2] for slots in CHAPTER_SLOTS.values() for x in slots if x}
-THREAD_READ = {x[1] for slots in CHAPTER_SLOTS.values() for x in slots if isinstance(x, tuple)}
+THREAD_READ = {x[1] for slots in CHAPTER_SLOTS.values() for x in slots if isinstance(x, tuple) and x[0] != "if"}
 # the story's date (ScrWork[1430] = month * 100 + day, as 728), shown on the phone's status
 # plate; the story is set in 2010
 DATE_WORK = 1430
@@ -760,6 +765,8 @@ class Converter:
                 choices = [(f"mo{slot[1]} == 1", slot[2])]
             elif isinstance(slot, tuple) and slot[0] == "unread":   # instead of Kurisu's
                 choices = [(f"mo{slot[1]} != 1", slot[2])]
+            elif isinstance(slot, tuple) and slot[0] == "if":
+                choices = [(slot[1], slot[2])]
             out.append(f"set sl{k} = 999")
             for cond, root in choices:
                 out += [f"set mt{root} = 0"]

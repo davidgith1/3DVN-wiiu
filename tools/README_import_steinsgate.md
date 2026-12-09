@@ -59,7 +59,8 @@ As [Kiri Kiri Basara's STEINS;GATE 100% Guide](https://www.kirikiribasara.com/20
 - Chapter 6, end: not sending the D-mail gives Suzuha's ending; send it to go on.
 - Chapter 7, end: not sending the D-mail gives Faris's ending.
 - Chapter 8, end: not calling the PhoneWave gives Ruka's ending.
-- Chapter 10: Mayuri's ending, unless Kurisu's mails were answered (below).
+- Chapter 10: Mayuri's ending. The first playthrough always ends here: Kurisu's mails
+  (her route) only start on a playthrough after Mayuri's ending was seen (`KURISU_OPENS`).
 - Kurisu's ending and the True ending: answer Kurisu's mails as a walkthrough says (mails
   297, 301, 304, 308, 316 and 324 in chapter 4, then open mail 334; 335 in 5; 341, 344 and
   354 in 7; 381 in 9; open each of her answers). In chapter 10 mail 386 left unanswered gives

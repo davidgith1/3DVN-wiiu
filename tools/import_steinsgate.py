@@ -463,7 +463,9 @@ class Converter:
             if isinstance(pic, str) and self.layers[k]["mode"] == TINT_MODE \
                     and self.layers[k].get("mask") == LETTERBOX_MASK:
                 level = min(max(self.layers[k]["level"], 0), 256)
-                if level > 0 and self.letterbox_want is None:
+                # the playthroughs show no band at 128 and below (112 times; the bands close in
+                # from about 190: SG07_02's 210 measured)
+                if level > 128 and self.letterbox_want is None:
                     self.letterbox_want = self.letterbox(pic, level, max(1, self.layers[k].get("soft") or 16))
                 continue
             if isinstance(pic, str) and self.layers[k]["mode"] == TINT_MODE:

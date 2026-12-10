@@ -86,6 +86,13 @@ def screens(game, scene):
     return out
 
 
+def text_lines(game, scene):
+    """the line numbers of a scene's text lines"""
+    with open(os.path.join(game, "s", scene + ".3vs"), encoding="utf-8") as f:
+        return [n for n, line in enumerate(f, 1)
+                if line.strip().startswith('"') or re.match(r"\s*c\d+:", line)]
+
+
 def align(costs):
     """costs: screens x frames. Each screen gets a frame, in order (a later screen never an
     earlier frame): the frames, the least total cost"""
@@ -140,14 +147,14 @@ def main():
             for row in f:
                 scene, number, voice, video, seconds, score = row.rstrip("\n").split("\t")
                 if float(score) >= a.min_score and (want is None or scene in want):
-                    placed.setdefault(scene, []).append((video, float(seconds)))
+                    placed.setdefault(scene, []).append((video, float(seconds), int(number)))
     files = {os.path.splitext(n)[0]: os.path.join(a.videos, n) for n in os.listdir(a.videos)
              if not n.endswith((".npy", ".part", ".log", ".ytdl"))}
     cache = {}
     rows = []
     for scene in sorted(placed):
         hits = placed[scene]
-        names = [v for v, _ in hits]
+        names = [v for v, _, _ in hits]
         video = max(sorted(set(names)), key=names.count)   # ties: the same each run
         key = re.sub(r"^part-", "", os.path.splitext(video)[0])
         if key not in files:
@@ -156,9 +163,14 @@ def main():
         if key not in cache:
             cache[key] = thumbs(files[key])
         th = cache[key]
-        secs = sorted(s for v, s in hits if v == video)
-        # the scene's stretch: its first and last sure lines, with room for what is around them
-        lo, hi = max(0, int(secs[0]) - 600), min(len(th), int(secs[-1]) + 600)
+        secs = sorted((s, n) for v, s, n in hits if v == video)
+        # the scene's stretch: its first and last sure lines, with room for the text before and
+        # after them (12 s a line; at least 10 minutes)
+        text = text_lines(a.game, scene)
+        before = sum(1 for n in text if n < secs[0][1])
+        after = sum(1 for n in text if n > secs[-1][1])
+        lo = max(0, int(secs[0][0]) - max(600, 12 * before))
+        hi = min(len(th), int(secs[-1][0]) + max(600, 12 * after))
         scr = screens(a.game, scene)
         if not scr or hi - lo < 2:
             continue

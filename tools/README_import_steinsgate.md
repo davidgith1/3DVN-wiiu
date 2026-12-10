@@ -96,7 +96,10 @@ Players who read fast cut most voices short, so only some lines are found by the
 parts). `sg_video_align.py` places each scene by its sure voice lines and then follows it by
 the pictures: every screen of the scene (what is shown at each text line) is found in the
 video in order, and those the video never shows come out worst. Both tools draw the camera
-views and the characters' order as the engine does.
+views and the characters' order as the engine does. The voice matches are tied to the scene
+by voice name, so a match file made from an older conversion still places them. Screens still
+far off are looked for again at 10 frames a second around their place (`--fine`; report.tsv's
+last column): a screen the player clicked past within a second is found there.
 
 ```sh
 yt-dlp -f 'bv*[height<=240]' -o 'videos/%(id)s.%(ext)s' https://www.youtube.com/watch?v=4QK6xfRXWnM

@@ -124,6 +124,19 @@ def time_prior(scr, sure, lo, count):
     return out
 
 
+def fine_distance(video, sec, ours):
+    """the least distance of a screen (a thumbnail as small() gives) to the video's frames at
+    10 a second from 2 s before `sec` to 3 s after"""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(max(0, sec - 2)), "-t", "5", "-i", video,
+                          "-vf", f"fps=10,scale={TW}:{TH},format=gray", "-f", "rawvideo", "-"],
+                         capture_output=True).stdout
+    frames = np.frombuffer(raw, dtype=np.uint8)
+    if len(frames) < TW * TH:
+        return 1.0
+    frames = frames[:len(frames) // (TW * TH) * TW * TH].reshape(-1, TH, TW)[:, :TOP].astype(np.float32)
+    return float((np.abs(frames[:, MASK] - ours[MASK][None]).mean(axis=1) / 255.0).min())
+
+
 def align(costs):
     """costs: screens x frames. Each screen gets a frame, in order (a later screen never an
     earlier frame): the frames, the least total cost"""
@@ -166,6 +179,9 @@ def main():
     ap.add_argument("--scenes")
     ap.add_argument("--pairs", type=int, default=3)
     ap.add_argument("--min-score", type=float, default=0.7, help="voice matches that place a scene")
+    ap.add_argument("--fine", type=float, default=0.15,
+                    help="screens farther than this are looked for again at 10 frames a second, 2 s "
+                         "before to 3 s after their place (shown for a moment between two thumbnails)")
     ap.add_argument("--series", action="append", required=True,
                     help="NAME=ID,ID,...: a playthrough's videos in order (scenes may cross parts)")
     a = ap.parse_args()
@@ -291,8 +307,11 @@ def main():
         for j, ((number, st), f) in enumerate(zip(scr, path)):
             d = float(costs[j, f])
             key, sec = local[f]
+            fine = d
+            if a.fine and d > a.fine:
+                fine = min(d, fine_distance(files[key], sec, ours[j]))
             found.append((d, number, st, key, sec))
-            rows.append((d, scene, number, describe(st), key, sec))
+            rows.append((d, scene, number, describe(st), key, sec, fine))
         # pictures of the worst screens: the video's frame there next to ours
         for d, number, st, key, sec in sorted(found, key=lambda x: -x[0])[:a.pairs]:
             r = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(sec), "-i", files[key], "-frames:v", "1",
@@ -312,9 +331,9 @@ def main():
               file=sys.stderr)
     rows.sort(reverse=True)
     with open(os.path.join(a.out, "report.tsv"), "w") as f:
-        f.write("dist\tscene\tline\tstate\tvideo\tseconds\n")
-        for d, scene, number, state, key, sec in rows:
-            f.write(f"{d:.3f}\t{scene}\t{number}\t{state}\t{key}\t{sec}\n")
+        f.write("dist\tscene\tline\tstate\tvideo\tseconds\tfine\n")
+        for d, scene, number, state, key, sec, fine in rows:
+            f.write(f"{d:.3f}\t{scene}\t{number}\t{state}\t{key}\t{sec}\t{fine:.3f}\n")
 
 
 if __name__ == "__main__":

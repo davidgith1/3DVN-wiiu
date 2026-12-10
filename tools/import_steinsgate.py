@@ -100,7 +100,9 @@ CHA_CUT = {1142, 1143, 1144, 1145, 252}   # 252: the playthrough (Mayuri gone at
 # capsule-toy inset; her first pose gone before the second as Okabe returns to the hall);
 # 334 flashes the screen (a fade on buffer 2) and the characters go: the scream in the hall
 CHA_FLASH = 334
-# the game's cuts are 1142, buffer 2 loaded, 1144: 1144 brings that picture in (all 8 in chapter 1)
+# the game's cuts are 1142, a buffer loaded, 1144: 1144 brings in the buffer whose bit is the low
+# byte of ScrWork[51] (2 mostly, 16; the high bits pick the transition)
+CUT_WORK = 51
 CUT_IN = 1144
 # flag 2410 off: the characters on screen step aside (kept); on again: whoever came meanwhile
 # goes and they are back (chapter 1: the intro's Mayuri gives way to the memory of her first
@@ -1415,6 +1417,8 @@ class Converter:
                     plate = self.date_plate(t[3])
                     if plate:
                         out.append(f"phone date {plate}")
+                if len(t) == 4 and t[:3] == ["op28", CUT_WORK, "op14"] and isinstance(t[3], int):
+                    self.cut_work = t[3]
                 if len(t) == 4 and t[:3] == ["op28", BGM_FADE_WORK, "op14"] and isinstance(t[3], int):
                     self.bgm_fade = t[3]
                 if len(t) == 4 and t[:3] == ["op28", SE_FADE_WORK, "op14"] and isinstance(t[3], int):
@@ -1610,13 +1614,17 @@ class Converter:
             self.cha = {k: v for k, v in self.cha.items() if k in self.cha_dirty}
             if name == "InstCallFar" and args[1] == CHA_FLASH:
                 out.append("flash 0.6")
-            if name == "InstCallFar" and args[1] == CUT_IN and self.layers[1]["pic"] is not None:
-                # the cut's new shot: buffer 2, loaded between 1142 and 1144, is the scene now, with
-                # its view (the workshop when Kurisu visits the lab; SG02_07's street seen close as
-                # Suzuha talks, as in the playthrough)
-                self.layers[0].update(pic=self.layers[1]["pic"], shown=True,
-                                      **{f: self.layers[1][f] for f in VIEW_FIELDS})
-                self.layers[1]["shown"] = False
+            src = (getattr(self, "cut_work", 2) & 0xFF).bit_length() - 1
+            if name == "InstCallFar" and args[1] == CUT_IN and 0 < src < LAYERS \
+                    and self.layers[src]["pic"] is not None:
+                # the cut's new shot: the buffer ScrWork[51] names (its low byte: 2 mostly; 16
+                # holding the room's own picture, ScrWork[4507], when an @channel page in buffer
+                # 2 has gone: SG05_08's lab, as in the playthrough) is the scene now, with its
+                # view (the workshop when Kurisu visits the lab; SG02_07's street seen close as
+                # Suzuha talks)
+                self.layers[0].update(pic=self.layers[src]["pic"], shown=True,
+                                      **{f: self.layers[src][f] for f in VIEW_FIELDS})
+                self.layers[src]["shown"] = False
             return out
         if name == "InstBGMplay" and isinstance(args[-1], int):
             music = self.media("bgm", args[-1], self.write_audio("bgm"))

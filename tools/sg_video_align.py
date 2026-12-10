@@ -16,6 +16,7 @@ Writes DIR/report.tsv (scene, first line of the screen, its state, video, second
 worst first) and DIR/<scene>_<line>.jpg (video left, conversion right) for the worst --pairs
 screens of each scene. Needs ffmpeg, numpy and Pillow."""
 import argparse
+import copy
 import os
 import re
 import subprocess
@@ -58,10 +59,12 @@ def small(img):
     return np.asarray(img.convert("L").resize((TW, TH), Image.BILINEAR), dtype=np.float32)[:TOP]
 
 
-def screens(game, scene):
+def screens(game, scene, start=None):
     """[(first line number, state)] of a scene: the state at each text line, runs of the same
-    state as one (both sides of an if / else in turn: the video shows one of them)"""
-    state = {"bg": None, "sprites": {}, "camera": None, "phone": False}
+    state as one (both sides of an if / else in turn: the video shows one of them), and the
+    state at its end. `start`: the state the scene begins in (the scene before's end; the
+    engine keeps its picture and characters)"""
+    state = copy.deepcopy(start) if start else {"bg": None, "sprites": {}, "camera": None, "phone": False}
     out = []
     with open(os.path.join(game, "s", scene + ".3vs"), encoding="utf-8") as f:
         for number, line in enumerate(f, 1):
@@ -84,7 +87,7 @@ def screens(game, scene):
                       "phone": state["phone"]}
                 if not out or out[-1][1] != st:
                     out.append((number, st))
-    return out
+    return out, state
 
 
 def text_lines(game, scene):
@@ -195,10 +198,11 @@ def main():
                 spans.setdefault(scene, {})[i] = pts
     order = sorted(set(os.path.splitext(n)[0] for n in os.listdir(os.path.join(a.game, "s"))))
     rows = []
+    end_state = None
     for scene in order:
+        scr, end_state = screens(a.game, scene, end_state)   # (name order: the story's, endings aside)
         if want and scene not in want:
             continue
-        scr = screens(a.game, scene)
         if not scr:
             continue
         text = text_lines(a.game, scene)

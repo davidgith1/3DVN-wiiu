@@ -119,4 +119,7 @@ which is how the flow, the windows and the threads above were found.
 - The phone's address book, web browser beyond the @channel pages, and its settings
   (ringtones, wallpapers) are not interactive; the achievements are not kept.
 - Camera moves between two views are shown at their end; some screen effects (shakes,
-  lightning) are simpler than the game's.
+  lightning) are simpler than the game's, and the masked wipes between pictures are plain
+  fades.
+- Sound effects stop when the next line begins (3DVN's rule for one-shot sounds); loops
+  play on as in the game.

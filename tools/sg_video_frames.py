@@ -11,7 +11,8 @@ moment composed from the conversion's own pictures, with a difference score.
 or a YouTube id (the stream is read in place with ffmpeg, no download). Writes DIR/<scene>_
 <line>.jpg (video left, conversion right) and DIR/report.tsv sorted worst first. The score is
 the mean difference of the two pictures above the text box, blurred (0 same .. 1 different);
-camera views are not applied to the composition, so zoomed shots score worse. Needs ffmpeg,
+camera views and pans are applied as the engine draws them (play.c start_effect, draw.c), at
+their end point. Needs ffmpeg,
 yt-dlp (for ids), numpy and Pillow."""
 import argparse
 import io
@@ -40,19 +41,11 @@ def scene_states(game, scene):
             if not words:
                 continue
             if words[0] == "bg" and len(words) > 1:
-                state["bg"] = words[1]
-                state["camera"] = None
-            elif words[0] == "show" and len(words) >= 3:
-                m = re.match(r"show (\S+) (\S+) at (-?[\d.]+) (-?[\d.]+)", line)
-                if m:
-                    state["sprites"][m.group(1)] = (m.group(2), float(m.group(3)), float(m.group(4)))
-            elif words[0] == "hide" and len(words) > 1:
-                if words[1] == "*":
-                    state["sprites"] = {}
-                else:
-                    state["sprites"].pop(words[1], None)
+                state["bg"] = words[1]   # the engine keeps the camera across a new background
+            elif words[0] in ("show", "hide"):
+                sprite_line(state, line)
             elif words[0] == "camera":
-                state["camera"] = None if len(words) > 1 and words[1] == "c" else " ".join(words[1:])
+                state["camera"] = camera(words[1:])
             elif line.startswith("phone up"):
                 state["phone"] = True
             elif line.startswith("phone down"):
@@ -63,8 +56,54 @@ def scene_states(game, scene):
     return out
 
 
+def sprite_line(state, line):
+    """a show / hide line on state["sprites"]: {name: (asset, x, y)} kept in the engine's
+    drawing order (play.c: one shown anew takes the first free place of 8)"""
+    places = state.setdefault("places", [None] * 8)
+    words = line.split()
+    if words[0] == "hide" and len(words) > 1:
+        if words[1] == "*":
+            places[:] = [None] * 8
+        elif words[1] in places:
+            places[places.index(words[1])] = None
+        state["sprites"].pop(words[1], None) if words[1] != "*" else state["sprites"].clear()
+    m = re.match(r"show (\S+) (\S+) at (-?[\d.]+) (-?[\d.]+)", line)
+    if m:
+        name = m.group(1)
+        if name not in places and None in places:
+            places[places.index(None)] = name
+        state["sprites"][name] = (m.group(2), float(m.group(3)), float(m.group(4)))
+    # the dict in drawing order
+    state["sprites"] = {n: state["sprites"][n] for n in places if n is not None and n in state["sprites"]}
+
+
+def camera(args):
+    """(pan x, pan y, zoom) a camera command ends at, as play.c start_effect sets it; None is
+    the plain view"""
+    if len(args) >= 5 and args[0] == "view":
+        vx, vy, vw, vh = (float(v) for v in args[1:5])
+        if vw <= 1 or vh <= 1:
+            return None
+        z = 240.0 / vh
+        return (-(vx + vw / 2 - 200) * z, -(vy + vh / 2 - 120) * z, z)
+    small = "small" in args
+    zoom, reach = (1.05, 10.0) if small else (1.12, 24.0)
+    angle = next((w for w in args if w in ("l", "c", "r", "d")), "c")
+    return {"l": (reach, 0.0, zoom), "r": (-reach, 0.0, zoom), "d": (0.0, -reach / 2, zoom)}.get(angle)
+
+
+def apply_camera(img, cam):
+    """draw.c: a scene point p goes to the middle + (p - middle) * zoom + pan"""
+    if cam is None:
+        return img
+    px, py, z = cam
+    cx, cy = W / 2, H / 2
+    return img.transform((W, H), Image.AFFINE, (1 / z, 0, cx - (cx + px) / z, 0, 1 / z, cy - (cy + py) / z),
+                         resample=Image.BILINEAR)
+
+
 def key(st):
-    return (st["bg"], tuple(sorted(st["sprites"].items())), st["camera"], st["phone"])
+    return (st["bg"], tuple(st["sprites"].items()), st["camera"], st["phone"])
 
 
 def compose(game, st):
@@ -80,12 +119,12 @@ def compose(game, st):
             img.paste(pic.resize((W, H)) if pic.size != (W, H) else pic, (0, 0))
     elif bg and bg.startswith("#") and len(bg) == 7:
         img.paste(tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5)), (0, 0, W, H))
-    for name, x, y in sorted(st["sprites"].values()):
+    for name, x, y in st["sprites"].values():   # in drawing order
         path = os.path.join(game, "sprites", name + ".png")
         if os.path.exists(path):
             pic = Image.open(path).convert("RGBA")
             img.paste(pic, (int(round(SCENE_X + x)), int(round(y))), pic)
-    return img
+    return apply_camera(img, st["camera"])
 
 
 _URLS = {}
@@ -150,7 +189,7 @@ def main():
             pair.paste(shot, (0, 16))
             pair.paste(ours, (W + 6, 16))
             label = f"{scene} line {number} {voice} @{float(seconds) / 60:.1f}min diff {diff:.2f}" \
-                    + (f" camera {st['camera']}" if st["camera"] else "") + (" phone" if st["phone"] else "")
+                    + (" camera %.0f,%.0f x%.2f" % st["camera"] if st["camera"] else "") + (" phone" if st["phone"] else "")
             ImageDraw.Draw(pair).text((2, 2), label, fill=(0, 0, 0))
             name = f"{scene}_{int(number):05d}.jpg"
             pair.save(os.path.join(a.out, name), quality=85)

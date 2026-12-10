@@ -91,6 +91,22 @@ python3 tools/sg_video_match.py steinsgate part1.m4a --out lines.tsv
 python3 tools/sg_video_frames.py steinsgate lines.tsv --video part1.m4a=V-JoOuoNU1M --out cmp
 ```
 
+Players who read fast cut most voices short, so only some lines are found by their voices
+(about 60-70% in the LLAMP longplay's chapters 1-6, a few percent in DEMI-FIEND's later
+parts). `sg_video_align.py` places each scene by its sure voice lines and then follows it by
+the pictures: every screen of the scene (what is shown at each text line) is found in the
+video in order, and those the video never shows come out worst. Both tools draw the camera
+views and the characters' order as the engine does.
+
+```sh
+yt-dlp -f 'bv*[height<=240]' -o 'videos/%(id)s.%(ext)s' https://www.youtube.com/watch?v=4QK6xfRXWnM
+python3 tools/sg_video_align.py steinsgate lines.tsv --videos videos --out align
+```
+
+Playthroughs used: LLAMP's "No Commentary Longplay" (5 parts: chapters 0-8, the True route's
+choices) and DEMI-FIEND's "STEINS;GATE (VN)" parts 28-50 (chapter 6 to the True ending, with
+the Suzuha, Faris and Ruka endings).
+
 `tools/sg_flow.py` disassembles a script with its expressions written out (`MAIN00`, a scene),
 which is how the flow, the windows and the threads above were found.
 

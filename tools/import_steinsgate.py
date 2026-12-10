@@ -50,7 +50,13 @@ LAYERS, LAYER_FLAG, LAYER_WORK, LAYER_STRIDE, LAYER_PRIO = 8, 2400, 4500, 40, 8
 # field 11 = 16 with a colour: a tint over what is behind, field 10 / 256 strong (the game's
 # darkened scenes: black at 128); macros 504 and 510 bring in the buffer just loaded
 LAYER_LEVEL, LAYER_MODE, TINT_MODE = 10, 11, 16
-LAYER_SHOW = {504, 510}
+# mode 22: the picture in grey and negative (once: SG01_07, the shop behind Suzuha as Okabe
+# first sees her; measured from the playthrough: 255 - its brightness)
+NEGATIVE_MODE = 22
+# MACROSYS 503 + k (label 490) fades buffer k in: shown, its mode back to 0; 525 + k (label
+# 511) fades it out: hidden, mode 0 (SG01_07: the shop back from negative behind Suzuha)
+LAYER_FADE_IN = {503 + k: k for k in range(8)}
+LAYER_FADE_OUT = {525 + k: k for k in range(8)}
 # an inset picture (IBG..., cut out) over the scene is drawn in front of the characters, as
 # a sprite in the last slot ("_b": 3DVN draws those after the others); field 0 / 32 is its
 # shift right in 1920 pixels (the capsule toys: 8032, 251 px as in the playthrough)
@@ -380,8 +386,8 @@ class Converter:
         # the game's picture buffers 1, 2, 4 ... 128 (k = 0 ... 7): what each holds (an archive
         # entry, a colour "#rrggbb" or None), whether it is shown (flag 2400 + k) and its place in
         # the drawing order (ScrWork[4500 + 40k + 8]; on a tie the lower buffer is in front)
-        self.layers = [dict({"pic": None, "shown": False, "prio": 0, "level": 0, "mode": 0},
-                            **{f: 0 for f in VIEW_FIELDS}) for _ in range(LAYERS)]
+        self.layers = [dict({"pic": None, "shown": False, "prio": 0 if k == 0 else 14, "level": 0, "mode": 0},
+                            **{f: 0 for f in VIEW_FIELDS}) for k in range(LAYERS)]   # as reset
         self.inset_shown = None   # (sprite, x, y) of the inset in front, or None
         self.last_cha = None
         self.last_loaded = 0
@@ -453,7 +459,9 @@ class Converter:
                     pic = "%s%02x" % (pic, level * 255 // 256)   # "#rrggbbaa": see-through
             if isinstance(pic, int):
                 box = self.view_box(self.layers[k])
-                if box is not None:
+                if self.layers[k]["mode"] == NEGATIVE_MODE:
+                    pic = ("n", pic, box)
+                elif box is not None:
                     pic = ("z", pic, box)
             stack.append(pic)
             if (isinstance(pic, str) and len(pic) == 7) or (isinstance(pic, int) and not self.bg_has_alpha(pic)) \
@@ -472,7 +480,8 @@ class Converter:
             if isinstance(p, str):
                 return p[1:]
             if isinstance(p, tuple):
-                return os.path.splitext(self.arc["bg"].name(p[1]))[0].lower() + "_v%d_%d_%d_%d" % p[2]
+                return os.path.splitext(self.arc["bg"].name(p[1]))[0].lower() \
+                    + ("_v%d_%d_%d_%d" % p[2] if p[2] is not None else "") + ("_neg" if p[0] == "n" else "")
             return os.path.splitext(self.arc["bg"].name(p))[0].lower()
         names = [label(p) for p in stack]
         base = "__".join(reversed(names))   # named after the front picture (ev_... stays ev_...)
@@ -484,9 +493,15 @@ class Converter:
                 if isinstance(p, str):
                     part = Image.new("RGBA", image.size, p)
                 elif isinstance(p, tuple):   # the buffer's view: that part, filling the screen
-                    x0, y0, x1, y1 = p[2]
-                    part = self.bg_rgba(p[1]).crop((round(x0 * 1.5), round(y0 * 1.5), round(x1 * 1.5),
-                                                    round(y1 * 1.5))).resize(image.size, Image.LANCZOS)
+                    part = self.bg_rgba(p[1])
+                    if p[2] is not None:
+                        x0, y0, x1, y1 = p[2]
+                        part = part.crop((round(x0 * 1.5), round(y0 * 1.5), round(x1 * 1.5),
+                                          round(y1 * 1.5))).resize(image.size, Image.LANCZOS)
+                    if p[0] == "n":   # mode 22: grey, negative (as the playthrough shows)
+                        from PIL import ImageOps
+                        grey = ImageOps.invert(part.convert("L"))
+                        part = Image.merge("RGBA", (grey, grey, grey, part.getchannel("A")))
                 else:
                     part = self.bg_rgba(p)
                 image.alpha_composite(part.resize(image.size) if part.size != image.size else part)
@@ -710,7 +725,7 @@ class Converter:
                 self.cg_up = line.split()[1].lower().startswith(("ev_", "col_"))
                 out.append(line)
                 if not self.cg_up and self.cg_waiting:
-                    out += [re.sub(r"( fade [0-9.]+)?$", " fade 0.3", l) for l in self.cg_waiting.values()]
+                    out += [re.sub(r"( fade [0-9.]+)?$", " fade 0.3", l, count=1) for l in self.cg_waiting.values()]
                     self.cg_waiting = {}
                 continue
             if line.startswith("hide "):
@@ -1006,6 +1021,11 @@ class Converter:
         decisions, path = self.decisions(scene, d, program)
         out = [f"# {scene}"]
         self.emit_parts(scene, d, offs, parts, decisions, path, (), out)
+        # the next scene starts with the whole screen (the game resets its zoom with the next
+        # script; the engine keeps a camera view until told, e.g. SG07_12's last close-up)
+        if getattr(self, "camera_now", "camera c 0.5") != "camera c 0.5":
+            out.append("camera c 0")
+            self.camera_now = "camera c 0.5"
         return out
 
     def decisions(self, scene, d, program):
@@ -1165,6 +1185,57 @@ class Converter:
                 self.emit_parts(scene, d, offs, parts, decisions, path, prefix + ((n, 0),), out)
                 out.append("end")
 
+    def in_order(self, line):
+        """3DVN draws its sprites in the order of their places in its list (one shown anew takes
+        the first free place; the list is saved as it is). The game draws a lower character
+        buffer in front of a higher one (SG03_01: Kurisu, buffer 4, in front of Daru, 5, who
+        came after her) and an inset in front of them all. A show that would land out of that
+        order takes them all away at once and shows them again from the back: the line(s)"""
+        places = self.__dict__.setdefault("places", [None] * 8)   # the engine's list: names
+        shows = self.__dict__.setdefault("place_shows", {})        # name: its last show line
+        fresh = self.__dict__.setdefault("place_fresh", set())      # shown since the last text
+        words = line.split()
+        if re.match(r'^(c\d+: )?"', line):
+            fresh.clear()
+            return [line]
+        if len(words) >= 2 and words[0] == "hide":
+            if words[1] == "*":
+                places[:] = [None] * len(places)
+            elif words[1] in places:
+                places[places.index(words[1])] = None
+            return [line]
+        if len(words) < 3 or words[0] != "show" or not re.fullmatch(r"ch\d+", words[1]):
+            return [line]
+        name = words[1]
+
+        def front(n):   # larger: nearer the front
+            asset = shows[n].split()[2]
+            return 100 if asset.startswith("ibg") else -int(n[2:])
+
+        shows[name] = line
+        fresh.add(name)
+        if name in places:
+            return [line]
+        if None not in places:
+            return [line]
+        at = places.index(None)
+        bad = any(other is not None and ((k < at and front(other) > front(name)) or
+                                        (k > at and front(other) < front(name)))
+                  for k, other in enumerate(places))
+        if not bad:
+            places[at] = name
+            return [line]
+        on = [n for n in places if n is not None] + [name]
+        on.sort(key=front)                       # from the back
+        out = [f"hide {n}" for n in places if n is not None]
+        for n in on:
+            again = shows[n]
+            if n not in fresh:                   # already on screen: back at once
+                again = re.sub(r" fade [\d.]+$", "", again)
+            out.append(again)
+        places[:] = on + [None] * (len(places) - len(on))
+        return out
+
     def run_block(self, d, offs, ops, out):
         for at, key, name, args in ops:
             if name == "expr":
@@ -1223,7 +1294,7 @@ class Converter:
                     # opening an attachment a line later still)
                     self.screen_next.append([line, 2 if line.startswith("phone screen attach") else 1])
                     continue
-                out.append(line)
+                out += self.in_order(line)
                 if re.match(r'^(c\d+: )?"', line) and self.screen_next:
                     for entry in self.screen_next:
                         entry[1] -= 1
@@ -1313,10 +1384,18 @@ class Converter:
             self.layers[args[0] - LAYER_FLAG]["shown"] = name == "InstSetFlag"
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_RESET:
-            self.layers[LAYER_RESET[args[1]]].update(prio=0, level=0, mode=0, loaded=False, **{f: 0 for f in VIEW_FIELDS})
+            # MACROSYS label 3: the buffer's flag off, its fields 0, its priority (field 8) 0 for
+            # buffer 1 and 14 for the others, so a reset buffer 2 is in front of buffer 1 (the
+            # maids' picture over the last scene's station, SG01_10)
+            k = LAYER_RESET[args[1]]
+            self.layers[k].update(prio=0 if k == 0 else 14, level=0, mode=0, loaded=False, shown=False,
+                                  **{f: 0 for f in VIEW_FIELDS})
             return []
-        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_SHOW:
-            self.layers[self.last_loaded]["shown"] = True
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_FADE_IN:
+            self.layers[LAYER_FADE_IN[args[1]]].update(shown=True, mode=0, level=0)
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_FADE_OUT:
+            self.layers[LAYER_FADE_OUT[args[1]]].update(shown=False, mode=0, level=0)
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYERS_OUT:
             for layer in self.layers:

@@ -53,6 +53,11 @@ LAYER_LEVEL, LAYER_MODE, TINT_MODE = 10, 11, 16
 # mode 22: the picture in grey and negative (once: SG01_07, the shop behind Suzuha as Okabe
 # first sees her; measured from the playthrough: 255 - its brightness)
 NEGATIVE_MODE = 22
+# a colour buffer (mode 16) through mask.mpk's picture 17 (0 at the top and bottom edges, 255 in
+# the middle): the colour where the mask is below its level, field 15 the soft edge. The game's
+# letterbox, 122 times: black bands over the picture and the characters (SG07_02, measured
+# from the playthrough). 3DVN: a picture of it in front of everything, sprite LETTERBOX_SPRITE
+LETTERBOX_MASK, LETTERBOX_SPRITE = 17, "ch9"
 # MACROSYS 503 + k (label 490) fades buffer k in: shown, its mode back to 0; 525 + k (label
 # 511) fades it out: hidden, mode 0 (SG01_07: the shop back from negative behind Suzuha)
 LAYER_FADE_IN = {503 + k: k for k in range(8)}
@@ -63,7 +68,7 @@ LAYER_FADE_OUT = {525 + k: k for k in range(8)}
 INSET_SLOT, LAYER_X = 7, 0
 # macro 395 moves the character loaded last to ScrWork[5100] (Mayuri beside the capsule toys)
 CHA_MOVE, CHA_MOVE_X = 395, 5100
-LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LAYER_X: "x", 1: "y",
+LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LAYER_X: "x", 1: "y", 14: "mask", 15: "soft",
                 2: "rx", 3: "ry", 4: "zoom", 5: "rw", 6: "rh", 9: "view"}
 # a buffer's view of its picture (1280x720 screen units): field 9 = 2: centred on (x, y) at
 # zoom / 1000; field 9 = 1: the rectangle rx, ry, rw, rh. The cafe in chapter 1, the lab's
@@ -84,6 +89,8 @@ PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 220: "phone d
 # (buffer 6) 63 + k reset buffer k (x 640, face 1); 163 and the like then show it (3DVN: at
 # the next line); 29 and 336 take them all away
 CHA_WORK, CHA_STRIDE, CHA_X, CHA_FACE = 5100, 40, 0, 12
+# and its height (field 1; 360 the middle) and scale (5 / 6, per mille), reset to 360 / 1000
+CHA_FIELDS = {CHA_X: "x", 1: "y", 5: "zx", 6: "zy", CHA_FACE: "face"}
 CHA_RESET = {63 + k: k for k in range(8)}
 # characters leave: 29 releases them all, 336 takes them away (as the playthrough shows: e.g.
 # before the explosion); 1142-1145 start the game's cut transition (label 1301) to another
@@ -371,7 +378,7 @@ class Converter:
         self.steam, self.out = steam, out
         self.scripts = script_mpk
         self.official = Mpk(os.path.join(steam, "script.mpk"))
-        self.arc = {n: Mpk(os.path.join(steam, n + ".mpk")) for n in ("bg", "bgm", "se", "voice", "chara")}
+        self.arc = {n: Mpk(os.path.join(steam, n + ".mpk")) for n in ("bg", "bgm", "se", "voice", "chara", "mask")}
         self.shown = {}      # character slot -> (sprite name, x, y) shown
         self.cha = {}        # character slot -> {"eid", "x", "face"} as the script set them
         self.cha_dirty = set()
@@ -386,7 +393,8 @@ class Converter:
         # the game's picture buffers 1, 2, 4 ... 128 (k = 0 ... 7): what each holds (an archive
         # entry, a colour "#rrggbb" or None), whether it is shown (flag 2400 + k) and its place in
         # the drawing order (ScrWork[4500 + 40k + 8]; on a tie the lower buffer is in front)
-        self.layers = [dict({"pic": None, "shown": False, "prio": 0 if k == 0 else 14, "level": 0, "mode": 0},
+        self.layers = [dict({"pic": None, "shown": False, "prio": 0 if k == 0 else 14, "level": 0, "mode": 0,
+                             "mask": 0, "soft": 16},
                             **{f: 0 for f in VIEW_FIELDS}) for k in range(LAYERS)]   # as reset
         self.inset_shown = None   # (sprite, x, y) of the inset in front, or None
         self.last_cha = None
@@ -433,6 +441,7 @@ class Converter:
         """what the buffers show now: a picture name for `bg` (the front one; a composite of
         the shown buffers when the front one has transparent parts, e.g. a figure cut out over
         a room), or None when nothing is shown"""
+        self.letterbox_want = None
         # buffer 128 shown after a reset without a picture loaded is the game's zoom of the whole
         # screen (Mayuri close at the station in chapter 1), not its old picture: not followed here
         order = sorted((k for k, layer in enumerate(self.layers) if layer["shown"] and layer["pic"] is not None
@@ -451,6 +460,12 @@ class Converter:
                 self.inset_want = self.inset(self.layers[k]["pic"], self.layers[k]["x"] if self.layers[k]["view"] != 2 else 0)
         for k in reversed(order):
             pic = self.layers[k]["pic"]
+            if isinstance(pic, str) and self.layers[k]["mode"] == TINT_MODE \
+                    and self.layers[k].get("mask") == LETTERBOX_MASK:
+                level = min(max(self.layers[k]["level"], 0), 256)
+                if level > 0 and self.letterbox_want is None:
+                    self.letterbox_want = self.letterbox(pic, level, max(1, self.layers[k].get("soft") or 16))
+                continue
             if isinstance(pic, str) and self.layers[k]["mode"] == TINT_MODE:
                 level = min(max(self.layers[k]["level"], 0), 256)
                 if level == 0:
@@ -580,7 +595,7 @@ class Converter:
         out = []
         if name is None or name == self.bg_shown:
             self.scene_seen = scene
-            return out + self.inset_lines() + self.camera_lines()
+            return out + self.inset_lines() + self.letterbox_lines() + self.camera_lines()
         covering = name.startswith(("ev_", "col_")) or name in ("black", "white")
         # a new scene picture, in buffer 1 or another (chapter 1's introductions: Daru over
         # one picture, then Mayuri alone over the lab)
@@ -595,7 +610,38 @@ class Converter:
             self.shown = {}
         self.scene_seen = scene
         self.bg_shown = self.current_bg = name
-        return out + [f"bg {name} fade 0.4"] + self.inset_lines() + self.camera_lines()
+        return out + [f"bg {name} fade 0.4"] + self.inset_lines() + self.letterbox_lines() + self.camera_lines()
+
+    def letterbox(self, colour, level, soft):
+        """the letterbox picture: the colour where mask 17 is below the level, soft edge `soft`
+        wide; its sprite name (in front: "_b")"""
+        base = f"lbox_{colour[1:7]}_{level:03d}_{soft}_b"
+        if ("sprites", base) not in self.done:
+            from PIL import Image
+            import numpy as np
+            self.done.add(("sprites", base))
+            mask = np.array(Image.open(io.BytesIO(self.arc["mask"].read(self.arc["mask"].by_id[LETTERBOX_MASK])))
+                            .convert("L"))
+            mask[0] = mask[1]   # its first row is white (the playthrough shows black up to the edge)
+            mask = Image.fromarray(mask)
+            for folder, size in (("hd/sprites", (1920, 1080)), ("sprites", (427, 240))):
+                m = np.asarray(mask.resize(size, Image.BILINEAR), dtype=np.float32)
+                alpha = np.clip((level - m) / soft + 0.5, 0, 1)
+                rgba = np.zeros(size[::-1] + (4,), dtype=np.uint8)
+                rgba[..., :3] = [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
+                rgba[..., 3] = (alpha * 255).round().astype(np.uint8)
+                os.makedirs(os.path.join(self.out, folder), exist_ok=True)
+                Image.fromarray(rgba, "RGBA").save(os.path.join(self.out, folder, base + ".png"))
+        return base
+
+    def letterbox_lines(self):
+        want = getattr(self, "letterbox_want", None)
+        if want == getattr(self, "letterbox_shown", None):
+            return []
+        self.letterbox_shown = want
+        if want is None:
+            return [f"hide {LETTERBOX_SPRITE} fade 0.3"]
+        return [f"show {LETTERBOX_SPRITE} {want} at -13 0 fade 0.3"]
 
     def inset_lines(self):
         want = getattr(self, "inset_want", None)
@@ -613,7 +659,14 @@ class Converter:
         centre of a 1920x1080 screen as the game does at x 640 (of 1280), cut at its bottom
         edge; left / top: where the cut picture's corner was on that screen. The sizes are the
         sheets' own: NAME_AL* close-ups, _AM* standing, _AS* further away"""
-        key = (eid, face)
+        return self.sprite_at(eid, face)
+
+    def sprite_at(self, eid, face=1, zx=1000, zy=1000, height=360):
+        """sprite() at the character buffer's scale (fields 5 / 6, per mille, about its point)
+        and height (field 1, 360 the middle of the 720-high screen): the body composed below the
+        screen too, then scaled and moved, then cut at the screen's bottom edge (SG07_02:
+        Suzuha's face twice as large)"""
+        key = (eid, face) if (zx, zy, height) == (1000, 1000, 360) else (eid, face, zx, zy, height)
         if key in self.sprites:
             return self.sprites[key]
         self.sprites[key] = None
@@ -633,10 +686,15 @@ class Converter:
         if 0x20000000 | face not in states:
             face = faces[0] & 0xFFFF if faces else 0
         base = os.path.splitext(sheet_name)[0].lower() + f"_f{face}"
+        if (zx, zy) != (1000, 1000):
+            base += f"_z{zx}" if zx == zy else f"_z{zx}x{zy}"
+        if height != 360:
+            base += f"_y{height}"
         table = 8 + 12 * count
+        tall = 2160 if key != (eid, face) else 1080   # the body below the screen, to scale up
 
         def compose(mouth):
-            canvas = Image.new("RGBA", (1920, 1080), (0, 0, 0, 0))
+            canvas = Image.new("RGBA", (1920, tall), (0, 0, 0, 0))
             for sid in (1, 0x20000000 | face, 0x40000000 | (face << 8) | mouth):
                 if sid not in states:
                     continue
@@ -645,7 +703,14 @@ class Converter:
                     x, y, u, v = struct.unpack_from("<ffff", d, table + 16 * (start + j))
                     tile = sheet.crop((int(u), int(v), int(u) + 30, int(v) + 30))
                     canvas.alpha_composite(tile, (int(960 + x), int(540 + y)))
-            return canvas
+            if tall == 1080:
+                return canvas
+            # scaled about the point (960, 540), moved by the height, onto the screen's 1920x1080
+            w, h = max(1, round(1920 * zx / 1000)), max(1, round(tall * zy / 1000))
+            big = canvas.resize((w, h), Image.LANCZOS)
+            screen = Image.new("RGBA", (1920, 1080), (0, 0, 0, 0))
+            screen.paste(big, (round(960 - 960 * zx / 1000), round(540 - 540 * zy / 1000 + (height - 360) * 1.5)))
+            return screen
         closed = compose(0)
         box = closed.getbbox()
         if box is None:
@@ -675,10 +740,10 @@ class Converter:
                 and isinstance(t[3], int) and CHA_WORK <= t[1] < CHA_WORK + 8 * CHA_STRIDE):
             return False
         slot, field = divmod(t[1] - CHA_WORK, CHA_STRIDE)
-        if field not in (CHA_X, CHA_FACE):
+        if field not in CHA_FIELDS:
             return False
         cha = self.cha.setdefault(slot, {"eid": None, "x": 640, "face": 1})
-        cha["x" if field == CHA_X else "face"] = t[3]
+        cha[CHA_FIELDS[field]] = t[3]
         self.cha_dirty.add(slot)
         return True
 
@@ -693,7 +758,8 @@ class Converter:
         self.cha_reset = set()
         for slot in sorted(self.cha_dirty):
             cha = self.cha.get(slot)
-            made = self.sprite(cha["eid"], cha["face"]) if cha and cha["eid"] is not None else None
+            made = self.sprite_at(cha["eid"], cha["face"], cha.get("zx", 1000), cha.get("zy", 1000),
+                                  cha.get("y", 360)) if cha and cha["eid"] is not None else None
             if made is None:
                 continue
             name, left, top = made
@@ -1210,6 +1276,8 @@ class Converter:
 
         def front(n):   # larger: nearer the front
             asset = shows[n].split()[2]
+            if n == LETTERBOX_SPRITE:
+                return 200
             return 100 if asset.startswith("ibg") else -int(n[2:])
 
         shows[name] = line
@@ -1282,6 +1350,7 @@ class Converter:
             for line in self.cg_cover(self.op(d, offs, name, args)):
                 if line.startswith("hide * "):
                     self.inset_shown = None
+                    self.letterbox_shown = None
                 # a phone the story showed goes away when the scene changes (the game's own
                 # macros put it away in ways not followed here)
                 if line.startswith("bg ") and self.phone_shown:
@@ -1353,9 +1422,13 @@ class Converter:
             self.last_loaded = k
             if k == 0:
                 # a new scene picture: what the other buffers showed goes (the playthrough: the
-                # red screen ends at the black one; buffers loaded after it still show)
+                # red screen ends at the black one; buffers loaded after it still show). Not
+                # for a cut-out inset, shown over them (SG11_08: the manhole over the street)
+                inset = isinstance(pic, int) and self.arc["bg"].name(pic).upper().startswith("IBG") \
+                    and self.bg_has_alpha(pic)
                 for other in self.layers[1:]:
-                    other["shown"] = False
+                    if not inset:
+                        other["shown"] = False
                 if isinstance(pic, int):
                     self.scene_bg = self.media("bg", pic, self.write_bg)
             return []
@@ -1389,7 +1462,7 @@ class Converter:
             # maids' picture over the last scene's station, SG01_10)
             k = LAYER_RESET[args[1]]
             self.layers[k].update(prio=0 if k == 0 else 14, level=0, mode=0, loaded=False, shown=False,
-                                  **{f: 0 for f in VIEW_FIELDS})
+                                  mask=0, soft=16, **{f: 0 for f in VIEW_FIELDS})
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_FADE_IN:
             self.layers[LAYER_FADE_IN[args[1]]].update(shown=True, mode=0, level=0)

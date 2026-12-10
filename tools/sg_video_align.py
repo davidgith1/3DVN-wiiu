@@ -148,7 +148,7 @@ def main():
     for scene in sorted(placed):
         hits = placed[scene]
         names = [v for v, _ in hits]
-        video = max(set(names), key=names.count)
+        video = max(sorted(set(names)), key=names.count)   # ties: the same each run
         key = re.sub(r"^part-", "", os.path.splitext(video)[0])
         if key not in files:
             print(f"{scene}: no video {key}", file=sys.stderr)

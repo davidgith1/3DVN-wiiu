@@ -97,6 +97,33 @@ def text_lines(game, scene):
                 if line.strip().startswith('"') or re.match(r"\s*c\d+:", line)]
 
 
+def time_prior(scr, sure, lo, count):
+    """screens x frames: a cost for a screen shown far from where its sure voice lines put it
+    (by line number, between them; 12 s a line beyond them; 0.01 a minute off, at most 0.04):
+    a scene that shows the same view again and again is not squeezed into its first minutes"""
+    pts = sorted((n + 1, t) for t, n in sure)   # (the voice's sfx line: its text is the next line)
+    # the sure lines in order in both (a voice found in a wrong place left out)
+    best = []
+    for n, t in pts:
+        if not best or t >= best[-1][1]:
+            best.append((n, t))
+    if len(best) < 2:
+        return np.zeros((len(scr), count), dtype=np.float32)
+    ns = np.array([b[0] for b in best], float)
+    ts = np.array([b[1] for b in best], float)
+    frames = lo + np.arange(count, dtype=np.float32)
+    out = np.empty((len(scr), count), dtype=np.float32)
+    for j, (number, _) in enumerate(scr):
+        if number < ns[0]:
+            want = ts[0] - 12 * (ns[0] - number) / 2
+        elif number > ns[-1]:
+            want = ts[-1] + 12 * (number - ns[-1]) / 2
+        else:
+            want = np.interp(number, ns, ts)
+        out[j] = np.minimum(np.abs(frames - want) / 60 * 0.01, 0.04)
+    return out
+
+
 def align(costs):
     """costs: screens x frames. Each screen gets a frame, in order (a later screen never an
     earlier frame): the frames, the least total cost"""
@@ -237,7 +264,7 @@ def main():
             ours = np.stack([small(compose(a.game, st)) for _, st in scr])
             flat = frames[:, MASK]
             costs = np.stack([np.abs(flat - o[MASK][None]).mean(axis=1) for o in ours]) / 255.0
-            path = align(costs)
+            path = align(costs + time_prior(scr, spans.get(scene, {}).get(i, []), max(0, lo), len(frames)))
             total = float(np.mean([costs[j, f] for j, f in enumerate(path)]))
             # voice-placed stretches first (the one with most sure lines), then the best fit
             rank = (0 if how == "voice" else 1, -n_sure, total)

@@ -1488,8 +1488,14 @@ class Converter:
                 self.layers[1]["shown"] = False
             return []
         if name == "InstBGswap":
-            a, b = self.layers[0], self.layers[1]
-            a["pic"], b["pic"] = b["pic"], a["pic"]
+            # (1 << j, 1 << k): buffers j and k swap pictures (13 of the 39 swaps are not 1 and 2:
+            # SG01_13's 2, 4 kept the lab as buffer 1, the banana going to buffer 3)
+            j, k = 0, 1
+            if len(args) >= 2 and all(isinstance(v, int) and v > 0 for v in args[:2]):
+                j, k = args[0].bit_length() - 1, args[1].bit_length() - 1
+            if j < LAYERS and k < LAYERS:
+                a, b = self.layers[j], self.layers[k]
+                a["pic"], b["pic"] = b["pic"], a["pic"]
         if name == "InstCHAload" and len(args) >= 3 and isinstance(args[2], int):
             # (buffer, 1 << k, sheet): character k gets this sheet; its face and x follow
             mask = args[1] if isinstance(args[1], int) and args[1] > 0 else 1

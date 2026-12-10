@@ -58,6 +58,7 @@ NEGATIVE_MODE = 22
 # letterbox, 122 times: black bands over the picture and the characters (SG07_02, measured
 # from the playthrough). 3DVN: a picture of it in front of everything, sprite LETTERBOX_SPRITE
 LETTERBOX_MASK, LETTERBOX_SPRITE = 17, "ch9"
+TINT_SPRITE = "ch8"   # the screen's colour, when in front of the characters
 # MACROSYS 503 + k (label 490) fades buffer k in: shown, its mode back to 0; 525 + k (label
 # 511) fades it out: hidden, mode 0 (SG01_07: the shop back from negative behind Suzuha)
 LAYER_FADE_IN = {503 + k: k for k in range(8)}
@@ -293,6 +294,12 @@ THREAD_READ = {x[1] for slots in CHAPTER_SLOTS.values() for x in slots if isinst
 # the story's date (ScrWork[1430] = month * 100 + day, as 728), shown on the phone's status
 # plate; the story is set in 2010
 DATE_WORK = 1430
+# a colour over the whole screen: ScrWork[4410] its colour (0xRRGGBB), [4411] how much (0-256),
+# [4412] its place among the buffers' priorities (field 8); the characters are between 1 and 11.
+# Black at 128-192 dims the scene in hundreds of places (memories, the letterbox scenes);
+# SG06_07's red. 3DVN: in front of the characters a picture of it, sprite TINT_SPRITE
+TINT_FRONT = 10
+SCREEN_TINT_WORK = 4410
 # how long the next music / sound stop fades out, in frames (60 a second): set before each
 # InstBGMstop (ScrWork[2190]) and InstSEstop (ScrWork[2191]), 1 to 128
 BGM_FADE_WORK, SE_FADE_WORK = 2190, 2191
@@ -418,6 +425,7 @@ class Converter:
         self.layers = [dict({"pic": None, "shown": False, "prio": 0 if k == 0 else 14, "level": 0, "mode": 0,
                              "mask": 0, "soft": 16, "bright": 256},
                             **{f: 0 for f in VIEW_FIELDS}) for k in range(LAYERS)]   # as reset
+        self.screen_tint = {"colour": 0, "level": 0, "prio": 100}   # ScrWork[4410-4412]
         self.inset_shown = None   # (sprite, x, y) of the inset in front, or None
         self.last_cha = None
         self.last_loaded = 0
@@ -479,8 +487,28 @@ class Converter:
                 and self.bg_has_alpha(self.layers[order[-1]]["pic"]) and len(order) > 1:
             k = order.pop()
             if self.inset_want is None:   # the front one (insets over insets: rare, the front kept)
-                self.inset_want = self.inset(self.layers[k]["pic"], self.layers[k]["x"] if self.layers[k]["view"] != 2 else 0)
+                self.inset_want = self.inset(self.layers[k]["pic"], self.layers[k]["x"] if self.layers[k]["view"] != 2 else 0,
+                                             self.layers[k]["y"] if self.layers[k]["view"] != 2 else 0)
+        tint = self.screen_tint
+        level = min(max(tint["level"], 0), 256)
+        # the screen's colour: at priority 11 and up in front of the characters too, below that
+        # (1, mostly) over the pictures behind them only (the playthroughs: SG02_10's Faris
+        # undimmed over the dimmed cafe; at frames both conversions place alike, 9 of 14 at 11
+        # best in front, 3 of 5 at 1 best behind the characters)
+        self.tint_want = None
+        colour = "#%06x" % (tint["colour"] & 0xFFFFFF)
+        if level > 0 and tint["prio"] >= TINT_FRONT:
+            self.tint_want = self.tint_sprite(colour, level)
+        elif level > 0:
+            # in front of the buffers of its priority and below
+            at = next((i for i, k in enumerate(order) if self.layers[k]["prio"] > tint["prio"]), len(order))
+            order = order[:at] + ["tint"] + order[at:]
         for k in reversed(order):
+            if k == "tint":
+                stack.append(colour if level >= 256 else "%s%02x" % (colour, level * 255 // 256))
+                if level >= 256:
+                    break
+                continue
             pic = self.layers[k]["pic"]
             if isinstance(pic, str) and self.layers[k]["mode"] == TINT_MODE \
                     and self.layers[k].get("mask") == LETTERBOX_MASK:
@@ -568,8 +596,10 @@ class Converter:
             return None
         return tuple(round(v) for v in box)
 
-    def inset(self, eid, shift):
-        """an inset picture as a sprite: (name, x, y) in the 400-wide scene area"""
+    def inset(self, eid, shift, rise=0):
+        """an inset picture as a sprite: (name, x, y) in the 400-wide scene area; `rise`: the
+        buffer's y (field 1, 720-high units) moves the picture up (the IBN 5100 at y 100 in
+        SG02_06 / SG02_14 / SG02_16, as in the playthroughs; at y 0 in SG09_05 where it was)"""
         base = os.path.splitext(self.arc["bg"].name(eid))[0].lower() + "_b"
         image = self.bg_rgba(eid)
         box = image.getchannel("A").point(lambda a: 255 if a else 0).getbbox()
@@ -583,7 +613,7 @@ class Converter:
                     (max(1, round(cut.width / scale)), max(1, round(cut.height / scale))), Image.LANCZOS)
                 part.save(os.path.join(self.out, folder, base + ".png"))
         x = round((box[0] + shift / 32 - 960) / SD_SCALE + 200)
-        y = round(box[1] / SD_SCALE)
+        y = round((box[1] - rise * 1.5) / SD_SCALE)
         return (base, x, y)
 
     def colour(self, value):
@@ -624,7 +654,7 @@ class Converter:
         out = []
         if name is None or name == self.bg_shown:
             self.scene_seen = scene
-            return out + self.inset_lines() + self.letterbox_lines() + self.camera_lines()
+            return out + self.inset_lines() + self.letterbox_lines() + self.tint_lines() + self.camera_lines()
         covering = name.startswith(("ev_", "col_")) or name in ("black", "white")
         # a new scene picture, in buffer 1 or another (chapter 1's introductions: Daru over
         # one picture, then Mayuri alone over the lab)
@@ -639,7 +669,7 @@ class Converter:
             self.shown = {}
         self.scene_seen = scene
         self.bg_shown = self.current_bg = name
-        return out + [f"bg {name} fade 0.4"] + self.inset_lines() + self.letterbox_lines() + self.camera_lines()
+        return out + [f"bg {name} fade 0.4"] + self.inset_lines() + self.letterbox_lines() + self.tint_lines() + self.camera_lines()
 
     def letterbox(self, colour, level, soft):
         """the letterbox picture: the colour where mask 17 is below the level, soft edge `soft`
@@ -662,6 +692,27 @@ class Converter:
                 os.makedirs(os.path.join(self.out, folder), exist_ok=True)
                 Image.fromarray(rgba, "RGBA").save(os.path.join(self.out, folder, base + ".png"))
         return base
+
+    def tint_sprite(self, colour, level):
+        """the screen's colour (ScrWork[4410-4412]) as a picture in front of everything"""
+        base = f"tint_{colour[1:7]}_{level:03d}_b"
+        if ("sprites", base) not in self.done:
+            from PIL import Image
+            self.done.add(("sprites", base))
+            rgba = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5)) + (min(255, level * 255 // 256),)
+            for folder, size in (("hd/sprites", (1920, 1080)), ("sprites", (427, 240))):
+                os.makedirs(os.path.join(self.out, folder), exist_ok=True)
+                Image.new("RGBA", size, rgba).save(os.path.join(self.out, folder, base + ".png"))
+        return base
+
+    def tint_lines(self):
+        want = getattr(self, "tint_want", None)
+        if want == getattr(self, "tint_shown", None):
+            return []
+        self.tint_shown = want
+        if want is None:
+            return [f"hide {TINT_SPRITE} fade 0.3"]
+        return [f"show {TINT_SPRITE} {want} at -13 0 fade 0.3"]
 
     def letterbox_lines(self):
         want = getattr(self, "letterbox_want", None)
@@ -1363,6 +1414,8 @@ class Converter:
             asset = shows[n].split()[2]
             if n == LETTERBOX_SPRITE:
                 return 200
+            if n == TINT_SPRITE:
+                return 150
             return 100 if asset.startswith("ibg") else -int(n[2:])
 
         shows[name] = line
@@ -1417,6 +1470,14 @@ class Converter:
                     plate = self.date_plate(t[3])
                     if plate:
                         out.append(f"phone date {plate}")
+                if len(t) == 4 and t[0] == "op28" and t[2] == "op14" and isinstance(t[3], int) \
+                        and t[1] in (SCREEN_TINT_WORK, SCREEN_TINT_WORK + 1, SCREEN_TINT_WORK + 2):
+                    self.screen_tint[("colour", "level", "prio")[t[1] - SCREEN_TINT_WORK]] = t[3]
+                if len(t) > 4 and t[:3] == ["op28", SCREEN_TINT_WORK + 1, "op14"] and isinstance(t[3], int) \
+                        and t[4] == "op04":
+                    # ScrWork[4411] = N - (a counter going up to N), in a loop: fading out, to 0
+                    # (171 times, mostly with no 0 written after it: SG05_17's dimming ends there)
+                    self.screen_tint["level"] = 0
                 if len(t) == 4 and t[:3] == ["op28", CUT_WORK, "op14"] and isinstance(t[3], int):
                     self.cut_work = t[3]
                 if len(t) == 4 and t[:3] == ["op28", BGM_FADE_WORK, "op14"] and isinstance(t[3], int):
@@ -1443,6 +1504,7 @@ class Converter:
                 if line.startswith("hide * "):
                     self.inset_shown = None
                     self.letterbox_shown = None
+                    self.tint_shown = None
                 # a phone the story showed goes away when the scene changes (the game's own
                 # macros put it away in ways not followed here)
                 if line.startswith("bg ") and self.phone_shown:

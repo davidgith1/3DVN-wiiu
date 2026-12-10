@@ -92,6 +92,10 @@ PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 220: "phone d
 CHA_WORK, CHA_STRIDE, CHA_X, CHA_FACE = 5100, 40, 0, 12
 # and its height (field 1; 360 the middle) and scale (5 / 6, per mille), reset to 360 / 1000
 CHA_FIELDS = {CHA_X: "x", 1: "y", 5: "zx", 6: "zy", CHA_FACE: "face"}
+# field 8: the character's colour, multiplied in (white as it is); MACROSYS 116 sets all eight to
+# the light of the background ScrWork[1] (its table at label 126: night pictures 0xC7CFCF,
+# evening ones 0xFFFBDB, the rest white), through 930, unless the table says 0
+CHA_LIGHT, LIGHT_MACRO, LIGHT_TABLE_LABEL = 8, 116, 126
 CHA_RESET = {63 + k: k for k in range(8)}
 # characters leave: 29 releases them all, 336 takes them away (as the playthrough shows: e.g.
 # before the explosion); 1142-1145 start the game's cut transition (label 1301) to another
@@ -437,6 +441,7 @@ class Converter:
                              "mask": 0, "soft": 16, "bright": 256},
                             **{f: 0 for f in VIEW_FIELDS}) for k in range(LAYERS)]   # as reset
         self.screen_tint = {"colour": 0, "level": 0, "prio": 100}   # ScrWork[4410-4412]
+        self.cha_light = {}   # character buffer -> its colour (field 8, MACROSYS 116 by background)
         self.inset_shown = None   # (sprite, x, y) of the inset in front, or None
         self.last_cha = None
         self.last_loaded = 0
@@ -708,6 +713,22 @@ class Converter:
                 Image.fromarray(rgba, "RGBA").save(os.path.join(self.out, folder, base + ".png"))
         return base
 
+    def light_table(self):
+        """MACROSYS label 126: background picture -> the colour of the characters over it"""
+        if not hasattr(self, "_light_table"):
+            self._light_table = {}
+            eid = next((k for k in self.official.by_id if (self.official.name(k) or "").upper().startswith("MACROSYS.")), None)
+            if eid is not None:
+                d = self.official.read(self.official.by_id[eid])
+                at = struct.unpack_from("<I", d, 12 + 4 * LIGHT_TABLE_LABEL)[0]
+                while at + 8 <= len(d):
+                    pic, colour = struct.unpack_from("<ii", d, at)
+                    if pic == -1:
+                        break
+                    self._light_table[pic] = colour & 0xFFFFFF
+                    at += 8
+        return self._light_table
+
     def tint_sprite(self, colour, level):
         """the screen's colour (ScrWork[4410-4412]) as a picture in front of everything"""
         base = f"tint_{colour[1:7]}_{level:03d}_b"
@@ -759,12 +780,15 @@ class Converter:
         sheets' own: NAME_AL* close-ups, _AM* standing, _AS* further away"""
         return self.sprite_at(eid, face)
 
-    def sprite_at(self, eid, face=1, zx=1000, zy=1000, height=360):
+    def sprite_at(self, eid, face=1, zx=1000, zy=1000, height=360, light=0xFFFFFF):
         """sprite() at the character buffer's scale (fields 5 / 6, per mille, about its point)
         and height (field 1, 360 the middle of the 720-high screen): the body composed below the
         screen too, then scaled and moved, then cut at the screen's bottom edge (SG07_02:
         Suzuha's face twice as large)"""
         key = (eid, face) if (zx, zy, height) == (1000, 1000, 360) else (eid, face, zx, zy, height)
+        light &= 0xFFFFFF
+        if light != 0xFFFFFF:
+            key = key + ("light", light)
         if key in self.sprites:
             return self.sprites[key]
         self.sprites[key] = None
@@ -788,8 +812,10 @@ class Converter:
             base += f"_z{zx}" if zx == zy else f"_z{zx}x{zy}"
         if height != 360:
             base += f"_y{height}"
+        if light != 0xFFFFFF:
+            base += f"_l{light:06x}"
         table = 8 + 12 * count
-        tall = 2160 if key != (eid, face) else 1080   # the body below the screen, to scale up
+        tall = 2160 if (zx, zy, height) != (1000, 1000, 360) else 1080   # the body below the screen, to scale up
 
         def compose(mouth):
             canvas = Image.new("RGBA", (1920, tall), (0, 0, 0, 0))
@@ -822,6 +848,11 @@ class Converter:
                 frames.append((f"_m{mouth}", compose(mouth)))
         for suffix, canvas in frames:
             canvas = canvas.crop(crop)
+            if light != 0xFFFFFF:   # the background's light on the character (MACROSYS 116)
+                from PIL import ImageChops
+                rgb = ImageChops.multiply(canvas.convert("RGB"),
+                                          Image.new("RGB", canvas.size, ((light >> 16) & 255, (light >> 8) & 255, light & 255)))
+                canvas = Image.merge("RGBA", rgb.split() + (canvas.getchannel("A"),))
             for folder, scale in (("hd/sprites", 1), ("sprites", SD_SCALE)):
                 os.makedirs(os.path.join(self.out, folder), exist_ok=True)
                 image = canvas if scale == 1 else canvas.resize(
@@ -838,6 +869,10 @@ class Converter:
                 and isinstance(t[3], int) and CHA_WORK <= t[1] < CHA_WORK + 8 * CHA_STRIDE):
             return False
         slot, field = divmod(t[1] - CHA_WORK, CHA_STRIDE)
+        if field == CHA_LIGHT:
+            self.cha_light[slot] = t[3]
+            self.cha_dirty.add(slot)
+            return True
         if field not in CHA_FIELDS:
             return False
         cha = self.cha.setdefault(slot, {"eid": None, "x": 640, "face": 1})
@@ -857,7 +892,8 @@ class Converter:
         for slot in sorted(self.cha_dirty):
             cha = self.cha.get(slot)
             made = self.sprite_at(cha["eid"], cha["face"], cha.get("zx", 1000), cha.get("zy", 1000),
-                                  cha.get("y", 360)) if cha and cha["eid"] is not None else None
+                                  cha.get("y", 360), self.cha_light.get(slot, 0xFFFFFF)) \
+                if cha and cha["eid"] is not None else None
             if made is None:
                 continue
             name, left, top = made
@@ -1700,6 +1736,15 @@ class Converter:
             slot = CHA_RESET[args[1]]
             self.cha[slot] = {"eid": None, "x": 640, "face": 1}
             self.cha_reset.add(slot)   # it leaves, unless loaded again before the next line
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] == LIGHT_MACRO:
+            light = self.light_table().get(getattr(self, "work1", None), 0xFFFFFF)
+            if light != 0:
+                for slot in range(8):
+                    if self.cha_light.get(slot, 0xFFFFFF) != light:
+                        self.cha_light[slot] = light
+                        if slot in self.shown:
+                            self.cha_dirty.add(slot)
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in DIP_IN:
             colour, frames = DIP_IN[args[1]]

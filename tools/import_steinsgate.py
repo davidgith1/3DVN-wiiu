@@ -1482,9 +1482,11 @@ class Converter:
                 layer["shown"] = False
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] == LAYER_IN:
-            # buffer 2's picture comes in (a transition) and is the scene's from then on
+            # buffer 2's picture comes in (a transition) and is the scene's from then on, seen
+            # whole: the playthroughs show the room whole after it (SG03_07, SG02_01; tried
+            # against all 289 uses: keeping buffer 1's view, or taking buffer 2's, fit worse)
             if self.layers[1]["pic"] is not None:
-                self.layers[0].update(pic=self.layers[1]["pic"], shown=True)
+                self.layers[0].update(pic=self.layers[1]["pic"], shown=True, **{f: 0 for f in VIEW_FIELDS})
                 self.layers[1]["shown"] = False
             return []
         if name == "InstBGswap":

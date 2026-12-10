@@ -68,7 +68,7 @@ LAYER_FADE_OUT = {525 + k: k for k in range(8)}
 INSET_SLOT, LAYER_X = 7, 0
 # macro 395 moves the character loaded last to ScrWork[5100] (Mayuri beside the capsule toys)
 CHA_MOVE, CHA_MOVE_X = 395, 5100
-LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LAYER_X: "x", 1: "y", 14: "mask", 15: "soft",
+LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LAYER_X: "x", 1: "y", 13: "bright", 14: "mask", 15: "soft",
                 2: "rx", 3: "ry", 4: "zoom", 5: "rw", 6: "rh", 9: "view"}
 # a buffer's view of its picture (1280x720 screen units): field 9 = 2: centred on (x, y) at
 # zoom / 1000; field 9 = 1: the rectangle rx, ry, rw, rh. The cafe in chapter 1, the lab's
@@ -394,7 +394,7 @@ class Converter:
         # entry, a colour "#rrggbb" or None), whether it is shown (flag 2400 + k) and its place in
         # the drawing order (ScrWork[4500 + 40k + 8]; on a tie the lower buffer is in front)
         self.layers = [dict({"pic": None, "shown": False, "prio": 0 if k == 0 else 14, "level": 0, "mode": 0,
-                             "mask": 0, "soft": 16},
+                             "mask": 0, "soft": 16, "bright": 256},
                             **{f: 0 for f in VIEW_FIELDS}) for k in range(LAYERS)]   # as reset
         self.inset_shown = None   # (sprite, x, y) of the inset in front, or None
         self.last_cha = None
@@ -475,6 +475,11 @@ class Converter:
                 if level < 256:
                     pic = "%s%02x" % (pic, level * 255 // 256)   # "#rrggbbaa": see-through
             if isinstance(pic, int):
+                # field 13: its brightness (256 as it is; SG09_02's memories at 128, as the
+                # playthrough shows): black in front of it, if it covers what is behind
+                bright = min(max(self.layers[k].get("bright", 256), 0), 256)
+                if bright < 256 and not self.bg_has_alpha(pic):
+                    stack.append("#000000%02x" % ((256 - bright) * 255 // 256))
                 box = self.view_box(self.layers[k])
                 if self.layers[k]["mode"] == NEGATIVE_MODE:
                     pic = ("n", pic, box)
@@ -1464,7 +1469,7 @@ class Converter:
             # maids' picture over the last scene's station, SG01_10)
             k = LAYER_RESET[args[1]]
             self.layers[k].update(prio=0 if k == 0 else 14, level=0, mode=0, loaded=False, shown=False,
-                                  mask=0, soft=16, **{f: 0 for f in VIEW_FIELDS})
+                                  mask=0, soft=16, bright=256, **{f: 0 for f in VIEW_FIELDS})
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_FADE_IN:
             self.layers[LAYER_FADE_IN[args[1]]].update(shown=True, mode=0, level=0)

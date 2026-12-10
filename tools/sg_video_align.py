@@ -3,10 +3,11 @@
 (what the conversion shows at each text line: background or event picture, characters, camera
 view, phone) are found in the video in order, and the ones the video never shows are reported.
 Voice matching (sg_video_match.py) only places each scene in the video; the pictures do the
-rest, so a player who skips voices or reads fast is followed as well.
+rest, so a player who skips voices or reads fast is followed as well. A scene without a sure
+voice line is looked for between the scenes placed before and after it (in name order).
 
     python3 tools/sg_video_align.py GAME_FOLDER lines.tsv [lines.tsv ...] --videos DIR --out DIR
-        [--scenes SG03_01,...] [--pairs 3]
+        --series NAME=ID,ID,... [--series ...] [--scenes SG03_01,...] [--pairs 3]
 
 --videos holds the playthrough videos (any size; 240p is plenty) named <name>.<ext> where
 <name> is the voice match's video file without "part-" and its extension (part-ID.m4a ->
@@ -135,58 +136,121 @@ def main():
     ap.add_argument("--scenes")
     ap.add_argument("--pairs", type=int, default=3)
     ap.add_argument("--min-score", type=float, default=0.7, help="voice matches that place a scene")
+    ap.add_argument("--series", action="append", required=True,
+                    help="NAME=ID,ID,...: a playthrough's videos in order (scenes may cross parts)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     want = set(a.scenes.split(",")) if a.scenes else None
 
-    # where each scene is: its sure voice matches (video, seconds); the video with most of them
+    # where each scene is: its sure voice matches (video, seconds, line)
     placed = {}
     for path in a.lines:
         with open(path) as f:
             next(f)
             for row in f:
                 scene, number, voice, video, seconds, score = row.rstrip("\n").split("\t")
-                if float(score) >= a.min_score and (want is None or scene in want):
-                    placed.setdefault(scene, []).append((video, float(seconds), int(number)))
+                if float(score) >= a.min_score:
+                    key = re.sub(r"^part-", "", os.path.splitext(video)[0])
+                    placed.setdefault(scene, []).append((key, float(seconds), int(number)))
     files = {os.path.splitext(n)[0]: os.path.join(a.videos, n) for n in os.listdir(a.videos)
              if not n.endswith((".npy", ".part", ".log", ".ytdl"))}
-    cache = {}
+    # each playthrough's parts in order, as one timeline (parts without a video left out)
+    series = []
+    for spec in a.series:
+        name, ids = spec.split("=", 1)
+        parts, at = [], 0
+        for key in ids.split(","):
+            if key in files:
+                n = len(thumbs(files[key]))
+                parts.append((key, at, n))
+                at += n
+        series.append((name, parts))
+
+    def where(key, sec):   # (series index, time on its timeline) or None
+        for i, (_, parts) in enumerate(series):
+            for k, at, n in parts:
+                if k == key:
+                    return i, at + sec
+        return None
+
+    def timeline(i, lo, hi):   # the thumbnails of series i from lo to hi, [(key, local start)]
+        out = []
+        for k, at, n in series[i][1]:
+            a0, b0 = max(lo, at), min(hi, at + n)
+            if a0 < b0:
+                out.append((k, at, thumbs(files[k])[a0 - at:b0 - at]))
+        return out
+
+    # the sure stretch of each placed scene on each series: (first, last, first line, last line)
+    spans = {}
+    for scene, hits in placed.items():
+        by = {}
+        for key, sec, number in hits:
+            w = where(key, sec)
+            if w:
+                by.setdefault(w[0], []).append((w[1], number))
+        for i, pts in by.items():
+            if len(pts) >= 2 or len(by) == 1:
+                pts.sort()
+                spans.setdefault(scene, {})[i] = pts
+    order = sorted(set(os.path.splitext(n)[0] for n in os.listdir(os.path.join(a.game, "s"))))
     rows = []
-    for scene in sorted(placed):
-        hits = placed[scene]
-        names = [v for v, _, _ in hits]
-        video = max(sorted(set(names)), key=names.count)   # ties: the same each run
-        key = re.sub(r"^part-", "", os.path.splitext(video)[0])
-        if key not in files:
-            print(f"{scene}: no video {key}", file=sys.stderr)
+    for scene in order:
+        if want and scene not in want:
             continue
-        if key not in cache:
-            cache[key] = thumbs(files[key])
-        th = cache[key]
-        secs = sorted((s, n) for v, s, n in hits if v == video)
-        # the scene's stretch: its first and last sure lines, with room for the text before and
-        # after them (12 s a line; at least 10 minutes)
-        text = text_lines(a.game, scene)
-        before = sum(1 for n in text if n < secs[0][1])
-        after = sum(1 for n in text if n > secs[-1][1])
-        lo = max(0, int(secs[0][0]) - max(600, 12 * before))
-        hi = min(len(th), int(secs[-1][0]) + max(600, 12 * after))
         scr = screens(a.game, scene)
-        if not scr or hi - lo < 2:
+        if not scr:
             continue
-        frames = th[lo:hi, :TOP].astype(np.float32)
-        ours = np.stack([small(compose(a.game, st)) for _, st in scr])
-        # distance: mean difference of the blurred pictures, the date plate left out
-        flat = frames[:, MASK]
-        costs = np.stack([np.abs(flat - o[MASK][None]).mean(axis=1) for o in ours]) / 255.0
-        path = align(costs)
+        text = text_lines(a.game, scene)
+        candidates = []   # (series, lo, hi, how)
+        for i, pts in spans.get(scene, {}).items():
+            # its first and last sure lines, with room for the text before and after them
+            # (12 s a line; at least 10 minutes)
+            before = sum(1 for n in text if n < pts[0][1])
+            after = sum(1 for n in text if n > pts[-1][1])
+            candidates.append((i, int(pts[0][0]) - max(600, 12 * before),
+                               int(pts[-1][0]) + max(600, 12 * after), "voice", len(pts)))
+        if not candidates:
+            # no sure voice line: between the scenes placed before and after it in the story
+            k = order.index(scene)
+            for i in range(len(series)):
+                prev = next((spans[s][i][-1][0] for s in reversed(order[:k]) if i in spans.get(s, {})), None)
+                nxt = next((spans[s][i][0][0] for s in order[k + 1:] if i in spans.get(s, {})), None)
+                if prev is not None and nxt is not None and 0 < nxt - prev <= 4 * 3600:
+                    candidates.append((i, int(prev) - 300, int(nxt) + 300, "between", 0))
+        best = None
+        for i, lo, hi, how, n_sure in candidates:
+            pieces = timeline(i, max(0, lo), hi)
+            if not pieces:
+                continue
+            frames = np.concatenate([p[2] for p in pieces])[:, :TOP].astype(np.float32)
+            local = []
+            for k_, at, th in pieces:
+                start = max(max(0, lo), at) - at
+                local += [(k_, start + t) for t in range(len(th))]
+            if len(frames) < 2:
+                continue
+            ours = np.stack([small(compose(a.game, st)) for _, st in scr])
+            flat = frames[:, MASK]
+            costs = np.stack([np.abs(flat - o[MASK][None]).mean(axis=1) for o in ours]) / 255.0
+            path = align(costs)
+            total = float(np.mean([costs[j, f] for j, f in enumerate(path)]))
+            # voice-placed stretches first (the one with most sure lines), then the best fit
+            rank = (0 if how == "voice" else 1, -n_sure, total)
+            if best is None or rank < best[0]:
+                best = (rank, how, costs, path, local)
+        if best is None:
+            print(f"{scene}: not placed", file=sys.stderr)
+            continue
+        _, how, costs, path, local = best
         found = []
-        for (number, st), f in zip(scr, path):
-            d = float(costs[len(found), f])
-            found.append((d, number, st, lo + f))
-            rows.append((d, scene, number, describe(st), key, lo + f))
+        for j, ((number, st), f) in enumerate(zip(scr, path)):
+            d = float(costs[j, f])
+            key, sec = local[f]
+            found.append((d, number, st, key, sec))
+            rows.append((d, scene, number, describe(st), key, sec))
         # pictures of the worst screens: the video's frame there next to ours
-        for d, number, st, sec in sorted(found, key=lambda x: -x[0])[:a.pairs]:
+        for d, number, st, key, sec in sorted(found, key=lambda x: -x[0])[:a.pairs]:
             r = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(sec), "-i", files[key], "-frames:v", "1",
                                 "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True)
             if r.returncode != 0 or not r.stdout:
@@ -200,7 +264,7 @@ def main():
                                       + describe(st)[:70], fill=(0, 0, 0))
             pair.save(os.path.join(a.out, f"{scene}_{number:05d}.jpg"), quality=85)
         worst = max(x[0] for x in found)
-        print(f"{scene}: {len(scr)} screens in {key} {lo / 60:.0f}-{hi / 60:.0f} min, worst {worst:.3f}",
+        print(f"{scene}: {len(scr)} screens by {how}, {found[0][3]} {found[0][4] / 60:.0f} min, worst {worst:.3f}",
               file=sys.stderr)
     rows.sort(reverse=True)
     with open(os.path.join(a.out, "report.tsv"), "w") as f:

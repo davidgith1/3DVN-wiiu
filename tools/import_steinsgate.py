@@ -308,6 +308,13 @@ THREAD_WORK = 1421
 # its attachment (61), the address book's menu (65 + 16 call / 15 mail, the contact in
 # ScrWork[1423]), a call going out (210), a mail Okabe sends (110: shown as written)
 SCREEN_WORK, CONTACT_WORK = 6802, 1423
+# the phone's sounds (MACROSYS2, buffer 7): a call coming in (121) plays the ringtone as the
+# music (BGMplay 1, ScrWork[2011]; _MAIL sets it to 48), answering (123 / 124: 125) stops it at
+# once with the pick-up sound, 126 / 127 (128) stop the music, 9 rings out (a loop on sound
+# channel 2), 10 / 11 stop the music, 12 / 13 the pick-up sound; 117 (119) the hang-up sound
+# if the phone was in a call (ScrWork[6802] not 0). Each sets ScrWork[6802] as the game does.
+RINGTONE = 48
+PICK_UP, HANG_UP, RING_OUT = 157, 156, 158
 SCREENS = {0: "receiving", 25: "gotmail", 19: "video", 20: "address", 9: "sent"}
 CONTACTS_FIRST = 83   # _MAIL.SCX strings: name, number, name, number ... (13 contacts)
 DATE_YEAR = 2010
@@ -1056,6 +1063,39 @@ class Converter:
                 os.path.join(sd, base + suffix + ".png"))
         return base
 
+    def phone_sound(self, macro):
+        def se(eid, loop=False):
+            name = self.media("se", eid, self.write_audio("se"))
+            if name and loop:
+                self.loops[2] = name
+            return [f"sfx se/{name}" + (" loop" if loop else "")] if name else []
+
+        def bgm_stop(frames):
+            return [f"music stop fade {frames / 60:.2f}"]
+        screen = getattr(self, "phone_screen", 0)
+        if macro == 121:
+            self.phone_screen = 0
+            music = self.media("bgm", RINGTONE, self.write_audio("bgm"))
+            return self.stop_channel(2) + ([f"music bgm/{music}"] if music else [])
+        if macro in (123, 124):
+            self.bgm_fade, self.phone_screen = 1, 11 if macro == 123 else 12
+            return bgm_stop(1) + se(PICK_UP)
+        if macro in (126, 127):
+            self.bgm_fade = 16 if macro == 126 else 1
+            return bgm_stop(self.bgm_fade) + (se(HANG_UP) if macro == 127 else [])
+        if macro == 9:
+            self.phone_screen = 10
+            return self.stop_channel(2) + se(RING_OUT, loop=True)
+        if macro in (10, 11):
+            self.phone_screen = 11 if macro == 10 else 12
+            return bgm_stop(self.bgm_fade)
+        if macro in (12, 13):
+            self.phone_screen = 11 if macro == 12 else 12
+            return se(PICK_UP)
+        # 117, 119
+        self.phone_screen = 0
+        return se(HANG_UP) if screen != 0 else []
+
     def stop_channel(self, channel):
         if channel not in self.loops:
             return []                     # a one-shot: it ends by itself
@@ -1388,6 +1428,7 @@ class Converter:
                 if len(t) == 4 and t[:3] == ["op28", BBS_PAGE_WORK, "op14"] and isinstance(t[3], int):
                     self.bbs_page = t[3]
                 if len(t) == 4 and t[:3] == ["op28", SCREEN_WORK, "op14"] and isinstance(t[3], int):
+                    self.phone_screen = t[3]
                     self.screen_next.append([self.screen(SCREENS.get(t[3], "dark")), 1])
                 if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
                     self.date = t[3]
@@ -1598,6 +1639,9 @@ class Converter:
             return self.stop_channel(args[0])
         if name in ("InstSetFlag", "InstResetFlag") and args and args[0] == PHONE_FLAG:
             return ["phone up" if name == "InstSetFlag" else "phone down"]
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in (9, 10, 11, 12, 13, 117, 119,
+                                                                                    121, 123, 124, 126, 127):
+            return self.phone_sound(args[1])
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in (61, 65, 66, 15, 16, 210):
             lab = args[1]
             if lab == 61:

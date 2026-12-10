@@ -1055,6 +1055,11 @@ static int compile_line(Compiler *compiler, const char *line)
 			return -1;
 		}
 		program->code[index].a = dup_string(is_word(&tokens[1], "stop") ? "" : tokens[1].text);
+		if (tokens[0].text[0] == 's' && is_word(&tokens[1], "stop") && count >= 3 && !is_word(&tokens[2], "fade")) {
+			/* sfx stop NAME [fade SECONDS]: only NAME's sounds stop (fading out), the rest play on */
+			program->code[index].c = dup_string(tokens[2].text);
+			return parse_modifiers(compiler, tokens, count, 3, &program->code[index], 0);
+		}
 		if (tokens[0].text[0] == 's' && count >= 3 && is_word(&tokens[2], "loop")) {
 			/* sfx NAME loop: repeats until "sfx stop" (loop points from audio/NAME.loop) */
 			program->code[index].c = dup_string("loop");

@@ -188,6 +188,23 @@ void update_scene(float dt)
 
 /* ---------- games, saving ---------- */
 
+/* audio/NAME's file: the best of the extensions there (as it is played) */
+static void audio_file_path(const char *asset, char *path, size_t size)
+{
+#ifdef VN_FLAC
+	static const char *extensions[] = {".flac", ".ogg", ".wav", ""};   /* the best one there */
+#else
+	static const char *extensions[] = {".ogg", ".wav", ""};
+#endif
+	const int extension_count = (int)(sizeof(extensions) / sizeof(extensions[0]));
+	for (int index = 0; index < extension_count; ++index) {
+		snprintf(path, size, "%s/audio/%s%s", game_dir, asset, extensions[index]);
+		if (vn_exists(path)) {
+			break;
+		}
+	}
+}
+
 void play_audio_event(const GsEvent *e, int is_music)
 {
 	char err[64];
@@ -197,7 +214,14 @@ void play_audio_event(const GsEvent *e, int is_music)
 		return;
 	}
 	if (!is_music && e->asset[0] == '\0') {
-		audio_stop_sfx();
+		/* sfx stop [NAME] [fade SECONDS]: NAME's sounds only (in pos), the others play on */
+		if (e->pos[0] == '\0' && e->seconds <= 0.0f) {
+			audio_stop_sfx();
+			return;
+		}
+		char stop_path[400];
+		if (e->pos[0] != '\0') audio_file_path(e->pos, stop_path, sizeof(stop_path));
+		audio_stop_sfx_fade(e->pos[0] != '\0' ? stop_path : NULL, e->seconds);
 		return;
 	}
 	if (!is_music && !strncmp(e->asset, "v/", 2)) {
@@ -212,19 +236,8 @@ void play_audio_event(const GsEvent *e, int is_music)
 		   one made fast-forward stutter on Wii U. Other sounds (ambience) still play. */
 		return;
 	}
-#ifdef VN_FLAC
-	static const char *extensions[] = {".flac", ".ogg", ".wav", ""};   /* the best one there */
-#else
-	static const char *extensions[] = {".ogg", ".wav", ""};
-#endif
-	const int extension_count = (int)(sizeof(extensions) / sizeof(extensions[0]));
 	char path[400];
-	for (int index = 0; index < extension_count; ++index) {
-		snprintf(path, sizeof(path), "%s/audio/%s%s", game_dir, e->asset, extensions[index]);
-		if (vn_exists(path)) {
-			break;
-		}
-	}
+	audio_file_path(e->asset, path, sizeof(path));
 #ifdef VN_SDL
 	u32 started = now_ms();
 #endif

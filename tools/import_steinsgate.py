@@ -1076,7 +1076,7 @@ class Converter:
         if macro == 121:
             self.phone_screen = 0
             music = self.media("bgm", RINGTONE, self.write_audio("bgm"))
-            return self.stop_channel(2) + ([f"music bgm/{music}"] if music else [])
+            return self.stop_channel(2, self.se_fade) + ([f"music bgm/{music}"] if music else [])
         if macro in (123, 124):
             self.bgm_fade, self.phone_screen = 1, 11 if macro == 123 else 12
             return bgm_stop(1) + se(PICK_UP)
@@ -1096,11 +1096,13 @@ class Converter:
         self.phone_screen = 0
         return se(HANG_UP) if screen != 0 else []
 
-    def stop_channel(self, channel):
+    def stop_channel(self, channel, frames=0):
+        """the loop on a sound channel stops, fading out over `frames` (60 a second); the
+        other channels' sounds play on"""
         if channel not in self.loops:
             return []                     # a one-shot: it ends by itself
-        del self.loops[channel]
-        return ["sfx stop"] + [f"sfx se/{se} loop" for se in self.loops.values()]
+        se = self.loops.pop(channel)
+        return [f"sfx stop se/{se}" + (f" fade {frames / 60:.2f}" if frames > 1 else "")]
 
     def write_audio(self, folder):
         def write(base, data):
@@ -1628,15 +1630,13 @@ class Converter:
             se = self.media("se", args[2], self.write_audio("se"))
             loop = isinstance(args[3], int) and args[3] != 0
             channel = args[0]
+            out = self.stop_channel(channel)   # a new sound on a loop's channel replaces it
             if se and loop:
                 self.loops[channel] = se
-            elif channel in self.loops:   # a one-shot on a loop's channel replaces the loop
-                return self.stop_channel(channel) + ([f"sfx se/{se}"] if se else [])
-            return [f"sfx se/{se}" + (" loop" if loop else "")] if se else []
+            return out + ([f"sfx se/{se}" + (" loop" if loop else "")] if se else [])
         if name == "InstSEstop" and isinstance(args[0], int):
-            # per channel in the game; 3DVN's "sfx stop" stops all: only a loop's own channel
-            # stopping stops it (and the other channels' loops start again)
-            return self.stop_channel(args[0])
+            # per channel, fading out over ScrWork[2191] frames
+            return self.stop_channel(args[0], self.se_fade)
         if name in ("InstSetFlag", "InstResetFlag") and args and args[0] == PHONE_FLAG:
             return ["phone up" if name == "InstSetFlag" else "phone down"]
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 7 and args[1] in (9, 10, 11, 12, 13, 117, 119,

@@ -105,6 +105,8 @@ typedef struct {
 	int frame_bytes;
 	int filling;                   /* 1 + the buffer being filled across calls, 0 for none */
 	int fill_frames;               /* frames already in it */
+	char path[256];                /* the file it plays (audio_stop_sfx_fade by name) */
+	float gain, fade_rate;         /* fading out: gain falls by fade_rate a second to 0 */
 } Sfx;
 
 static int ready;
@@ -155,6 +157,8 @@ static float sfx_level(int voice)
 	return master_gain * (voice ? voice_gain : 1.0f);
 }
 
+static float sfx_slot_level(const Sfx *slot);
+
 void audio_set_volumes(float master, float music_volume, float voice)
 {
 	AUDIO_LOCK();
@@ -164,7 +168,7 @@ void audio_set_volumes(float master, float music_volume, float voice)
 	if (ready) {
 		if (music.active) set_volume(MUSIC_CHANNEL, music_level());
 		for (int index = 0; index < SFX_SLOTS; ++index) {
-			set_volume(SFX_FIRST + index, sfx_level(sfx[index].voice));
+			set_volume(SFX_FIRST + index, sfx_slot_level(&sfx[index]));
 		}
 	}
 	AUDIO_UNLOCK();
@@ -284,6 +288,64 @@ void audio_stop_sfx(void)
 	AUDIO_LOCK();
 	stop_sfx();
 	AUDIO_UNLOCK();
+}
+
+/* Stops the sounds playing `path` (NULL: every sound), fading them out over `seconds` (0: at
+   once); the others play on undisturbed. */
+void audio_stop_sfx_fade(const char *path, float seconds)
+{
+	if (!ready) {
+		return;
+	}
+	if (path == NULL && seconds <= 0.0f) {
+		audio_stop_sfx();
+		return;
+	}
+	AUDIO_LOCK();
+#ifdef VN_AUDIO_THREAD
+	int kept = 0;
+	for (int r = 0; r < request_count; ++r) {
+		if (path != NULL && strcmp(requests[r].path, path) != 0) requests[kept++] = requests[r];
+	}
+	request_count = kept;
+	if (path == NULL && loading) {
+		++sfx_generation;
+		loading = 0;
+	}
+#endif
+	for (int index = 0; index < SFX_SLOTS; ++index) {
+		Sfx *slot = &sfx[index];
+		if (slot->memory == NULL || (path != NULL && strcmp(slot->path, path) != 0)) continue;
+		if (seconds <= 0.0f) {
+			ndspChnReset(SFX_FIRST + index);
+			sfx_release(slot);
+		} else {
+			if (slot->fade_rate <= 0.0f) slot->gain = 1.0f;
+			slot->fade_rate = 1.0f / seconds;
+		}
+	}
+	AUDIO_UNLOCK();
+}
+
+/* a sound's level: the volumes, and its fade-out */
+static float sfx_slot_level(const Sfx *slot)
+{
+	return sfx_level(slot->voice) * (slot->fade_rate > 0.0f ? slot->gain : 1.0f);
+}
+
+static void fade_sfx(float dt)
+{
+	for (int index = 0; index < SFX_SLOTS; ++index) {
+		Sfx *slot = &sfx[index];
+		if (slot->memory == NULL || slot->fade_rate <= 0.0f) continue;
+		slot->gain -= slot->fade_rate * dt;
+		if (slot->gain <= 0.0f) {
+			ndspChnReset(SFX_FIRST + index);
+			sfx_release(slot);
+		} else {
+			set_volume(SFX_FIRST + index, sfx_slot_level(slot));
+		}
+	}
 }
 
 static int sfx_playing(void)
@@ -853,6 +915,7 @@ static int load_sfx(const char *path, int loop, float loop_start, float loop_end
 {
 	memset(out, 0, sizeof(*out));
 	Sfx *slot = &out->sfx;
+	snprintf(slot->path, sizeof(slot->path), "%s", path);
 	/* Read the whole file at once (one read from the archive; streaming it took many small
 	   SD reads on Wii U): Ogg is decoded from memory, WAV is parsed through fmemopen. */
 	size_t whole_size = 0;
@@ -1118,6 +1181,7 @@ static void update(float dt)
 	if (!audio_thread_run)
 #endif
 	feed_all_sfx();
+	fade_sfx(dt);
 	if (!music.active) {
 		return;
 	}

@@ -40,7 +40,9 @@ void ndspExit(void) {}
 void ndspSetOutputMode(int mode) { (void)mode; }
 void ndspChnSetInterp(int channel, int type) { (void)channel; (void)type; }
 void ndspChnSetRate(int channel, float rate) { (void)channel; (void)rate; }
-void ndspChnSetMix(int channel, float mix[12]) { (void)channel; (void)mix; }
+static float last_mix[8];      /* each channel's last volume */
+static int resets[8];          /* and how often it was reset */
+void ndspChnSetMix(int channel, float mix[12]) { if (channel >= 0 && channel < 8) last_mix[channel] = mix[0]; }
 bool ndspChnIsPlaying(int channel) { (void)channel; return queued > 0; }
 
 void ndspChnSetFormat(int channel, u16 format)
@@ -52,6 +54,7 @@ void ndspChnSetFormat(int channel, u16 format)
 void ndspChnReset(int channel)
 {
 	pthread_mutex_lock(&queue_lock);
+	if (channel >= 0 && channel < 8) ++resets[channel];
 	if (channel != 0) {   /* a sound-effect channel: its buffers are done */
 		for (int i = 0; i < sfx_queued; ++i) sfx_queue[i]->status = NDSP_WBUF_DONE;
 		sfx_queued = 0;
@@ -236,6 +239,38 @@ int main(int argc, char **argv)
 		sfx_ok = 0;
 	}
 	remove("damaged-test.ogg");
+
+	/* two looping sounds; one stopped by name with a fade-out: it fades and ends, the other
+	   plays on at full volume (sfx stop NAME fade SECONDS) */
+	audio_stop_sfx();
+	const char *dot = strrchr(argv[1], '.');
+	char other[64];
+	snprintf(other, sizeof(other), "fade-test%s", dot ? dot : "");
+	FILE *in = fopen(argv[1], "rb"), *out = fopen(other, "wb");
+	for (int c; in && out && (c = fgetc(in)) != EOF;) fputc(c, out);
+	if (in) fclose(in);
+	if (out) fclose(out);
+	audio_play_sfx_loop(argv[1], 1, 0.0f, 0.0f, err, sizeof(err));   /* slot 0: channel 1 */
+	audio_play_sfx_loop(other, 1, 0.0f, 0.0f, err, sizeof(err));     /* slot 1: channel 2 */
+	for (int wait = 0; wait < 300; ++wait) {   /* both loaded and started */
+		svcSleepThread(1000000);
+		audio_update(1.0f / 60.0f);
+	}
+	int a_resets = resets[1], b_resets = resets[2];
+	audio_stop_sfx_fade(argv[1], 0.5f);
+	for (int frame = 0; frame < 15; ++frame) audio_update(1.0f / 60.0f);   /* 0.25 s */
+	if (resets[1] != a_resets || last_mix[1] < 0.4f || last_mix[1] > 0.6f || last_mix[2] < 0.99f) {
+		printf("FAIL fade-out halfway: volume %.2f (want 0.5), other %.2f, stopped %d\n",
+			last_mix[1], last_mix[2], resets[1] - a_resets);
+		sfx_ok = 0;
+	}
+	for (int frame = 0; frame < 30; ++frame) audio_update(1.0f / 60.0f);   /* past 0.5 s */
+	if (resets[1] == a_resets || resets[2] != b_resets || last_mix[2] < 0.99f) {
+		printf("FAIL fade-out end: faded sound stopped %d, other stopped %d (volume %.2f)\n",
+			resets[1] - a_resets, resets[2] - b_resets, last_mix[2]);
+		sfx_ok = 0;
+	}
+	remove(other);
 
 	audio_stop_sfx();
 compare:

@@ -173,15 +173,28 @@ def main():
     want = set(a.scenes.split(",")) if a.scenes else None
 
     # where each scene is: its sure voice matches (video, seconds, line)
-    placed = {}
+    # (by the voice: the line numbers of a voice match made from an older conversion drift)
+    placed, voice_lines = {}, {}
     for path in a.lines:
         with open(path) as f:
             next(f)
             for row in f:
                 scene, number, voice, video, seconds, score = row.rstrip("\n").split("\t")
-                if float(score) >= a.min_score:
-                    key = re.sub(r"^part-", "", os.path.splitext(video)[0])
-                    placed.setdefault(scene, []).append((key, float(seconds), int(number)))
+                if float(score) < a.min_score:
+                    continue
+                if scene not in voice_lines:
+                    voice_lines[scene] = {}
+                    scene_file = os.path.join(a.game, "s", scene + ".3vs")
+                    if os.path.exists(scene_file):
+                        with open(scene_file, encoding="utf-8") as sf:
+                            for n, line in enumerate(sf, 1):
+                                m = re.match(r"\s*sfx v/(\S+)", line)
+                                if m:
+                                    voice_lines[scene].setdefault(m.group(1), n)
+                if voice not in voice_lines[scene]:
+                    continue
+                key = re.sub(r"^part-", "", os.path.splitext(video)[0])
+                placed.setdefault(scene, []).append((key, float(seconds), voice_lines[scene][voice]))
     files = {os.path.splitext(n)[0]: os.path.join(a.videos, n) for n in os.listdir(a.videos)
              if not n.endswith((".npy", ".part", ".log", ".ytdl"))}
     # each playthrough's parts in order, as one timeline (parts without a video left out)

@@ -116,6 +116,15 @@ CHA_CUT.add(CHA_FLASH)
 
 
 # ---------------------------------------------------------------------------- archives
+def ogg_rate_samples(data):
+    """an Ogg Vorbis file's sample rate and length in samples (the last page's granule)"""
+    head = data.find(b"\x01vorbis")
+    last = data.rfind(b"OggS")
+    if head < 0 or last < 0:
+        return 0, 0
+    return struct.unpack_from("<I", data, head + 12)[0], struct.unpack_from("<q", data, last + 6)[0]
+
+
 class Mpk:
     """A MAGES. MPK v2 archive: entries by id and by name."""
 
@@ -282,6 +291,9 @@ THREAD_READ = {x[1] for slots in CHAPTER_SLOTS.values() for x in slots if isinst
 # the story's date (ScrWork[1430] = month * 100 + day, as 728), shown on the phone's status
 # plate; the story is set in 2010
 DATE_WORK = 1430
+# how long the next music / sound stop fades out, in frames (60 a second): set before each
+# InstBGMstop (ScrWork[2190]) and InstSEstop (ScrWork[2191]), 1 to 128
+BGM_FADE_WORK, SE_FADE_WORK = 2190, 2191
 # the mail the phone macros (MACROSYS2) work on: ScrWork[1422] = id, then 55 / 56 / 75 / 87 (a
 # mail comes in or is read) or 110 (Okabe sends one)
 MAIL_WORK = 1422
@@ -384,6 +396,7 @@ class Converter:
         self.cha_dirty = set()
         self.sprites = {}    # (sheet eid, face) -> (sprite name, left, top) or None
         self.loops = {}      # sound channel -> a looping sound playing on it
+        self.bgm_fade = self.se_fade = 60
         self.done = set()
         self.speakers = {}
         self.done_mails = set()
@@ -1055,7 +1068,28 @@ class Converter:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "wb") as f:
                 f.write(data)
+            # the game's loop points (Vorbis comments LOOPSTART / LOOPLENGTH, in samples): the
+            # intro plays once, then the track repeats from LOOPSTART; 3DVN reads NAME.loop
+            rate, total = ogg_rate_samples(data)
+            start = re.search(rb"LOOPSTART=(\d+)", data[:8192])
+            length = re.search(rb"LOOPLENGTH=(\d+)", data[:8192])
+            if rate and start and length:
+                start = int(start[1])
+                end = min(start + int(length[1]), total)
+                if start > 0 or end < total - 1:
+                    with open(path[:-4] + ".loop", "w") as f:
+                        f.write(f"{start / rate:.4f} {0 if end >= total - 1 else end / rate:.4f}\n")
         return write
+
+    def play_once(self, base):
+        """a track the game plays without looping (the songs): to its end, then its silent last
+        moment over and over (3DVN's music always loops)"""
+        path = os.path.join(self.out, "audio", "bgm", base + ".ogg")
+        with open(path, "rb") as f:
+            rate, total = ogg_rate_samples(f.read())
+        if rate:
+            with open(path[:-4] + ".loop", "w") as f:
+                f.write(f"{max(0, total / rate - 0.2):.4f} 0\n")
 
     def speaker_id(self, name):
         if name not in self.speakers:
@@ -1339,6 +1373,10 @@ class Converter:
                     plate = self.date_plate(t[3])
                     if plate:
                         out.append(f"phone date {plate}")
+                if len(t) == 4 and t[:3] == ["op28", BGM_FADE_WORK, "op14"] and isinstance(t[3], int):
+                    self.bgm_fade = t[3]
+                if len(t) == 4 and t[:3] == ["op28", SE_FADE_WORK, "op14"] and isinstance(t[3], int):
+                    self.se_fade = t[3]
                 if len(t) == 4 and t[:3] == ["op28", MAIL_WORK, "op14"] and isinstance(t[3], int):
                     self.mail_work = t[3]
                 if len(t) == 4 and t[:3] == ["op28", THREAD_WORK, "op14"] and isinstance(t[3], int):
@@ -1539,9 +1577,12 @@ class Converter:
             return out
         if name == "InstBGMplay" and isinstance(args[-1], int):
             music = self.media("bgm", args[-1], self.write_audio("bgm"))
-            return [f"music bgm/{music} fade 1"] if music else []
+            if music and args[0] == 0:   # played once (the songs)
+                self.play_once(music)
+            # at full volume at once (the playthroughs: no fade-in)
+            return [f"music bgm/{music}"] if music else []
         if name == "InstBGMstop":
-            return ["music stop fade 1"]
+            return [f"music stop fade {self.bgm_fade / 60:.2f}"]
         if name == "InstSEplayMO6" and len(args) == 4 and isinstance(args[2], int):
             se = self.media("se", args[2], self.write_audio("se"))
             loop = isinstance(args[3], int) and args[3] != 0

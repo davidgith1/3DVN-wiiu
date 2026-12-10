@@ -299,6 +299,17 @@ DATE_WORK = 1430
 # Black at 128-192 dims the scene in hundreds of places (memories, the letterbox scenes);
 # SG06_07's red. 3DVN: in front of the characters a picture of it, sprite TINT_SPRITE
 TINT_FRONT = 10
+# the screen dipping to a colour and back (ScrWork[4400-4402], in front of everything): MACROSYS
+# 730-774 (label 775) fade it in to 256 over T[48] frames, white, red or black; 777-796 (label
+# 797) fade it out; the scripts also set ScrWork[4401] to 0 or 256 - (a counter) themselves. 3DVN: the same picture as the screen's colour, sprite TINT_SPRITE
+DIP_WORK = 4400
+DIP_IN = {**{730 + i: (0xFFFFFF, f) for i, f in enumerate((8, 8, 4, 4, 0, 0))},
+          **{736 + i: (0xFF0000, f) for i, f in enumerate((256, 256, 128, 128, 90, 64, 64, 60, 32, 32, 30, 16, 16,
+                                                           8, 8, 4, 4, 0, 0))},
+          **{755 + i: (0x000000, f) for i, f in enumerate((256, 256, 128, 128, 90, 64, 64, 60, 32, 32, 30, 16, 16,
+                                                           16, 8, 8, 4, 4, 0, 0))}}
+DIP_OUT = {777: 256, 778: 256, 779: 128, 780: 128, 781: 90, 782: 64, 783: 64, 784: 60, 785: 32, 786: 32, 787: 30, 788: 16, 789: 16, 790: 16, 791: 8, 792: 8,
+           793: 4, 794: 4, 795: 0, 796: 0, 797: 0}
 SCREEN_TINT_WORK = 4410
 # how long the next music / sound stop fades out, in frames (60 a second): set before each
 # InstBGMstop (ScrWork[2190]) and InstSEstop (ScrWork[2191]), 1 to 128
@@ -497,9 +508,13 @@ class Converter:
         # best in front, 3 of 5 at 1 best behind the characters)
         self.tint_want = None
         colour = "#%06x" % (tint["colour"] & 0xFFFFFF)
-        if level > 0 and tint["prio"] >= TINT_FRONT:
+        if getattr(self, "dip", None) is not None:
+            self.tint_want = self.tint_sprite("#%06x" % self.dip, 256)
+        if self.tint_want is not None:
+            pass
+        elif level > 0 and tint["prio"] >= TINT_FRONT:
             self.tint_want = self.tint_sprite(colour, level)
-        elif level > 0:
+        elif level > 0 and getattr(self, "dip", None) is None:
             # in front of the buffers of its priority and below
             at = next((i for i, k in enumerate(order) if self.layers[k]["prio"] > tint["prio"]), len(order))
             order = order[:at] + ["tint"] + order[at:]
@@ -710,9 +725,12 @@ class Converter:
         if want == getattr(self, "tint_shown", None):
             return []
         self.tint_shown = want
+        fade = getattr(self, "dip_fade", None)
+        self.dip_fade = None
+        fade = " fade %.2f" % fade if fade else (" fade 0.3" if fade is None else "")
         if want is None:
-            return [f"hide {TINT_SPRITE} fade 0.3"]
-        return [f"show {TINT_SPRITE} {want} at -13 0 fade 0.3"]
+            return [f"hide {TINT_SPRITE}{fade}"]
+        return [f"show {TINT_SPRITE} {want} at -13 0{fade}"]
 
     def letterbox_lines(self):
         want = getattr(self, "letterbox_want", None)
@@ -1473,6 +1491,10 @@ class Converter:
                 if len(t) == 4 and t[0] == "op28" and t[2] == "op14" and isinstance(t[3], int) \
                         and t[1] in (SCREEN_TINT_WORK, SCREEN_TINT_WORK + 1, SCREEN_TINT_WORK + 2):
                     self.screen_tint[("colour", "level", "prio")[t[1] - SCREEN_TINT_WORK]] = t[3]
+                if len(t) >= 4 and t[:3] == ["op28", DIP_WORK + 1, "op14"] and isinstance(t[3], int) \
+                        and (t[3] == 0 or (len(t) > 4 and t[4] == "op04")) and getattr(self, "dip", None) is not None:
+                    self.dip = None   # the dip over: at once, or faded out in a loop
+                    self.dip_fade = 0.5 if len(t) > 4 else 0
                 if len(t) > 4 and t[:3] == ["op28", SCREEN_TINT_WORK + 1, "op14"] and isinstance(t[3], int) \
                         and t[4] == "op04":
                     # ScrWork[4411] = N - (a counter going up to N), in a loop: fading out, to 0
@@ -1518,6 +1540,20 @@ class Converter:
                     self.screen_next.append([line, 2 if line.startswith("phone screen attach") else 1])
                     continue
                 out += self.in_order(line)
+                if line.startswith("hide * "):
+                    # what lies over the whole screen (the letterbox, the screen's colour or a
+                    # dip to black) is back at once, not a line later
+                    again = []
+                    if getattr(self, "letterbox_want", None) is not None:
+                        self.letterbox_shown = self.letterbox_want
+                        again.append(f"show {LETTERBOX_SPRITE} {self.letterbox_want} at -13 0")
+                    tint = self.tint_sprite("#%06x" % self.dip, 256) if getattr(self, "dip", None) is not None \
+                        else getattr(self, "tint_want", None)
+                    if tint is not None:
+                        self.tint_shown = tint
+                        again.append(f"show {TINT_SPRITE} {tint} at -13 0")
+                    for line2 in again:
+                        out += self.in_order(line2)
                 if re.match(r'^(c\d+: )?"', line) and self.screen_next:
                     for entry in self.screen_next:
                         entry[1] -= 1
@@ -1664,6 +1700,21 @@ class Converter:
             slot = CHA_RESET[args[1]]
             self.cha[slot] = {"eid": None, "x": 640, "face": 1}
             self.cha_reset.add(slot)   # it leaves, unless loaded again before the next line
+            return []
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in DIP_IN:
+            colour, frames = DIP_IN[args[1]]
+            self.dip = colour
+            want = self.tint_sprite("#%06x" % colour, 256)
+            if want == getattr(self, "tint_shown", None):
+                return []
+            self.tint_shown = want
+            # the game waits while it fades in; what changes behind it comes after
+            return [f"show {TINT_SPRITE} {want} at -13 0" + (" fade %.2f" % (frames / 60) if frames else "")] \
+                + (["wait %.2f" % (frames / 60)] if frames else [])
+        if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in DIP_OUT:
+            if getattr(self, "dip", None) is not None:
+                self.dip = None
+                self.dip_fade = DIP_OUT[args[1]] / 60   # used as it goes, at the next line
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in CHA_CLEAR:
             return self.cha_clear()

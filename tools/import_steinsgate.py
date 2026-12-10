@@ -1528,9 +1528,11 @@ class Converter:
             if name == "InstCallFar" and args[1] == CHA_FLASH:
                 out.append("flash 0.6")
             if name == "InstCallFar" and args[1] == CUT_IN and self.layers[1]["pic"] is not None:
-                # the cut's new shot: buffer 2, loaded between 1142 and 1144, is the scene now
-                # (the workshop when Kurisu visits the lab, as in the playthrough)
-                self.layers[0].update(pic=self.layers[1]["pic"], shown=True)
+                # the cut's new shot: buffer 2, loaded between 1142 and 1144, is the scene now, with
+                # its view (the workshop when Kurisu visits the lab; SG02_07's street seen close as
+                # Suzuha talks, as in the playthrough)
+                self.layers[0].update(pic=self.layers[1]["pic"], shown=True,
+                                      **{f: self.layers[1][f] for f in VIEW_FIELDS})
                 self.layers[1]["shown"] = False
             return out
         if name == "InstBGMplay" and isinstance(args[-1], int):

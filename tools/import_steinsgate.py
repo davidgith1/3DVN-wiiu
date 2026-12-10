@@ -91,7 +91,9 @@ PHONE_MACROS = {47: "phone up", 209: "phone up", 18: "phone down", 220: "phone d
 # the next line); 29 and 336 take them all away
 CHA_WORK, CHA_STRIDE, CHA_X, CHA_FACE = 5100, 40, 0, 12
 # and its height (field 1; 360 the middle) and scale (5 / 6, per mille), reset to 360 / 1000
-CHA_FIELDS = {CHA_X: "x", 1: "y", 5: "zx", 6: "zy", CHA_FACE: "face"}
+CHA_FIELDS = {CHA_X: "x", 1: "y", 5: "zx", 6: "zy", 7: "alpha", CHA_FACE: "face"}
+# field 7: how opaque (256 as reset; 128 a ghost: SG06_24S, SG07_02's memories); a ghost set to
+# 0 or faded out (N - a counter, in a loop) goes
 # field 8: the character's colour, multiplied in (white as it is); MACROSYS 116 sets all eight to
 # the light of the background ScrWork[1] (its table at label 126: night pictures 0xC7CFCF,
 # evening ones 0xFFFBDB, the rest white), through 930, unless the table says 0
@@ -780,7 +782,7 @@ class Converter:
         sheets' own: NAME_AL* close-ups, _AM* standing, _AS* further away"""
         return self.sprite_at(eid, face)
 
-    def sprite_at(self, eid, face=1, zx=1000, zy=1000, height=360, light=0xFFFFFF):
+    def sprite_at(self, eid, face=1, zx=1000, zy=1000, height=360, light=0xFFFFFF, alpha=256):
         """sprite() at the character buffer's scale (fields 5 / 6, per mille, about its point)
         and height (field 1, 360 the middle of the 720-high screen): the body composed below the
         screen too, then scaled and moved, then cut at the screen's bottom edge (SG07_02:
@@ -789,6 +791,8 @@ class Converter:
         light &= 0xFFFFFF
         if light != 0xFFFFFF:
             key = key + ("light", light)
+        if alpha < 256:
+            key = key + ("alpha", alpha)
         if key in self.sprites:
             return self.sprites[key]
         self.sprites[key] = None
@@ -814,6 +818,8 @@ class Converter:
             base += f"_y{height}"
         if light != 0xFFFFFF:
             base += f"_l{light:06x}"
+        if alpha < 256:
+            base += f"_a{alpha}"
         table = 8 + 12 * count
         tall = 2160 if (zx, zy, height) != (1000, 1000, 360) else 1080   # the body below the screen, to scale up
 
@@ -853,6 +859,8 @@ class Converter:
                 rgb = ImageChops.multiply(canvas.convert("RGB"),
                                           Image.new("RGB", canvas.size, ((light >> 16) & 255, (light >> 8) & 255, light & 255)))
                 canvas = Image.merge("RGBA", rgb.split() + (canvas.getchannel("A"),))
+            if alpha < 256:   # see-through (field 7)
+                canvas.putalpha(canvas.getchannel("A").point(lambda a: a * alpha // 256))
             for folder, scale in (("hd/sprites", 1), ("sprites", SD_SCALE)):
                 os.makedirs(os.path.join(self.out, folder), exist_ok=True)
                 image = canvas if scale == 1 else canvas.resize(
@@ -865,6 +873,15 @@ class Converter:
     def cha_work(self, t):
         """a script's ScrWork[N] = V (tokens t) on a character buffer's x or face: noted; True
         if it was one"""
+        if len(t) > 4 and t[0] == "op28" and t[2] == "op14" and isinstance(t[1], int) and isinstance(t[3], int) \
+                and t[4] == "op04" and CHA_WORK <= t[1] < CHA_WORK + 8 * CHA_STRIDE \
+                and (t[1] - CHA_WORK) % CHA_STRIDE == 7:
+            slot = (t[1] - CHA_WORK) // CHA_STRIDE   # fading out: a ghost goes
+            cha = self.cha.setdefault(slot, {"eid": None, "x": 640, "face": 1})
+            if cha.get("alpha", 256) < 256:
+                cha["alpha"] = 0
+                self.cha_dirty.add(slot)
+            return True
         if not (len(t) == 4 and t[0] == "op28" and t[2] == "op14" and isinstance(t[1], int)
                 and isinstance(t[3], int) and CHA_WORK <= t[1] < CHA_WORK + 8 * CHA_STRIDE):
             return False
@@ -876,6 +893,10 @@ class Converter:
         if field not in CHA_FIELDS:
             return False
         cha = self.cha.setdefault(slot, {"eid": None, "x": 640, "face": 1})
+        if field == 7 and t[3] <= 0 and cha.get("alpha", 256) >= 256:
+            # 0 on a character seen whole: a copy kept out of sight for MACROSYS's swaps
+            # (455 / 463 bring it back at 256), not followed
+            return True
         cha[CHA_FIELDS[field]] = t[3]
         self.cha_dirty.add(slot)
         return True
@@ -891,10 +912,14 @@ class Converter:
         self.cha_reset = set()
         for slot in sorted(self.cha_dirty):
             cha = self.cha.get(slot)
+            alpha = min(256, cha.get("alpha", 256)) if cha else 256
             made = self.sprite_at(cha["eid"], cha["face"], cha.get("zx", 1000), cha.get("zy", 1000),
-                                  cha.get("y", 360), self.cha_light.get(slot, 0xFFFFFF)) \
-                if cha and cha["eid"] is not None else None
+                                  cha.get("y", 360), self.cha_light.get(slot, 0xFFFFFF), alpha) \
+                if cha and cha["eid"] is not None and alpha > 0 else None
             if made is None:
+                if alpha <= 0 and slot in self.shown:   # gone from sight (field 7 at 0)
+                    del self.shown[slot]
+                    out.append(f"hide ch{slot} fade 0.3")
                 continue
             name, left, top = made
             # 1920x1080 -> the 400-wide scene area of the 427x240 screen (its centre at 200)

@@ -678,6 +678,8 @@ Numbers outside the allowed range are ignored.
 General
     title       TEXT        Novel title shown in its title menu
     menu_title  TEXT        Title at the top of the menu
+    voice_folder NAME       Voices are the sounds in audio/NAME/: auto mode waits for
+                            those only, not for sound effects [any one-shot sound]
     title_start TEXT        Title-menu Start label [Start]
     title_load  TEXT        Title-menu Load label [Load]
     title_options TEXT      Title-menu Options label [Options]

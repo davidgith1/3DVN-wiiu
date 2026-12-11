@@ -265,6 +265,7 @@ extern float cam_pan_x, cam_pan_y, cam_zoom;
 extern float cam_from[3], cam_to[3], cam_t, cam_dur;
 extern float bg_view[4], bg_view_prev[4], bgv_from[4], bgv_to[4], bgv_t, bgv_dur;
 void bg_view_reset(void);
+int voice_playing(void);
 extern float hop_t[16];
 extern float cur_hop;
 extern char game_names[MAX_GAMES][64];

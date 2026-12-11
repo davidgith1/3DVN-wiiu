@@ -342,6 +342,16 @@ static int start_gallery(void)
 	return 1;
 }
 
+/* A voice playing, for auto mode: with voice_folder set only sounds from audio/<it>/ (a long
+   sound effect does not hold the line, as in STEINS;GATE), otherwise any one-shot sound. */
+int voice_playing(void)
+{
+	if (config.voice_folder[0] == '\0') return audio_sfx_playing();
+	char part[48];
+	snprintf(part, sizeof(part), "/audio/%s/", config.voice_folder);
+	return audio_sfx_playing_from(part);
+}
+
 void start_effect(const GsEvent *e)
 {
 	if (!strcmp(e->asset, "camera") && !strcmp(e->pos, "bg")) {
@@ -1852,7 +1862,7 @@ void handle_play_input(u32 down, u32 held, float dt)
 			total += ((unsigned char)*c & 0xC0) != 0x80;
 		}
 		chars_shown += text_chars_per_sec() * dt;
-		if (auto_mode && !line_voiced && audio_sfx_playing()) {
+		if (auto_mode && !line_voiced && voice_playing()) {
 			line_voiced = 1;
 		}
 		int skipping = fast_forward;
@@ -1878,7 +1888,7 @@ void handle_play_input(u32 down, u32 held, float dt)
 				waiting = PLAY_NONE;
 			}
 		} else if (auto_mode && chars_shown >= (float)total) {
-			if (audio_sfx_playing()) {
+			if (voice_playing()) {
 				line_voiced = 1;
 				auto_wait = 0.0f;
 			} else {

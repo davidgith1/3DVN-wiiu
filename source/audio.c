@@ -60,6 +60,7 @@ static SfxRequest requests[4];
 static int request_count;
 static int sfx_generation;
 static int loading, loading_loop;   /* the worker is loading a request */
+static char loading_path[512];
 #else
 #define AUDIO_LOCK() ((void)0)
 #define AUDIO_UNLOCK() ((void)0)
@@ -348,18 +349,20 @@ static void fade_sfx(float dt)
 	}
 }
 
-static int sfx_playing(void)
+/* A one-shot sound playing (or about to); `part`: only those whose file path contains it. */
+static int sfx_playing(const char *part)
 {
 #ifdef VN_AUDIO_THREAD
-	if (loading && !loading_loop) return 1;   /* a line's voice about to start */
+	if (loading && !loading_loop && (part == NULL || strstr(loading_path, part))) return 1;   /* about to start */
 	for (int r = 0; r < request_count; ++r) {
-		if (!requests[r].loop) return 1;
+		if (!requests[r].loop && (part == NULL || strstr(requests[r].path, part))) return 1;
 	}
 #endif
 	for (int index = 0; index < SFX_SLOTS; ++index) {
 		/* The buffer is QUEUED as soon as it is added, before the DSP reports the channel as playing. */
 		const Sfx *slot = &sfx[index];
 		if (slot->memory == NULL || slot->loop) continue;   /* loops (ambience) never "end" */
+		if (part != NULL && !strstr(slot->path, part)) continue;
 		if (slot->vorbis != NULL) {
 			if (!slot->finished) return 1;
 			for (int b = 0; b < SFX_STREAM_BUFFERS; ++b) {
@@ -415,7 +418,18 @@ int audio_sfx_playing(void)
 		return 0;
 	}
 	AUDIO_LOCK();
-	int playing = sfx_playing();
+	int playing = sfx_playing(NULL);
+	AUDIO_UNLOCK();
+	return playing;
+}
+
+int audio_sfx_playing_from(const char *part)
+{
+	if (!ready) {
+		return 0;
+	}
+	AUDIO_LOCK();
+	int playing = sfx_playing(part);
 	AUDIO_UNLOCK();
 	return playing;
 }
@@ -1142,6 +1156,7 @@ static void audio_worker(void *arg)
 			memmove(requests, requests + 1, sizeof(requests[0]) * (size_t)--request_count);
 			loading = 1;
 			loading_loop = request.loop;
+			memcpy(loading_path, request.path, sizeof(loading_path));
 			have = 1;
 		}
 		AUDIO_UNLOCK();

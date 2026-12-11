@@ -194,6 +194,11 @@ int main(int argc, char **argv)
 		printf("FAIL sound: not playing straight after audio_play_sfx (%s)\n", err);
 		sfx_ok = 0;
 	}
+	/* voice_folder: only sounds whose path holds the folder count (auto mode's voice wait) */
+	if (audio_sfx_playing_from("/no-such-folder/") || !audio_sfx_playing_from(argv[1] + name_length / 2)) {
+		printf("FAIL sound: audio_sfx_playing_from does not tell sounds apart by path\n");
+		sfx_ok = 0;
+	}
 	for (int wait = 0; sfx_adds == 0 && wait < 2000; ++wait) {
 		svcSleepThread(1000000);
 #ifndef VN_AUDIO_THREAD

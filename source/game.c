@@ -670,7 +670,7 @@ void show_event(void)
 		last_activity = now_ms();   /* a new line (also in auto mode) counts as playing */
 		advance_visible = 0;
 		auto_wait = 0.0f;
-		line_voiced = audio_sfx_playing();
+		line_voiced = voice_playing();
 		text_pc = state.pc;
 		break;
 	case GS_EV_MENU:

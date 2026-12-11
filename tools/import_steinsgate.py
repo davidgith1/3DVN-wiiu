@@ -2384,7 +2384,8 @@ def main():
     print(f"glossary: {write_glossary(a.out, scripts)} TIPS", file=sys.stderr)
     with open(os.path.join(a.out, "game.3vc"), "w") as f:
         name = f"STEINS;GATE (to chapter {a.chapters})" if a.chapters and not a.all else "STEINS;GATE"
-        f.write(f"title {name}\nmenu_title STEINS;GATE\n" + ("font sgfont\n" if font else "") + THEME)
+        # voice_folder: auto mode waits for the voices (audio/v/), not for a long sound effect
+        f.write(f"title {name}\nmenu_title STEINS;GATE\nvoice_folder v\n" + ("font sgfont\n" if font else "") + THEME)
     print(f"theme: the game's dialogue box and name plate; font: {font or '3DVN default'}", file=sys.stderr)
     if font:
         lacking = fill_font(a.out)

@@ -76,7 +76,9 @@ def screens(game, scene, start=None):
                 state["bg"] = words[1]
             elif words[0] in ("show", "hide"):
                 sprite_line(state, line)
-            elif words[0] == "camera":
+            elif words[0] == "camera" and words[1:2] != ["bg"]:
+                # (camera bg: a pan of the background between lines, which ends on the cropped
+                # picture the next bg shows; a text line never sees it)
                 state["camera"] = camera(words[1:])
             elif line.startswith("phone up"):
                 state["phone"] = True

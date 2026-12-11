@@ -76,6 +76,11 @@ LAYER_FIELDS = {LAYER_PRIO: "prio", LAYER_LEVEL: "level", LAYER_MODE: "mode", LA
 # close-ups: as in the playthrough
 VIEW_FIELDS = ("x", "y", "rx", "ry", "zoom", "rw", "rh", "view")
 LAYER_RESET = {6 + k: k for k in range(8)}
+# the game's pans and zooms: a loop in the scene (ScrWork[1] counting up to ScrWork[2] frames)
+# around opcode 01:05's eased step (sub 6; 5 straight) on slot 2400 + 10k + f, buffer k's view
+# field f (0-6), then the end values written. 3DVN: the whole picture with "camera bg" eased
+# from the first view to the last, then the cropped picture as before (saves keep that)
+MOVE_SLOT, MOVE_FIELDS, MOVE_FRAMES_WORK = 2400, range(7), 2
 LAYER_IN = 425
 SCREEN_ZOOM_LAYER = 7
 # macro 760 (MACROSYS 889, which clears flags 2400 + k) takes the pictures off: chapter 1's
@@ -443,6 +448,8 @@ class Converter:
                              "mask": 0, "soft": 16, "bright": 256},
                             **{f: 0 for f in VIEW_FIELDS}) for k in range(LAYERS)]   # as reset
         self.screen_tint = {"colour": 0, "level": 0, "prio": 100}   # ScrWork[4410-4412]
+        self.pan_from = {}    # buffer -> its view fields when an eased move began (pan_lines)
+        self.pan_frames, self.pan_closed, self.work2 = 0, False, 0
         self.cha_light = {}   # character buffer -> its colour (field 8, MACROSYS 116 by background)
         self.inset_shown = None   # (sprite, x, y) of the inset in front, or None
         self.last_cha = None
@@ -499,6 +506,7 @@ class Converter:
             return None
         # from the front back to the first buffer that covers everything behind it
         stack = []
+        self.stack_layers = []   # the buffers in it (pan_lines)
         self.inset_want = None
         while order and isinstance(self.layers[order[-1]]["pic"], int) and self.layers[order[-1]]["mode"] != TINT_MODE \
                 and self.arc["bg"].name(self.layers[order[-1]]["pic"]).upper().startswith("IBG") \
@@ -558,6 +566,7 @@ class Converter:
                 elif box is not None:
                     pic = ("z", pic, box)
             stack.append(pic)
+            self.stack_layers.append(k)
             if (isinstance(pic, str) and len(pic) == 7) or (isinstance(pic, int) and not self.bg_has_alpha(pic)) \
                     or (isinstance(pic, tuple) and not self.bg_has_alpha(pic[1])):
                 break
@@ -604,8 +613,33 @@ class Converter:
             self.write_bg(base, buf.getvalue())
         return base
 
+    def bg_units(self, eid):
+        """a picture's size in the 1280x720 units of the screen (1920 pixels = 1280)"""
+        if not hasattr(self, "_bg_units"):
+            self._bg_units = {}
+        if eid not in self._bg_units:
+            from PIL import Image
+            w, h = Image.open(io.BytesIO(self.arc["bg"].read(self.arc["bg"].by_id[eid]))).size
+            self._bg_units[eid] = (w / 1.5, h / 1.5)
+        return self._bg_units[eid]
+
+    def oversized(self, pic):
+        """a picture bigger than the screen (BG10A2, BG27A: tall buildings; wide streets), shown
+        a screen's worth at a time, scrolled by the buffer's x / y"""
+        if not isinstance(pic, int):
+            return False
+        w, h = self.bg_units(pic)
+        return w > 1300 or h > 740
+
     def view_box(self, layer):
         """the part of its picture a buffer shows (1280x720 units), or None for all of it"""
+        if layer["view"] not in (1, 2) and self.oversized(layer.get("pic")):
+            # x / y: where the screen's top left is on the picture (0 0: its top left; the
+            # prologue's Radio Kaikan from y 916 up to 80, as the opening shows it)
+            w, h = self.bg_units(layer["pic"])
+            x0 = min(max(layer["x"], 0), max(w - 1280, 0))
+            y0 = min(max(layer["y"], 0), max(h - 720, 0))
+            return tuple(round(v) for v in (x0, y0, x0 + min(1280, w), y0 + min(720, h)))
         if layer["view"] == 2 and layer["zoom"] > 1000:
             w, h = 1280 * 1000 / layer["zoom"], 720 * 1000 / layer["zoom"]
             x0 = min(max(layer["x"] - w / 2, 0), 1280 - w)
@@ -667,14 +701,79 @@ class Converter:
         self.camera_now = want
         return [want]
 
+    def scene_rect(self, box, units=(1280, 720)):
+        """a box on a picture `units` big (None: all of it), drawn centred, in the scene's units
+        (400x240 about 200,120)"""
+        x0, y0, x1, y1 = box if box is not None else (0, 0) + tuple(units)
+        return "%.1f %.1f %.1f %.1f" % (x0 / 3 + 200 - units[0] / 6, y0 / 3 + 120 - units[1] / 6,
+                                        (x1 - x0) / 3, (y1 - y0) / 3)
+
+    def whole_bg(self, eid):
+        """an oversized picture whole, at its own shape (for camera bg)"""
+        base = os.path.splitext(self.arc["bg"].name(eid))[0].lower() + "_all"
+        if ("bg", base) not in self.done:
+            from PIL import Image
+            self.done.add(("bg", base))
+            image = self.bg_rgba(eid).convert("RGB")
+            os.makedirs(os.path.join(self.out, "hd", "bg"), exist_ok=True)
+            os.makedirs(os.path.join(self.out, "bg"), exist_ok=True)
+            image.save(os.path.join(self.out, "hd", "bg", base + ".jpg"), quality=92)
+            image.resize((round(image.width / SD_SCALE), round(image.height / SD_SCALE)), Image.LANCZOS) \
+                .save(os.path.join(self.out, "bg", base + ".jpg"), quality=90)
+        return base
+
+    def pan_lines(self, name):
+        """the eased move (pan or zoom) of the buffer showing alone since the last line: the whole
+        picture, "camera bg" from the view where it began to where it ends over its frames (the
+        game waits for it); [] when there is none or it cannot be shown so"""
+        moves, frames = self.pan_from, self.pan_frames
+        self.pan_from, self.pan_frames, self.pan_closed = {}, 0, False
+        if name is None or len(moves) != 1 or frames < 4:
+            return []
+        (k, old), = moves.items()
+        layer = self.layers[k]
+        if getattr(self, "stack_layers", None) != [k] or old["pic"] != layer["pic"] \
+                or not isinstance(layer["pic"], int) or layer["mode"] == NEGATIVE_MODE:
+            return []
+        start, end = self.view_box(dict(layer, **old)), self.view_box(layer)
+        if start == end:
+            return []
+        saved = {f: layer[f] for f in VIEW_FIELDS}
+        units = (1280, 720)
+        if self.oversized(layer["pic"]):
+            if self.screen_tint["level"] > 0 or getattr(self, "dip", None) is not None:
+                return []   # (whole_bg has no colour over it)
+            whole, units = self.whole_bg(layer["pic"]), self.bg_units(layer["pic"])
+        else:
+            layer["view"] = 0
+            whole = self.bg_visible()
+            layer.update(saved)
+            self.bg_visible()   # what goes with the end (letterbox, insets, the screen's colour)
+        if whole is None:
+            return []
+        # from what was on screen: at once if it was this picture at the start view
+        old_name = None
+        if self.bg_shown is not None:
+            layer.update({f: old[f] for f in VIEW_FIELDS})
+            old_name = self.bg_visible()
+            layer.update(saved)
+            self.bg_visible()
+        fade = "" if old_name == self.bg_shown else " fade 0.4"
+        seconds = frames / 60
+        return [f"bg {whole}{fade}", f"camera bg {self.scene_rect(start, units)} 0",
+                f"camera bg {self.scene_rect(end, units)} {seconds:.2f}", f"wait {seconds:.2f}"]
+
     def bg_flush(self):
         """before a line (or a pause): the picture the buffers show, if it changed. The
         characters leave with a new scene picture (buffer 1's) and under an event picture or a
         colour screen; the game keeps them over effect layers"""
         name = self.bg_visible()
+        pan = self.pan_lines(name) if self.pan_from else []
+        if pan:
+            name = self.bg_visible()   # pan_lines looked at other views
         scene = self.layers[0]["pic"]
         out = []
-        if name is None or name == self.bg_shown:
+        if name is None or (name == self.bg_shown and not pan):
             self.scene_seen = scene
             return out + self.inset_lines() + self.letterbox_lines() + self.tint_lines() + self.camera_lines()
         covering = name.startswith(("ev_", "col_")) or name in ("black", "white")
@@ -691,7 +790,7 @@ class Converter:
             self.shown = {}
         self.scene_seen = scene
         self.bg_shown = self.current_bg = name
-        return out + [f"bg {name} fade 0.4"] + self.inset_lines() + self.letterbox_lines() + self.tint_lines() + self.camera_lines()
+        return out + (pan + [f"bg {name}"] if pan else [f"bg {name} fade 0.4"]) + self.inset_lines() + self.letterbox_lines() + self.tint_lines() + self.camera_lines()
 
     def letterbox(self, colour, level, soft):
         """the letterbox picture: the colour where mask 17 is below the level, soft edge `soft`
@@ -1274,6 +1373,7 @@ class Converter:
         """a scene's script lines: its blocks in story order (by their string numbers), and where
         the player decides (a trigger window, see TRIGGERS) or the phone's state decides (mail
         checks), the blocks only one side reaches in "if ... else ... end" after the window"""
+        self.scene_now = scene
         entry = self.scripts.by_name.get(scene.upper() + ".SCX")
         if entry is None:
             raise SystemExit(f"no script {scene} in the archive")
@@ -1563,6 +1663,8 @@ class Converter:
                     self.screen_tint["level"] = 0
                 if len(t) == 4 and t[:3] == ["op28", CUT_WORK, "op14"] and isinstance(t[3], int):
                     self.cut_work = t[3]
+                if len(t) == 4 and t[:3] == ["op28", MOVE_FRAMES_WORK, "op14"] and isinstance(t[3], int):
+                    self.work2 = t[3]
                 if len(t) == 4 and t[:3] == ["op28", BGM_FADE_WORK, "op14"] and isinstance(t[3], int):
                     self.bgm_fade = t[3]
                 if len(t) == 4 and t[:3] == ["op28", SE_FADE_WORK, "op14"] and isinstance(t[3], int):
@@ -1583,6 +1685,20 @@ class Converter:
                 if len(t) == 4 and t[:3] == ["op28", DATE_WORK, "op14"] and isinstance(t[3], int):
                     self.date = t[3]
                 continue
+            if key == (1, 5) and len(args) >= 2 and args[0] in (5, 6) and isinstance(args[1], int) \
+                    and MOVE_SLOT <= args[1] < MOVE_SLOT + 10 * LAYERS and (args[1] - MOVE_SLOT) % 10 in MOVE_FIELDS:
+                k = (args[1] - MOVE_SLOT) // 10
+                lines = []
+                if self.pan_closed:   # the move before ended (its loop passed): shown first
+                    lines = self.bg_flush()
+                if k not in self.pan_from:
+                    self.pan_from[k] = dict({f: self.layers[k][f] for f in VIEW_FIELDS}, pic=self.layers[k]["pic"])
+                self.pan_frames = max(self.pan_frames, self.work2)
+                for line in lines:
+                    out += self.in_order(line)
+                continue
+            if name == "InstMwait" and self.pan_from:
+                self.pan_closed = True
             for line in self.cg_cover(self.op(d, offs, name, args)):
                 if line.startswith("hide * "):
                     self.inset_shown = None

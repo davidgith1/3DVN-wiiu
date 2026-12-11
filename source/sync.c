@@ -1418,6 +1418,7 @@ void continue_poll(void)
 			}
 			title_count = 0;
 			title_items[title_count++] = TITLE_HERE;
+			title_items[title_count++] = TITLE_START;   /* or from the beginning (touch has no B) */
 			title_items[title_count++] = TITLE_LOAD;
 			title_cursor = 0;
 		}
@@ -1447,6 +1448,7 @@ void continue_poll(void)
 		title_count = 0;
 		title_items[title_count++] = there > here ? TITLE_SERVER : TITLE_HERE;
 		title_items[title_count++] = there > here ? TITLE_HERE : TITLE_SERVER;
+		if (from_list) title_items[title_count++] = TITLE_START;
 		if (from_list) title_items[title_count++] = TITLE_LOAD;
 		title_cursor = 0;
 	}

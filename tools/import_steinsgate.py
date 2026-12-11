@@ -21,6 +21,7 @@ their string numbers (the scripts run them as threads). Needs Pillow.
 """
 import argparse
 import datetime
+import glob
 import io
 import os
 import re
@@ -2040,6 +2041,68 @@ def copy_font(out, font):
     return os.path.basename(path)
 
 
+# where characters the text font lacks come from (all OFL, like Noto Sans): the "Tutturu♪" note,
+# the emoticons' ∀ ≦ ≧ ▽ and their kana (・ ノ ヽ)
+FALLBACK_FONTS = [("/usr/share/fonts/google-noto/NotoSansMath-Regular.ttf", 0),
+                  ("/usr/share/fonts/google-noto/NotoSansSymbols2-Regular.ttf", 0),
+                  ("/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc", 0),
+                  ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", 0),
+                  ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0)]
+
+
+def fill_font(out):
+    """the characters the converted text uses that ui/sgfont.ttf lacks (they show as a box),
+    copied into it from FALLBACK_FONTS, scaled to its size; returns those still missing"""
+    from fontTools.ttLib import TTFont
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.pens.cu2quPen import Cu2QuPen
+    path = os.path.join(out, "ui", "sgfont.ttf")
+    if not os.path.exists(path):
+        return []
+    font = TTFont(path)
+    if "glyf" not in font:
+        return []
+    have = font.getBestCmap()
+    used = set()
+    for name in glob.glob(os.path.join(out, "s", "*.3vs")) + glob.glob(os.path.join(out, "mail", "*")) \
+            + [os.path.join(out, n) for n in ("main.3vs", "glossary.3vg")]:
+        if os.path.isfile(name):
+            with open(name, encoding="utf-8", errors="ignore") as f:
+                used.update(f.read())
+    # (private-use characters are the game's own pictures, not text)
+    missing = sorted(c for c in used if ord(c) > 32 and ord(c) not in have and not 0xE000 <= ord(c) <= 0xF8FF)
+    upem = font["head"].unitsPerEm
+    for source, number in FALLBACK_FONTS:
+        if not missing:
+            break
+        if not os.path.exists(source):
+            continue
+        other = TTFont(source, fontNumber=number)
+        cmap, glyphs = other.getBestCmap(), other.getGlyphSet()
+        scale = upem / other["head"].unitsPerEm
+        cubic = "glyf" not in other   # CFF outlines: cubic, the other way round
+        for ch in list(missing):
+            if ord(ch) not in cmap:
+                continue
+            g = glyphs[cmap[ord(ch)]]
+            pen = TTGlyphPen(None)
+            g.draw(TransformPen(Cu2QuPen(pen, max_err=1.0, reverse_direction=cubic), (scale, 0, 0, scale, 0, 0)))
+            glyph = pen.glyph()
+            name = "uni%04X" % ord(ch)
+            font["glyf"][name] = glyph
+            if name not in font.getGlyphOrder():
+                font.setGlyphOrder(font.getGlyphOrder() + [name])
+            glyph.recalcBounds(font["glyf"])
+            font["hmtx"][name] = (round(g.width * scale), getattr(glyph, "xMin", 0) if glyph.numberOfContours else 0)
+            for table in font["cmap"].tables:
+                if table.isUnicode() and (ord(ch) <= 0xFFFF or table.format in (12, 13)):
+                    table.cmap[ord(ch)] = name
+            missing.remove(ch)
+    font.save(path)
+    return missing
+
+
 def tips_table(scripts):
     """the TIPS (_TIPS.SCX): [(name, sort key, text)] by their number (InstEncyclopedia [0, N]).
     Its table: per tip a count of text pages, then string numbers: category, name, display
@@ -2323,6 +2386,10 @@ def main():
         name = f"STEINS;GATE (to chapter {a.chapters})" if a.chapters and not a.all else "STEINS;GATE"
         f.write(f"title {name}\nmenu_title STEINS;GATE\n" + ("font sgfont\n" if font else "") + THEME)
     print(f"theme: the game's dialogue box and name plate; font: {font or '3DVN default'}", file=sys.stderr)
+    if font:
+        lacking = fill_font(a.out)
+        if lacking:
+            print(f"  note: the font lacks {''.join(lacking)} (no fallback font has them)", file=sys.stderr)
     says = sum(1 for line in body if line.startswith('"') or re.match(r"c\d+: ", line))
     print(f"wrote {a.out}: {says} lines, {len(conv.speakers)} speakers, "
           f"{len(conv.done)} pictures and sounds", file=sys.stderr)

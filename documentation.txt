@@ -281,6 +281,12 @@ blocks. Words are separated by spaces; text containing spaces goes in
   Zooms so that the rectangle X, Y, W, H of the scene (its units: 400x240,
   centred on 200,120) fills the screen: background and sprites together, as
   a game's close-up of the whole picture. "camera c" returns to normal.
+    camera bg X Y W H [SECONDS]
+  Like camera view, but for the background alone: sprites stay where they
+  are. The rectangle is eased into place over SECONDS (default 0.5; 0 at
+  once), from the part shown before. The next bg shows all of its picture
+  again. Not saved: a game that pans should end on a bg of the part it
+  shows (as the STEINS;GATE converter does), so a save shows the same.
 
     hop ID
   Makes the sprite shown as ID bounce briefly. Does nothing if absent.

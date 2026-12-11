@@ -153,7 +153,7 @@ void draw_picture(const Picture *picture, float x, float y, float alpha)
 	draw_picture_z(picture, x, y, alpha, Z_SPRITE);
 }
 
-void draw_bg_layer(const char *name, float alpha, float z)
+void draw_bg_layer(const char *name, float alpha, float z, const float *view)
 {
 	if (name[0] == '\0') {
 		return;
@@ -164,8 +164,16 @@ void draw_bg_layer(const char *name, float alpha, float z)
 		float y = (TOP_H - (float)picture->height) / 2.0f;
 		C2D_ImageTint tint;
 		C2D_AlphaImageTint(&tint, alpha);
-		float scale;
+		float scale, zoom = 1.0f;
+		if (view != NULL && view[2] > 1.0f && view[3] > 1.0f) {
+			/* camera bg: the rectangle view (scene units about 200,120) fills the screen */
+			zoom = TOP_H / view[3];
+			float mid = TOP_W / 2.0f, cx = view[0] + view[2] / 2.0f + (mid - 200.0f), cy = view[1] + view[3] / 2.0f;
+			x = mid + (x - cx) * zoom;
+			y = TOP_H / 2.0f + (y - cy) * zoom;
+		}
 		cam_apply(&x, &y, (float)picture->width, (float)picture->height, &scale);
+		scale *= zoom;
 		C2D_DrawImageAt(picture->image, x + fx_x, y + fx_y, z, &tint, scale, scale);
 		return;
 	}

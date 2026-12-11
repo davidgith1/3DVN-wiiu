@@ -17,6 +17,10 @@ float top_w = 400.0f;
 float shake_left, shake_total, shake_amp, flash_left, flash_total, flash_shade;
 float fx_x, fx_y;
 float cam_pan_x, cam_pan_y, cam_zoom = 1.0f;
+/* the part of the background shown (camera bg: scene units, 400x240 about 200,120), the one
+   fading out's, and its easing */
+float bg_view[4] = {0.0f, 0.0f, 400.0f, 240.0f}, bg_view_prev[4] = {0.0f, 0.0f, 400.0f, 240.0f};
+float bgv_from[4], bgv_to[4] = {0.0f, 0.0f, 400.0f, 240.0f}, bgv_t = 1.0f, bgv_dur;
 float cam_from[3], cam_to[3] = {0.0f, 0.0f, 1.0f}, cam_t = 1.0f, cam_dur;
 float hop_t[16]; /* seconds left, indexed by sprite slot */
 float cur_hop;

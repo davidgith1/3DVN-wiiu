@@ -876,6 +876,7 @@ int load_slot(int slot)
 	globals_apply();
 	gloss_watch_ready = 0;   /* what is visible now is not new */
 	scene = data->scene;
+	bg_view_reset();   /* camera bg is not saved: the whole picture */
 	leaving_count = hidden_now_count = 0;
 	event = data->event;
 	backlog = data->backlog;
@@ -1135,6 +1136,7 @@ void start_game(const char *name)
 	audio_stop_music(0.0f);
 	audio_stop_sfx();
 	memset(&scene, 0, sizeof(scene));
+	bg_view_reset();
 	leaving_count = hidden_now_count = 0;
 	nvl_page_clear(&nvl_page);
 	notice[0] = '\0';
@@ -1294,6 +1296,7 @@ void start_extras(void)
 	program = extras_program;
 	extras_mode = 1;
 	memset(&scene, 0, sizeof(scene));
+	bg_view_reset();
 	leaving_count = hidden_now_count = 0;
 	clear_bgloop();
 	audio_stop_music(0.0f);

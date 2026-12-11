@@ -263,6 +263,8 @@ extern float shake_left, shake_total, shake_amp, flash_left, flash_total, flash_
 extern float fx_x, fx_y;
 extern float cam_pan_x, cam_pan_y, cam_zoom;
 extern float cam_from[3], cam_to[3], cam_t, cam_dur;
+extern float bg_view[4], bg_view_prev[4], bgv_from[4], bgv_to[4], bgv_t, bgv_dur;
+void bg_view_reset(void);
 extern float hop_t[16];
 extern float cur_hop;
 extern char game_names[MAX_GAMES][64];
@@ -619,7 +621,7 @@ u32 lighten(u32 color, int amount);
 void round_rect(float x, float y, float w, float h, float r, u32 color, float z);
 void draw_picture_z(const Picture *picture, float x, float y, float alpha, float z);
 void draw_picture(const Picture *picture, float x, float y, float alpha);
-void draw_bg_layer(const char *name, float alpha, float z);
+void draw_bg_layer(const char *name, float alpha, float z, const float *view);
 Picture *ui_image(int which);
 void draw_panel(int image, float x, float y, float w, float h, u32 color, float z);
 void draw_heading(const char *text, float x, float y, float scale, u32 color, float z, float max_width);

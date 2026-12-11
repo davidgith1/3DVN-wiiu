@@ -41,6 +41,14 @@ static void remember_hidden(const Sprite *sprite)
 	hidden_now[hidden_now_count++] = *sprite;
 }
 
+void bg_view_reset(void)
+{
+	static const float all[4] = {0.0f, 0.0f, 400.0f, 240.0f};
+	memcpy(bg_view, all, sizeof(all));
+	memcpy(bgv_to, all, sizeof(all));
+	bgv_t = 1.0f;
+}
+
 static void apply_event_to_scene(const GsEvent *e)
 {
 	if (e->type == GS_EV_BG) {
@@ -53,6 +61,8 @@ static void apply_event_to_scene(const GsEvent *e)
 		clear_bgloop();
 		snprintf(scene.bg_prev, sizeof(scene.bg_prev), "%s", scene.bg);
 		snprintf(scene.bg, sizeof(scene.bg), "%s", e->asset);
+		memcpy(bg_view_prev, bg_view, sizeof(bg_view));   /* a new picture: all of it shown */
+		bg_view_reset();
 		scene.bg_duration = e->seconds;
 		scene.bg_elapsed = 0.0f;
 		if (e->seconds <= 0.0f) {
@@ -71,6 +81,8 @@ static void apply_event_to_scene(const GsEvent *e)
 		snprintf(next.overlays[1], GS_STR_LEN, "%s", e->choices[1]);
 		float transition = strtof(e->text, NULL);
 		if (!prepare_bgloop(e->asset, &next)) return;
+		memcpy(bg_view_prev, bg_view, sizeof(bg_view));
+		bg_view_reset();
 		snprintf(scene.bg_prev, sizeof(scene.bg_prev), "%s", scene.bg);
 		snprintf(scene.bg, sizeof(scene.bg), "%s", e->asset);
 		scene.bg_elapsed = 0.0f;
@@ -143,6 +155,12 @@ void update_scene(float dt)
 		cam_pan_x = cam_from[0] + (cam_to[0] - cam_from[0]) * e;
 		cam_pan_y = cam_from[1] + (cam_to[1] - cam_from[1]) * e;
 		cam_zoom = cam_from[2] + (cam_to[2] - cam_from[2]) * e;
+	}
+	if (bgv_t < 1.0f) {
+		bgv_t += bgv_dur > 0.0f ? dt / bgv_dur : 1.0f;
+		if (bgv_t > 1.0f) bgv_t = 1.0f;
+		float e = bgv_t * bgv_t * (3.0f - 2.0f * bgv_t);
+		for (int i = 0; i < 4; ++i) bg_view[i] = bgv_from[i] + (bgv_to[i] - bgv_from[i]) * e;
 	}
 	for (int i = 0; i < MAX_SPRITES && i < 16; ++i) {
 		if (hop_t[i] > 0.0f) hop_t[i] = hop_t[i] > dt ? hop_t[i] - dt : 0.0f;
@@ -326,6 +344,18 @@ static int start_gallery(void)
 
 void start_effect(const GsEvent *e)
 {
+	if (!strcmp(e->asset, "camera") && !strcmp(e->pos, "bg")) {
+		/* camera bg X Y W H: that part of the background alone fills the screen, eased there */
+		float v[4];
+		if (sscanf(e->text, "%f %f %f %f", &v[0], &v[1], &v[2], &v[3]) == 4 && v[2] > 1.0f && v[3] > 1.0f) {
+			memcpy(bgv_from, bg_view, sizeof(bg_view));
+			memcpy(bgv_to, v, sizeof(v));
+			bgv_dur = e->seconds;
+			bgv_t = bgv_dur > 0.0f ? 0.0f : 1.0f;
+			if (bgv_t >= 1.0f) memcpy(bg_view, v, sizeof(v));
+		}
+		return;
+	}
 	if (!strcmp(e->asset, "camera")) {
 		int small = !strcmp(e->text, "small");
 		float zoom = small ? 1.05f : 1.12f, reach = small ? 10.0f : 24.0f;
@@ -682,7 +712,7 @@ u32 speaker_color(unsigned rgb)
 void draw_scene(void)
 {
 	if (scene.bg_prev[0] != '\0') {
-		draw_bg_layer(scene.bg_prev, 1.0f, Z_BG);
+		draw_bg_layer(scene.bg_prev, 1.0f, Z_BG, bg_view_prev);
 		float alpha = gs_bg_fade_alpha(scene.bg_elapsed, scene.bg_duration);
 		if (bgloop.active && loop_pictures[0] != NULL) {
 			Picture *picture = loop_pictures[0];
@@ -691,7 +721,7 @@ void draw_scene(void)
 			C2D_DrawImageAt(picture->image, (TOP_W - picture->width) / 2.0f,
 				(TOP_H - picture->height) / 2.0f, Z_BG_LOOP1, &tint, 1.0f, 1.0f);
 		} else {
-			draw_bg_layer(scene.bg, alpha, Z_BG_LOOP1);
+			draw_bg_layer(scene.bg, alpha, Z_BG_LOOP1, bg_view);
 		}
 		/* sprites leaving with the old background: between it and the new one */
 		for (int pass = 0; pass < 2; ++pass)
@@ -724,7 +754,7 @@ void draw_scene(void)
 			}
 		}
 	} else {
-		draw_bg_layer(scene.bg, 1.0f, Z_BG);
+		draw_bg_layer(scene.bg, 1.0f, Z_BG, bg_view);
 	}
 
 	/* Two passes: close-up sprites (asset name ending in "_b") are drawn after the

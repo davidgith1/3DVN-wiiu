@@ -87,6 +87,12 @@ LAYER_RESET = {6 + k: k for k in range(8)}
 # from the first view to the last, then the cropped picture as before (saves keep that)
 MOVE_SLOT, MOVE_FIELDS, MOVE_FRAMES_WORK = 2400, range(7), 2
 LAYER_IN = 425
+# a buffer in mode 15 fades through its mask (field 14, mask.mpk; field 15 its soft edge) over
+# ScrWork[1022] frames: about 110 times (masks 18, 2, 6, 3, 10, 14; 8-64 frames). 3DVN: "bg ...
+# rule maskNN soft S": a picture fading in comes through the mask's bright parts first
+# ("reverse"); one fading out leaves through its dark parts first (the playthrough, mask 2 in
+# SG01_01: in left to right, out right to left)
+MASK_MODE, FADE_FRAMES_WORK = 15, 1022
 SCREEN_ZOOM_LAYER = 7
 # macro 760 (MACROSYS 889, which clears flags 2400 + k) takes the pictures off: chapter 1's
 # title before its opening picture. Its relatives 763 / 774 keep buffer 1 (SG01_08: bg22a back
@@ -440,6 +446,8 @@ class Converter:
         self.sprites = {}    # (sheet eid, face) -> (sprite name, left, top) or None
         self.loops = {}      # sound channel -> a looping sound playing on it
         self.oneshots = {}   # sound channel -> the one-shot sound last started on it
+        self.fade_frames = 31   # ScrWork[1022]: the next fade's frames (the macros set 31 after)
+        self.wipe = None        # (mask, soft, frames, reverse) for the next picture change
         self.bgm_fade = self.se_fade = 60
         self.done = set()
         self.speakers = {}
@@ -707,6 +715,32 @@ class Converter:
         self.camera_now = want
         return [want]
 
+    def note_wipe(self, k, leaving):
+        """a fade macro on buffer k: through its mask when it is in mask mode (else a fade)"""
+        layer = self.layers[k]
+        if layer["mode"] == MASK_MODE and layer.get("mask") and layer["mask"] != LETTERBOX_MASK:
+            self.wipe = (layer["mask"], max(1, min(255, layer.get("soft") or 16)), self.fade_frames, leaving)
+        self.fade_frames = 31
+
+    def rule_mask(self, mask):
+        """the game's mask picture as rule/maskNN.png (greyscale), once; its name"""
+        base = "mask%02d" % mask
+        if ("rule", base) not in self.done:
+            from PIL import Image
+            self.done.add(("rule", base))
+            os.makedirs(os.path.join(self.out, "rule"), exist_ok=True)
+            Image.open(io.BytesIO(self.arc["mask"].read(self.arc["mask"].by_id[mask]))).convert("L") \
+                .save(os.path.join(self.out, "rule", base + ".png"))
+        return base
+
+    def bg_change(self, name):
+        """the line for a new picture: a fade, or the game's wipe through a mask"""
+        wipe, self.wipe = self.wipe, None
+        if wipe is None or wipe[2] < 2:
+            return f"bg {name} fade 0.4"
+        mask, soft, frames, leaving = wipe
+        return f"bg {name} fade {frames / 60:.2f} rule {self.rule_mask(mask)} soft {soft}" + ("" if leaving else " reverse")
+
     def scene_rect(self, box, units=(1280, 720)):
         """a box on a picture `units` big (None: all of it), drawn centred, in the scene's units
         (400x240 about 200,120)"""
@@ -780,6 +814,7 @@ class Converter:
         scene = self.layers[0]["pic"]
         out = []
         if name is None or (name == self.bg_shown and not pan):
+            self.wipe = None   # (a wipe to the same picture: nothing to show)
             self.scene_seen = scene
             return out + self.inset_lines() + self.letterbox_lines() + self.tint_lines() + self.camera_lines()
         covering = name.startswith(("ev_", "col_")) or name in ("black", "white")
@@ -796,7 +831,7 @@ class Converter:
             self.shown = {}
         self.scene_seen = scene
         self.bg_shown = self.current_bg = name
-        return out + (pan + [f"bg {name}"] if pan else [f"bg {name} fade 0.4"]) + self.inset_lines() + self.letterbox_lines() + self.tint_lines() + self.camera_lines()
+        return out + (pan + [f"bg {name}"] if pan else [self.bg_change(name)]) + self.inset_lines() + self.letterbox_lines() + self.tint_lines() + self.camera_lines()
 
     def letterbox(self, colour, level, soft):
         """the letterbox picture: the colour where mask 17 is below the level, soft edge `soft`
@@ -1678,6 +1713,8 @@ class Converter:
                     self.cut_work = t[3]
                 if len(t) == 4 and t[:3] == ["op28", MOVE_FRAMES_WORK, "op14"] and isinstance(t[3], int):
                     self.work2 = t[3]
+                if len(t) == 4 and t[:3] == ["op28", FADE_FRAMES_WORK, "op14"] and isinstance(t[3], int):
+                    self.fade_frames = t[3]
                 if len(t) == 4 and t[:3] == ["op28", BGM_FADE_WORK, "op14"] and isinstance(t[3], int):
                     self.bgm_fade = t[3]
                 if len(t) == 4 and t[:3] == ["op28", SE_FADE_WORK, "op14"] and isinstance(t[3], int):
@@ -1845,9 +1882,11 @@ class Converter:
                                   mask=0, soft=16, bright=256, **{f: 0 for f in VIEW_FIELDS})
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_FADE_IN:
+            self.note_wipe(LAYER_FADE_IN[args[1]], False)
             self.layers[LAYER_FADE_IN[args[1]]].update(shown=True, mode=0, level=0)
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYER_FADE_OUT:
+            self.note_wipe(LAYER_FADE_OUT[args[1]], True)
             self.layers[LAYER_FADE_OUT[args[1]]].update(shown=False, mode=0, level=0)
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in LAYERS_OUT:
@@ -1855,6 +1894,7 @@ class Converter:
                 layer["shown"] = False
             return []
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] == LAYER_IN:
+            self.note_wipe(1, False)
             # buffer 2's picture comes in (a transition) and is the scene's from then on, seen
             # whole: the playthroughs show the room whole after it (SG03_07, SG02_01; tried
             # against all 289 uses: keeping buffer 1's view, or taking buffer 2's, fit worse)

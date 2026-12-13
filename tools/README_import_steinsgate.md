@@ -118,8 +118,11 @@ which is how the flow, the windows and the threads above were found.
 - The game's movies (Bink 2): the opening and ending videos are left out.
 - The phone's address book, web browser beyond the @channel pages, and its settings
   (ringtones, wallpapers) are not interactive; the achievements are not kept.
-- Camera moves between two views are shown at their end; some screen effects (shakes,
-  lightning) are simpler than the game's, and the masked wipes between pictures are plain
-  fades.
-- Sound effects stop when the next line begins (3DVN's rule for one-shot sounds); loops
-  play on as in the game.
+- Camera pans and zooms of a picture shown alone are animated (camera bg); those of a
+  picture under or over another are shown at their end. Some screen effects (shakes,
+  lightning) are simpler than the game's.
+- Masked wipes (a buffer in mode 15 fading through mask.mpk's picture) are "bg ... rule"
+  wipes through the same mask (rule/maskNN.png) with the game's frames and soft edge; the
+  wipes of the cut macros (1142-1145) are still cross-fades.
+- Sound effects play across lines (effects_across_lines) until they end or the script stops
+  them; the next line stops the voice. Loops play on as in the game.

@@ -10,7 +10,7 @@ pkg_check_modules(SDL REQUIRED IMPORTED_TARGET sdl2 SDL2_ttf)
 
 file(GLOB ENGINE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../../source/*.c)
 add_executable(3dvn ${ENGINE_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/../sdl/sdl_compat.c)
-target_compile_definitions(3dvn PRIVATE VN_SDL STBI_NO_THREAD_LOCALS ROOT_DIR="fs:/vol/external01/wiiu/3dvn")
+target_compile_definitions(3dvn PRIVATE VN_SDL VN_AUDIO_THREAD STBI_NO_THREAD_LOCALS ROOT_DIR="fs:/vol/external01/wiiu/3dvn")
 target_include_directories(3dvn PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../sdl/include ${CMAKE_CURRENT_SOURCE_DIR}/../../source)
 target_compile_options(3dvn PRIVATE -O2 -Wall)
 # The library's thumbnails (stb_image_write's JPEG encoder) came out as garbage in Cemu 2.6 at

@@ -407,6 +407,7 @@ static void library_frame(float x, float y, float w, float h, float t, float z);
    engine chips, progress bars and the frame round the chosen game are drawn into the boxes
    Clay leaves for them; taps and clicks use the same boxes. */
 static float lib_scroll;   /* the grid (down) or the row (across), in pixels */
+static float lib_row_pitch;   /* the grid's row height (down), for a swipe; 0 across */
 
 /* Whether (x, y) is on the Exit button (a tap). */
 int library_exit_at(float x, float y)
@@ -540,6 +541,7 @@ static void draw_library_clay(int wide)
 	/* scrolled so the chosen game is in view */
 	float room = wide ? band.width - 2.0f * LIB_PAD : band.height, full = wide ? all.width : all.height;
 	float at = wide ? chosen.x : chosen.y, size = wide ? tile_w : tile_h + title_h;
+	lib_row_pitch = wide ? 0.0f : size;
 	if (at - lib_scroll < 0.0f) lib_scroll = at;
 	if (at + size - lib_scroll > room) lib_scroll = at + size - room;
 	if (lib_scroll > full - room) lib_scroll = full - room;
@@ -652,9 +654,23 @@ u32 library_input(u32 down)
 		else list_extra_focus = 1;   /* past the last row: Exit */
 	}
 	down &= ~(u32)(KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT);
-	if (down & KEY_TOUCH) {
-		touchPosition touch;
+	/* touch: a tap on lifting the finger; a swipe up or down moves a row at a time (the grid
+	   follows the chosen game), so games below the first rows can be reached */
+	int rows = 0, tapped = 0;
+	touchPosition touch;
+	if (lib_row_pitch > 0.0f) {
+		tapped = list_touch(down, lib_row_pitch, &rows, &touch);
+	} else if (down & KEY_TOUCH) {
 		hidTouchRead(&touch);
+		tapped = 1;
+	}
+	down &= ~(u32)KEY_TOUCH;
+	for (; rows > 0; --rows) {   /* as Down: into a shorter last row, its last game */
+		if (select_cursor + LIB_COLUMNS < game_count) select_cursor += LIB_COLUMNS;
+		else if (select_cursor / LIB_COLUMNS < (game_count - 1) / LIB_COLUMNS) select_cursor = game_count - 1;
+	}
+	for (; rows < 0 && select_cursor >= LIB_COLUMNS; ++rows) select_cursor -= LIB_COLUMNS;
+	if (tapped) {
 		int t = ui_target_at(lib_targets, (float)touch.px, (float)touch.py, 0.0f);
 		int what = t >= 0 ? ui_targets[t].what : LIB_EXIT;
 		if (what == LIB_HERO || what == LIB_PLAY) {
@@ -663,7 +679,6 @@ u32 library_input(u32 down)
 			if (what == select_cursor) down |= KEY_A;   /* a second tap plays it */
 			select_cursor = what;
 		}
-		down &= ~(u32)KEY_TOUCH;
 	}
 	return down;
 }

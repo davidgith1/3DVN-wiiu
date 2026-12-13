@@ -56,6 +56,7 @@ typedef struct {
 	char title[CFG_TERM_LEN];
 	char title_start[CFG_LABEL_LEN];
 	char voice_folder[32];   /* voices are audio/<this>/...: auto waits for those only */
+	int effects_across_lines;   /* with voice_folder: the next line stops the voice only */
 	char title_load[CFG_LABEL_LEN];
 	char title_options[CFG_LABEL_LEN];
 	char title_extras[CFG_LABEL_LEN];

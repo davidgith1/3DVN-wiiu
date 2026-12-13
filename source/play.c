@@ -342,6 +342,20 @@ static int start_gallery(void)
 	return 1;
 }
 
+/* The next line: the voice and effects stop (loops go on); with effects_across_lines (and a
+   voice_folder), only the voice: the effects play to their end or the script's "sfx stop",
+   as STEINS;GATE's do (its playthroughs: se021 heard on past the next line) */
+void stop_line_sounds(void)
+{
+	if (!config.effects_across_lines || config.voice_folder[0] == '\0') {
+		audio_stop_sfx_oneshots();
+		return;
+	}
+	char part[48];
+	snprintf(part, sizeof(part), "/audio/%s/", config.voice_folder);
+	audio_stop_sfx_oneshots_from(part);
+}
+
 /* A voice playing, for auto mode: with voice_folder set only sounds from audio/<it>/ (a long
    sound effect does not hold the line, as in STEINS;GATE), otherwise any one-shot sound. */
 int voice_playing(void)
@@ -1883,7 +1897,7 @@ void handle_play_input(u32 down, u32 held, float dt)
 			if (chars_shown < (float)total) {
 				chars_shown = (float)total;
 			} else {
-				audio_stop_sfx_oneshots();   /* looping ambience goes on */
+				stop_line_sounds();   /* looping ambience goes on */
 				mark_read(current_script, text_pc);
 				waiting = PLAY_NONE;
 			}

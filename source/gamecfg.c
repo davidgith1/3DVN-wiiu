@@ -160,6 +160,8 @@ void config_parse(const char *source, GameConfig *config)
 			copy_text(config->menu_title, sizeof(config->menu_title), value, strlen(value));
 		} else if (strcmp(key, "title") == 0) {
 			copy_text(config->title, sizeof(config->title), value, strlen(value));
+		} else if (strcmp(key, "effects_across_lines") == 0) {
+			config->effects_across_lines = atoi(value) != 0;
 		} else if (strcmp(key, "voice_folder") == 0) {
 			copy_text(config->voice_folder, sizeof(config->voice_folder), value, strlen(value));
 		} else if (strcmp(key, "title_start") == 0) {

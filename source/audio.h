@@ -27,6 +27,7 @@ void audio_stop_sfx(void);
 void audio_stop_sfx_fade(const char *path, float seconds);
 /* Stops all sound effects except looping ones (advancing a line). */
 void audio_stop_sfx_oneshots(void);
+void audio_stop_sfx_oneshots_from(const char *part);   /* only those whose path contains part */
 /* 1 while any sound effect (including voice clips) is still playing. */
 int audio_sfx_playing(void);
 int audio_sfx_playing_from(const char *part);   /* only sounds whose path contains part */

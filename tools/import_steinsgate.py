@@ -439,6 +439,7 @@ class Converter:
         self.cha_dirty = set()
         self.sprites = {}    # (sheet eid, face) -> (sprite name, left, top) or None
         self.loops = {}      # sound channel -> a looping sound playing on it
+        self.oneshots = {}   # sound channel -> the one-shot sound last started on it
         self.bgm_fade = self.se_fade = 60
         self.done = set()
         self.speakers = {}
@@ -1336,11 +1337,12 @@ class Converter:
         return se(HANG_UP) if screen != 0 else []
 
     def stop_channel(self, channel, frames=0):
-        """the loop on a sound channel stops, fading out over `frames` (60 a second); the
-        other channels' sounds play on"""
-        if channel not in self.loops:
-            return []                     # a one-shot: it ends by itself
-        se = self.loops.pop(channel)
+        """the sound on a channel stops, fading out over `frames` (60 a second); the other
+        channels' sounds play on. One-shots too: they play across lines (effects_across_lines,
+        as the playthroughs show) until they end or the script stops them"""
+        se = self.loops.pop(channel, None) or self.oneshots.pop(channel, None)
+        if se is None:
+            return []
         return [f"sfx stop se/{se}" + (f" fade {frames / 60:.2f}" if frames > 1 else "")]
 
     def write_audio(self, folder):
@@ -1945,9 +1947,11 @@ class Converter:
             se = self.media("se", args[2], self.write_audio("se"))
             loop = isinstance(args[3], int) and args[3] != 0
             channel = args[0]
-            out = self.stop_channel(channel)   # a new sound on a loop's channel replaces it
+            out = self.stop_channel(channel)   # a new sound on a channel replaces its last
             if se and loop:
                 self.loops[channel] = se
+            elif se:
+                self.oneshots[channel] = se
             return out + ([f"sfx se/{se}" + (" loop" if loop else "")] if se else [])
         if name == "InstSEstop" and isinstance(args[0], int):
             # per channel, fading out over ScrWork[2191] frames
@@ -2392,7 +2396,9 @@ def main():
     with open(os.path.join(a.out, "game.3vc"), "w") as f:
         name = f"STEINS;GATE (to chapter {a.chapters})" if a.chapters and not a.all else "STEINS;GATE"
         # voice_folder: auto mode waits for the voices (audio/v/), not for a long sound effect
-        f.write(f"title {name}\nmenu_title STEINS;GATE\nvoice_folder v\n" + ("font sgfont\n" if font else "") + THEME)
+        # effects_across_lines: the next line stops the voice, not the effects (the game's
+        # scripts stop them, 27 times after lines have passed; se021 heard on in SG01_13)
+        f.write(f"title {name}\nmenu_title STEINS;GATE\nvoice_folder v\neffects_across_lines 1\n" + ("font sgfont\n" if font else "") + THEME)
     print(f"theme: the game's dialogue box and name plate; font: {font or '3DVN default'}", file=sys.stderr)
     if font:
         lacking = fill_font(a.out)

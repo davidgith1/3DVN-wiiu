@@ -258,6 +258,13 @@ static void stop_sfx(void)
    (cicadas, rain: "sfx NAME loop") keeps playing until "sfx stop". */
 void audio_stop_sfx_oneshots(void)
 {
+	audio_stop_sfx_oneshots_from(NULL);
+}
+
+/* The same, only those whose file path contains `part` (NULL: all): a line's voice, its
+   effects playing on (a game's effects_across_lines). */
+void audio_stop_sfx_oneshots_from(const char *part)
+{
 	if (!ready) {
 		return;
 	}
@@ -265,16 +272,17 @@ void audio_stop_sfx_oneshots(void)
 #ifdef VN_AUDIO_THREAD
 	int kept = 0;
 	for (int r = 0; r < request_count; ++r) {
-		if (requests[r].loop) requests[kept++] = requests[r];
+		if (requests[r].loop || (part != NULL && !strstr(requests[r].path, part))) requests[kept++] = requests[r];
 	}
 	request_count = kept;
-	if (loading && !loading_loop) {
+	if (loading && !loading_loop && (part == NULL || strstr(loading_path, part))) {
 		++sfx_generation;   /* the voice being loaded is dropped when it arrives */
 		loading = 0;
 	}
 #endif
 	for (int index = 0; index < SFX_SLOTS; ++index) {
-		if (sfx[index].loop) continue;
+		if (sfx[index].loop || sfx[index].memory == NULL) continue;
+		if (part != NULL && !strstr(sfx[index].path, part)) continue;
 		ndspChnReset(SFX_FIRST + index);
 		sfx_release(&sfx[index]);
 	}

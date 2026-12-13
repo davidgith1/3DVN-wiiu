@@ -209,6 +209,17 @@ int main(int argc, char **argv)
 		printf("FAIL sound: never started\n");
 		sfx_ok = 0;
 	}
+	/* effects_across_lines: the next line stops only the voice (sounds from its folder) */
+	audio_stop_sfx_oneshots_from("/no-such-folder/");
+	if (!audio_sfx_playing()) {
+		printf("FAIL sound: stopped by audio_stop_sfx_oneshots_from for another folder\n");
+		sfx_ok = 0;
+	}
+	audio_stop_sfx_oneshots_from(argv[1] + name_length / 2);
+	if (audio_sfx_playing()) {
+		printf("FAIL sound: audio_stop_sfx_oneshots_from did not stop a sound from its folder\n");
+		sfx_ok = 0;
+	}
 	err[0] = '\0';
 	if (audio_play_sfx("no/such/file.ogg", err, sizeof(err)) || strcmp(err, "audio file not found") != 0) {
 		printf("FAIL sound: missing file not refused (%s)\n", err);

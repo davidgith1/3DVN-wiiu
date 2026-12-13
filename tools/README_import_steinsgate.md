@@ -81,6 +81,10 @@ WALK_PREFER="$(cat kurisu-replies.txt)" \
     /tmp/walk_story steinsgate 1                                 # the True ending
 ```
 
+`kurisu-replies.txt` holds the reply words along Kurisu's chain, comma-separated: for each
+mail named under the endings above, the word its `mr<mail> ==` condition in the converted
+scripts leads on with (and mail 386's).
+
 Against a playthrough video: `sg_video_match.py` finds every voiced line in the video's audio
 (each scene by its longest voice clips, then its lines in order), and `sg_video_frames.py`
 puts the video's frame next to the same moment composed from the conversion's pictures for

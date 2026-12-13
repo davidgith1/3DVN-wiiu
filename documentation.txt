@@ -236,6 +236,12 @@ blocks. Words are separated by spaces; text containing spaces goes in
     bg NAME [fade SECONDS]
   Shows bg/NAME. With fade, it cross-fades from the old background. The
   special names "black" and "white" need no image file.
+    bg NAME fade SECONDS rule MASK [soft N] [reverse]
+  A wipe instead of a cross-fade: rule/MASK (a greyscale picture, stretched
+  over the background) decides where the new picture appears first, its dark
+  parts first (reverse: its bright parts). soft N (mask steps out of 255,
+  default 16) blends the moving edge. The wipe runs at the background's normal
+  (not HD) size and is not saved: a save shows the new picture.
 
     bgloop BASE OVERLAY1 OVERLAY2 [HOLD FADE [fade SECONDS]]
   Replaces the background with BASE and continuously composites

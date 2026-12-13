@@ -68,6 +68,14 @@ static void apply_event_to_scene(const GsEvent *e)
 		if (e->seconds <= 0.0f) {
 			scene.bg_prev[0] = '\0';
 		}
+		/* bg ... rule MASK: the new picture comes in through the mask (else a crossfade) */
+		rule_end();
+		if (e->pos[0] != '\0' && e->seconds > 0.0f && scene.bg_prev[0] != '\0') {
+			float soft = 16.0f;
+			int reverse = 0;
+			sscanf(e->text, "%f %d", &soft, &reverse);
+			rule_begin(e->asset, e->pos, (int)soft, reverse);
+		}
 		Picture *picture = get_picture("bg", e->asset);
 		if (picture == NULL && strcmp(e->asset, "black") != 0 && strcmp(e->asset, "white") != 0) {
 			snprintf(notice, sizeof(notice), "missing bg/%s", e->asset);
@@ -735,6 +743,7 @@ u32 speaker_color(unsigned rgb)
 
 void draw_scene(void)
 {
+	if (scene.bg_prev[0] == '\0' && rule_picture() != NULL) rule_end();   /* the wipe is over */
 	if (scene.bg_prev[0] != '\0') {
 		draw_bg_layer(scene.bg_prev, 1.0f, Z_BG, bg_view_prev);
 		float alpha = gs_bg_fade_alpha(scene.bg_elapsed, scene.bg_duration);
@@ -744,6 +753,9 @@ void draw_scene(void)
 			C2D_AlphaImageTint(&tint, alpha);
 			C2D_DrawImageAt(picture->image, (TOP_W - picture->width) / 2.0f,
 				(TOP_H - picture->height) / 2.0f, Z_BG_LOOP1, &tint, 1.0f, 1.0f);
+		} else if (rule_picture() != NULL) {   /* a wipe: the mask decides each pixel */
+			rule_step(alpha);
+			draw_bg_picture(rule_picture(), 1.0f, Z_BG_LOOP1, bg_view);
 		} else {
 			draw_bg_layer(scene.bg, alpha, Z_BG_LOOP1, bg_view);
 		}

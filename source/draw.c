@@ -160,6 +160,17 @@ void draw_bg_layer(const char *name, float alpha, float z, const float *view)
 	}
 	Picture *picture = get_picture("bg", name);
 	if (picture != NULL) {
+		draw_bg_picture(picture, alpha, z, view);
+		return;
+	}
+	u32 shade = strcmp(name, "white") == 0 ? 255 : strcmp(name, "black") == 0 ? 0 : 70;
+	rect(0, 0, TOP_W, TOP_H, C2D_Color32((u8)shade, (u8)shade, (u8)shade, (u8)(alpha * 255)), z);
+}
+
+/* A background picture centred, through the background's view (camera bg) and the camera. */
+void draw_bg_picture(Picture *picture, float alpha, float z, const float *view)
+{
+	{
 		float x = (TOP_W - (float)picture->width) / 2.0f;
 		float y = (TOP_H - (float)picture->height) / 2.0f;
 		C2D_ImageTint tint;
@@ -175,10 +186,7 @@ void draw_bg_layer(const char *name, float alpha, float z, const float *view)
 		cam_apply(&x, &y, (float)picture->width, (float)picture->height, &scale);
 		scale *= zoom;
 		C2D_DrawImageAt(picture->image, x + fx_x, y + fx_y, z, &tint, scale, scale);
-		return;
 	}
-	u32 shade = strcmp(name, "white") == 0 ? 255 : strcmp(name, "black") == 0 ? 0 : 70;
-	rect(0, 0, TOP_W, TOP_H, C2D_Color32((u8)shade, (u8)shade, (u8)shade, (u8)(alpha * 255)), z);
 }
 
 Picture *ui_image(int which)

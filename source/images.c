@@ -9,6 +9,7 @@
 #include "stb_image.h"
 
 #include "app.h"
+#include "rule.h"
 
 /* ---------- images ---------- */
 
@@ -292,6 +293,103 @@ Picture *get_picture(const char *folder, const char *name)
 	cache[victim].picture = picture;
 	cache[victim].last_used = ++cache_clock;
 	return picture;
+}
+
+/* ---------- rule (mask) wipes ---------- */
+
+/* The incoming background during "bg NAME fade S rule MASK": its small (SD) pixels, the mask
+   scaled to them, and a picture whose alpha is set from the two each frame (rule_step). */
+static struct {
+	Picture *picture;
+	unsigned char *src, *out, *mask;   /* RGBA, RGBA, grey; w x h */
+	int w, h, soft, reverse, last;
+} rule;
+
+void rule_end(void)
+{
+	free_picture(rule.picture);
+	free(rule.src);
+	free(rule.out);
+	free(rule.mask);
+	memset(&rule, 0, sizeof(rule));
+}
+
+/* Decoded pixels of game_dir/FOLDER/NAME(.png, .jpg), `channels` per pixel. */
+static unsigned char *load_pixels(const char *folder, const char *name, int channels, int *w, int *h)
+{
+	static const char *extensions[] = {".png", ".jpg", ""};
+	for (int i = 0; i < 3; ++i) {
+		char path[320];
+		size_t size;
+		snprintf(path, sizeof(path), "%s/%s/%s%s", game_dir, folder, name, extensions[i]);
+		unsigned char *data = read_file(path, &size);
+		if (data == NULL) continue;
+		int n;
+		unsigned char *pixels = stbi_load_from_memory(data, (int)size, w, h, &n, channels);
+		free(data);
+		if (pixels != NULL) return pixels;
+	}
+	return NULL;
+}
+
+int rule_begin(const char *bg_name, const char *mask_name, int soft, int reverse)
+{
+	rule_end();
+	int w, h, mw, mh;
+	unsigned char *src = load_pixels("bg", bg_name, 4, &w, &h);
+	unsigned char *mask = src != NULL ? load_pixels("rule", mask_name, 1, &mw, &mh) : NULL;
+	if (src == NULL || mask == NULL || w > 1024 || h > 1024) {
+		stbi_image_free(src);
+		stbi_image_free(mask);
+		return 0;
+	}
+	rule.src = malloc((size_t)w * h * 4);
+	rule.out = malloc((size_t)w * h * 4);
+	rule.mask = malloc((size_t)w * h);
+	rule.picture = rule.src && rule.out && rule.mask ? create_picture(w, h) : NULL;
+	if (rule.picture == NULL) {
+		stbi_image_free(src);
+		stbi_image_free(mask);
+		rule_end();
+		return 0;
+	}
+	memcpy(rule.src, src, (size_t)w * h * 4);
+	for (int y = 0; y < h; ++y) {   /* the mask stretched over the picture (nearest) */
+		const unsigned char *row = mask + (size_t)(y * mh / h) * mw;
+		for (int x = 0; x < w; ++x) rule.mask[(size_t)y * w + x] = row[x * mw / w];
+	}
+	stbi_image_free(src);
+	stbi_image_free(mask);
+	rule.w = w;
+	rule.h = h;
+	rule.soft = soft < 1 ? 1 : soft > 255 ? 255 : soft;
+	rule.reverse = reverse;
+	rule.last = -1;
+	rule_step(0.0f);
+	return 1;
+}
+
+void rule_step(float progress)
+{
+	if (rule.picture == NULL) return;
+	int t = (int)(progress * (float)(256 + rule.soft));
+	if (t == rule.last) return;
+	rule.last = t;
+	size_t n = (size_t)rule.w * rule.h;
+	for (size_t i = 0; i < n; ++i) {
+		int m = rule.reverse ? 255 - rule.mask[i] : rule.mask[i];
+		int a = rule_alpha(m, progress, rule.soft);
+		rule.out[i * 4 + 0] = rule.src[i * 4 + 0];
+		rule.out[i * 4 + 1] = rule.src[i * 4 + 1];
+		rule.out[i * 4 + 2] = rule.src[i * 4 + 2];
+		rule.out[i * 4 + 3] = (unsigned char)(rule.src[i * 4 + 3] * a / 255);
+	}
+	fill_picture(rule.picture, rule.out);
+}
+
+Picture *rule_picture(void)
+{
+	return rule.picture;
 }
 
 /* ---------- video ---------- */

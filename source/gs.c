@@ -840,6 +840,11 @@ static int parse_modifiers(Compiler *compiler, Token *tokens, int count, int fir
 {
 	int index = first;
 	while (index < count) {
+		if (instr->op == OP_BG && is_word(&tokens[index], "reverse")) {   /* the rule's bright parts first */
+			instr->transition = 1.0f;
+			++index;
+			continue;
+		}
 		if (index + 1 >= count) {
 			return fail(compiler, "'%s' needs a value", tokens[index].text);
 		}
@@ -860,6 +865,13 @@ static int parse_modifiers(Compiler *compiler, Token *tokens, int count, int fir
 			instr->c = dup_string(tokens[index + 1].text);
 		} else if (is_word(&tokens[index], "fade")) {
 			instr->seconds = (float)atof(tokens[index + 1].text);
+		} else if (instr->op == OP_BG && is_word(&tokens[index], "rule")) {
+			/* bg NAME fade S rule MASK [soft N] [reverse]: a wipe through the greyscale picture
+			   rule/MASK, its dark parts first */
+			free(instr->b);
+			instr->b = dup_string(tokens[index + 1].text);
+		} else if (instr->op == OP_BG && is_word(&tokens[index], "soft")) {
+			instr->loop_fade = (float)atof(tokens[index + 1].text);
 		} else {
 			return fail(compiler, "unknown option '%s'", tokens[index].text);
 		}
@@ -1748,6 +1760,10 @@ void gs_next(const GsProgram *program, GsState *state, GsEvent *event)
 			} else {
 				interpolate(state, instr->a, event->asset, sizeof(event->asset));
 				copy_text(event->pos, sizeof(event->pos), instr->op == OP_SFX ? instr->c : NULL);
+				if (instr->op == OP_BG && instr->b != NULL) {   /* a rule wipe: pos = its mask, */
+					copy_text(event->pos, sizeof(event->pos), instr->b);   /* text = "SOFT REVERSE" */
+					snprintf(event->text, sizeof(event->text), "%g %d", (double)instr->loop_fade, instr->transition > 0.5f);
+				}
 			}
 			event->seconds = instr->seconds;
 			return;

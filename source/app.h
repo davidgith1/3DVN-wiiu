@@ -624,6 +624,12 @@ void round_rect(float x, float y, float w, float h, float r, u32 color, float z)
 void draw_picture_z(const Picture *picture, float x, float y, float alpha, float z);
 void draw_picture(const Picture *picture, float x, float y, float alpha);
 void draw_bg_layer(const char *name, float alpha, float z, const float *view);
+void draw_bg_picture(Picture *picture, float alpha, float z, const float *view);
+/* rule (mask) wipes: the incoming background, its alpha from rule/MASK as the fade goes */
+int rule_begin(const char *bg_name, const char *mask_name, int soft, int reverse);
+void rule_step(float progress);
+void rule_end(void);
+Picture *rule_picture(void);
 Picture *ui_image(int which);
 void draw_panel(int image, float x, float y, float w, float h, u32 color, float z);
 void draw_heading(const char *text, float x, float y, float scale, u32 color, float z, float max_width);

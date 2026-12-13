@@ -1325,6 +1325,7 @@ void continue_start_from_list(void)
 		here_label("Continue");
 		title_count = 0;
 		title_items[title_count++] = TITLE_HERE;
+		title_items[title_count++] = TITLE_START;   /* or from the beginning (touch has no B) */
 		title_items[title_count++] = TITLE_LOAD;
 		title_cursor = 0;
 		return;
@@ -1373,6 +1374,7 @@ void continue_start(void)
 		here_label("Continue here");
 		title_items[title_count++] = TITLE_HERE;
 	}
+	if (continue_from_list) title_items[title_count++] = TITLE_START;
 	if (continue_from_list) title_items[title_count++] = TITLE_LOAD;
 }
 

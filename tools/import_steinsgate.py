@@ -60,6 +60,10 @@ NEGATIVE_MODE = 22
 # from the playthrough). 3DVN: a picture of it in front of everything, sprite LETTERBOX_SPRITE
 LETTERBOX_MASK, LETTERBOX_SPRITE = 17, "ch9"
 TINT_SPRITE = "ch8"   # the screen's colour, when in front of the characters
+# pictures over the whole screen (the screen's colour, dips, the letterbox): 431 wide from x -15,
+# a little past the 426.7-wide background (at -13.3) on both sides: at -13 a 427-wide one left
+# its first pixel column uncovered on a phone held upright (a line of the picture beside black)
+FULL_X, FULL_SD, FULL_HD = -15, (431, 240), (1940, 1080)
 # MACROSYS 503 + k (label 490) fades buffer k in: shown, its mode back to 0; 525 + k (label
 # 511) fades it out: hidden, mode 0 (SG01_07: the shop back from negative behind Suzuha)
 LAYER_FADE_IN = {503 + k: k for k in range(8)}
@@ -805,8 +809,11 @@ class Converter:
                             .convert("L"))
             mask[0] = mask[1]   # its first row is white (the playthrough shows black up to the edge)
             mask = Image.fromarray(mask)
-            for folder, size in (("hd/sprites", (1920, 1080)), ("sprites", (427, 240))):
+            for folder, size, full in (("hd/sprites", (1920, 1080), FULL_HD), ("sprites", (427, 240), FULL_SD)):
                 m = np.asarray(mask.resize(size, Image.BILINEAR), dtype=np.float32)
+                pad = (full[0] - size[0]) // 2   # its edge columns repeated out to the full width
+                m = np.pad(m, ((0, 0), (pad, full[0] - size[0] - pad)), mode="edge")
+                size = full
                 alpha = np.clip((level - m) / soft + 0.5, 0, 1)
                 rgba = np.zeros(size[::-1] + (4,), dtype=np.uint8)
                 rgba[..., :3] = [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
@@ -838,7 +845,7 @@ class Converter:
             from PIL import Image
             self.done.add(("sprites", base))
             rgba = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5)) + (min(255, level * 255 // 256),)
-            for folder, size in (("hd/sprites", (1920, 1080)), ("sprites", (427, 240))):
+            for folder, size in (("hd/sprites", FULL_HD), ("sprites", FULL_SD)):
                 os.makedirs(os.path.join(self.out, folder), exist_ok=True)
                 Image.new("RGBA", size, rgba).save(os.path.join(self.out, folder, base + ".png"))
         return base
@@ -853,7 +860,7 @@ class Converter:
         fade = " fade %.2f" % fade if fade else (" fade 0.3" if fade is None else "")
         if want is None:
             return [f"hide {TINT_SPRITE}{fade}"]
-        return [f"show {TINT_SPRITE} {want} at -13 0{fade}"]
+        return [f"show {TINT_SPRITE} {want} at {FULL_X} 0{fade}"]
 
     def letterbox_lines(self):
         want = getattr(self, "letterbox_want", None)
@@ -862,7 +869,7 @@ class Converter:
         self.letterbox_shown = want
         if want is None:
             return [f"hide {LETTERBOX_SPRITE} fade 0.3"]
-        return [f"show {LETTERBOX_SPRITE} {want} at -13 0 fade 0.3"]
+        return [f"show {LETTERBOX_SPRITE} {want} at {FULL_X} 0 fade 0.3"]
 
     def inset_lines(self):
         want = getattr(self, "inset_want", None)
@@ -1724,12 +1731,12 @@ class Converter:
                     again = []
                     if getattr(self, "letterbox_want", None) is not None:
                         self.letterbox_shown = self.letterbox_want
-                        again.append(f"show {LETTERBOX_SPRITE} {self.letterbox_want} at -13 0")
+                        again.append(f"show {LETTERBOX_SPRITE} {self.letterbox_want} at {FULL_X} 0")
                     tint = self.tint_sprite("#%06x" % self.dip, 256) if getattr(self, "dip", None) is not None \
                         else getattr(self, "tint_want", None)
                     if tint is not None:
                         self.tint_shown = tint
-                        again.append(f"show {TINT_SPRITE} {tint} at -13 0")
+                        again.append(f"show {TINT_SPRITE} {tint} at {FULL_X} 0")
                     for line2 in again:
                         out += self.in_order(line2)
                 if re.match(r'^(c\d+: )?"', line) and self.screen_next:
@@ -1896,7 +1903,7 @@ class Converter:
                 return []
             self.tint_shown = want
             # the game waits while it fades in; what changes behind it comes after
-            return [f"show {TINT_SPRITE} {want} at -13 0" + (" fade %.2f" % (frames / 60) if frames else "")] \
+            return [f"show {TINT_SPRITE} {want} at {FULL_X} 0" + (" fade %.2f" % (frames / 60) if frames else "")] \
                 + (["wait %.2f" % (frames / 60)] if frames else [])
         if name == "InstCallFar" and len(args) >= 2 and args[0] == 6 and args[1] in DIP_OUT:
             if getattr(self, "dip", None) is not None:

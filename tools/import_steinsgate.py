@@ -1173,8 +1173,8 @@ class Converter:
         """the script for one step of the thread from `root`: the next mail after the reply given.
         A mail's links to Okabe's replies (box 3) go with its reply words, in order; a link to
         another received mail (box 2) is a follow-up that comes at the next step, and when the
-        mail also has reply words, it comes instead of a reply not given (Kurisu's chain:
-        mail 334 and others go on to their follow-up when left unanswered)"""
+        mail also has reply words, it comes instead of a reply not given (Kurisu's chain in
+        chapter 4: mail 334 and others go on to their follow-up when left unanswered)"""
         records = self.mail_records()
         var, out, seen, todo = f"mt{root}", [], set(), [root]
         while todo:   # every received mail of the thread, and where each reply leads

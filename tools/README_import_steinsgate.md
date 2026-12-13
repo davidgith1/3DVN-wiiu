@@ -64,7 +64,8 @@ As [Kiri Kiri Basara's STEINS;GATE 100% Guide](https://www.kirikiribasara.com/20
 - Kurisu's ending and the True ending: answer Kurisu's mails as a walkthrough says (mails
   297, 301, 304, 308, 316 and 324 in chapter 4, then open mail 334; 335 in 5; 341, 344 and
   354 in 7; 381 in 9; open each of her answers). In chapter 10 mail 386 left unanswered gives
-  her ending, answered the True ending.
+  her ending, answered the True ending. The reply words each mail takes are in the converted
+  scripts' `mr<mail>` conditions.
 
 ## Testing
 

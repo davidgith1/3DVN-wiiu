@@ -1977,6 +1977,13 @@ class Converter:
                 self.layers[0].update(pic=self.layers[src]["pic"], shown=True,
                                       **{f: self.layers[src][f] for f in VIEW_FIELDS})
                 self.layers[src]["shown"] = False
+            if name == "InstCallFar" and args[1] == CUT_IN:
+                # buffer 128 in mode 15 with a mask: the cut wipes through it (12 cuts, mask 2,
+                # 32 frames); the new shot comes through its dark parts first (SG02_05's lab
+                # to Mayuri's close-up in the playthrough)
+                self.note_wipe(SCREEN_ZOOM_LAYER, True)
+                if self.layers[SCREEN_ZOOM_LAYER]["mode"] == MASK_MODE:
+                    self.layers[SCREEN_ZOOM_LAYER].update(mode=0)
             return out
         if name == "InstBGMplay" and isinstance(args[-1], int):
             music = self.media("bgm", args[-1], self.write_audio("bgm"))

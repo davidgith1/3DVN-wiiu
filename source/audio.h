@@ -30,6 +30,9 @@ void audio_stop_sfx_oneshots(void);
 void audio_stop_sfx_oneshots_from(const char *part);   /* only those whose path contains part */
 /* 1 while any sound effect (including voice clips) is still playing. */
 int audio_sfx_playing(void);
+/* The newest voice's loudness (0-255, its loudest part so far 255) `ms` after it started, or
+   -1 when unknown (not decoded that far, ended, or no voice): for moving mouths. */
+int audio_voice_level(unsigned ms);
 int audio_sfx_playing_from(const char *part);   /* only sounds whose path contains part */
 /* A voice's loudness every step_ms (0-255), for moving mouths; Ogg only; returns the count. */
 int audio_envelope(const char *path, unsigned char *levels, int max, int step_ms);

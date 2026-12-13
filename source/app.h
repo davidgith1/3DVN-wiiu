@@ -521,7 +521,6 @@ void draw_mode_badges(void);
 
 /* game_phone.c: a game's phone (phonemail / phonecall / dmail / phone), mouths, the date plate */
 extern char talking[16];
-extern unsigned char talk_levels[1024];
 extern int talk_level_count;
 extern u32 talk_started;
 extern int gloss_watch_ready;

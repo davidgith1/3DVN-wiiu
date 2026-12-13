@@ -284,8 +284,8 @@ void play_audio_event(const GsEvent *e, int is_music)
 			: audio_play_sfx_loop(path, 1, (float)loop_start, (float)loop_end, err, sizeof(err));
 	} else {
 		ok = audio_play_sfx(path, err, sizeof(err));
-		if (ok && !strncmp(e->asset, "v/", 2)) {   /* a voice: how loud, for the mouths */
-			talk_level_count = audio_envelope(path, talk_levels, (int)sizeof(talk_levels), 50);
+		if (ok && !strncmp(e->asset, "v/", 2)) {   /* a voice: the mouths follow its loudness, */
+			talk_level_count = 1;                   /* recorded as it plays (audio_voice_level) */
 			talk_started = now_ms();
 		}
 	}

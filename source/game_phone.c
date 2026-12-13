@@ -5,7 +5,6 @@
 #include "app.h"
 
 char talking[16];                 /* whose voice plays: its file's prefix ("may") */
-unsigned char talk_levels[1024];  /* its loudness every 50 ms (audio_envelope) */
 int talk_level_count;
 u32 talk_started;
 static unsigned char gloss_shown[CFG_MAX_TERMS];   /* glossary_watch: terms visible so far */
@@ -251,9 +250,8 @@ const char *talking_frame(const char *asset)
 	}
 	if (!has) return asset;
 	int step;
-	if (talk_level_count > 0) {   /* as open as the voice is loud (the game's way) */
-		u32 at = (now_ms() - talk_started) / 50u;
-		int level = at < (u32)talk_level_count ? talk_levels[at] : 0;
+	if (talk_level_count > 0) {   /* as open as the voice is loud (the game's way); shut after it */
+		int level = audio_voice_level(now_ms() - talk_started);
 		step = level < 70 ? 0 : level < 150 ? 1 : 2;
 	} else {
 		static const int order[6] = {0, 1, 2, 1, 0, 0};

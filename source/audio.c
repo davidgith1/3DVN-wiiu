@@ -109,6 +109,7 @@ typedef struct {
 	char path[256];                /* the file it plays (audio_stop_sfx_fade by name) */
 	float gain, fade_rate;         /* fading out: gain falls by fade_rate a second to 0 */
 } Sfx;
+static const Sfx *voice_owner;     /* the slot of the voice whose loudness is recorded */
 
 static int ready;
 static float master_gain = 1.0f, music_gain = 1.0f, voice_gain = 1.0f;
@@ -227,6 +228,7 @@ static void close_music(void)
 
 static void sfx_release(Sfx *slot)
 {
+	if (slot == voice_owner) voice_owner = NULL;   /* its voice is over: the mouths close */
 	if (slot->vorbis != NULL) {
 		stb_vorbis_close(slot->vorbis);
 	}
@@ -802,6 +804,39 @@ void audio_stop_music(float fade_seconds)
 }
 
 /* Refills an Ogg sound effect's finished buffers; marks it finished at the end of the file. */
+/* The newest voice's loudness every 50 ms (its peak sample), recorded as its Ogg is decoded
+   (ahead of playback) for the mouths: audio_voice_level. Decoding the whole file up front
+   took seconds on the Wii U. */
+#define VOICE_STEPS 1024
+static unsigned short voice_peaks[VOICE_STEPS];
+static int voice_steps, voice_step_frames = 1, voice_acc, voice_acc_frames, voice_max = 1;
+
+static void voice_record(const short *samples, int frames, int channels)
+{
+	for (int f = 0; f < frames; ++f) {
+		for (int c = 0; c < channels; ++c) {
+			int v = samples[f * channels + c];
+			if (v < 0) v = -v;
+			if (v > voice_acc) voice_acc = v;
+		}
+		if (++voice_acc_frames >= voice_step_frames) {
+			if (voice_steps < VOICE_STEPS) voice_peaks[voice_steps++] = (unsigned short)voice_acc;
+			if (voice_acc > voice_max) voice_max = voice_acc;
+			voice_acc = voice_acc_frames = 0;
+		}
+	}
+}
+
+int audio_voice_level(unsigned ms)
+{
+	if (!ready) return -1;
+	AUDIO_LOCK();
+	unsigned step = ms / 50u;
+	int level = voice_owner != NULL && step < (unsigned)voice_steps ? voice_peaks[step] * 255 / voice_max : -1;
+	AUDIO_UNLOCK();
+	return level;
+}
+
 /* Fills `target` with up to `max_frames` frames of a streamed sound, wrapping at the loop end. */
 static int sfx_frames(Sfx *slot, u8 *target, int max_frames)
 {
@@ -822,6 +857,8 @@ static int sfx_frames(Sfx *slot, u8 *target, int max_frames)
 				(short *)(target + (size_t)filled * slot->frame_bytes), want * slot->channels);
 		}
 		if (got > 0) {
+			if (slot == voice_owner && slot->pcm == NULL)
+				voice_record((const short *)(target + (size_t)filled * slot->frame_bytes), got, slot->channels);
 			filled += got;
 			slot->position += got;
 			restarts = 0;
@@ -1086,6 +1123,12 @@ static void start_sfx(SfxLoad *load)
 	ndspChnSetRate(channel, (float)load->info.rate);
 	ndspChnSetFormat(channel, ndsp_format(&load->info));
 	set_volume(channel, sfx_level(slot->voice));
+	if (slot->voice) {   /* the mouths follow this voice from now */
+		voice_owner = slot;
+		voice_steps = voice_acc = voice_acc_frames = 0;
+		voice_max = 1;
+		voice_step_frames = load->info.rate > 20 ? (int)(load->info.rate / 20) : 1;
+	}
 	if (load->queue_whole) {
 		ndspChnWaveBufAdd(channel, &slot->buffer);
 	} else {

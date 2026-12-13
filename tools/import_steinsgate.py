@@ -1242,10 +1242,13 @@ class Converter:
             return quote(text.replace("\n", "\x00")).replace("\x00", "\\n")
         sent = " sent" if record[0] in (1, 3) else ""
         read = f" read mo{mid}" if mid in self.read_mails and not sent else ""
-        first = [f"set mo{mid} = 0"] if read else []
+        # mo<id> / the route's mr<id> start at 0 / "" once, in main.3vs: a mail delivered again
+        # (SG04_02 brings Kurisu's 334 three times) keeps whether it was opened or answered
+        # (reset here, opening it at its first arrival did not count: no Kurisu or True route)
+        first = [] if mid in ROUTE_REPLIES else [f"set mr{mid} = \"\""]
         if has_words:   # the player may answer with one of the highlighted words; each word's
             # reply (Okabe's mail, links 1..) is filed by the phone the moment he replies
-            out = first + [f"set mr{mid} = \"\"",
+            out = first + [
                            f"phonemail {q(contact or '?')} {q(subject)} {q(body)} reply mr{mid}{read}{sent}"]
             replies = [x for x in record[4:12] if x != 999 and x < len(records)]
             for n, reply in enumerate(replies, 1):
@@ -1259,7 +1262,7 @@ class Converter:
                 out += [f"set mr{mid}_{n}f = {q('To: ' + r_contact if r_contact else 'Sent')}",
                         f"set mr{mid}_{n}s = {q(r_subject)}", f"set mr{mid}_{n}b = {q(r_body)}"]
             return out
-        return first + [f"phonemail {q(contact or '?')} {q(subject)} {q(body)}{read}{sent}"]
+        return [f"phonemail {q(contact or '?')} {q(subject)} {q(body)}{read}{sent}"]
 
     def date_plate(self, value):
         """the phone's status plate for a date (728: 7/28 (WED)), from the game's own pieces"""
@@ -2302,6 +2305,7 @@ FLOW = {
     179: [('mr386 != ""', 180), (None, ("end", 1))], 187: [(None, ("end", 6))],
 }
 FLOW_READ_MAILS = {334}   # mails MAIN00 looks at as opened (mo<id>)
+ROUTE_REPLIES = {304, 386}   # mails whose answer MAIN00 looks at (mr<id>)
 ENDINGS = {1: "kurisu", 2: "mayuri", 3: "ruka", 4: "faris", 5: "suzuha", 6: "true"}
 
 
@@ -2354,8 +2358,8 @@ def write_game(conv, scripts, out, chapters=None):
                 tail += [f"if {cond}"] + ["  " + line for line in goto(target)] + ["end"]
         with open(os.path.join(out, "s", name_of[sid] + ".3vs"), "w", encoding="utf-8") as f:
             f.write("\n".join(head + bodies[sid] + tail + [""]))
-    start = ["set sg_next = 0", 'set mr304 = ""', 'set mr386 = ""'] + \
-        [f"set mo{m} = 0" for m in sorted(FLOW_READ_MAILS | THREAD_READ)] + \
+    start = ["set sg_next = 0"] + [f'set mr{m} = ""' for m in sorted(ROUTE_REPLIES)] + \
+        [f"set mo{m} = 0" for m in sorted(conv.read_mails)] + \
         [f"set sl{k} = 999" for k in range(SLOTS)]
     with open(os.path.join(out, "main.3vs"), "w", encoding="utf-8") as f:
         f.write("\n".join(head + conv.prelude + start + [f"script s/{name_of[FIRST_SCENE]}", ""]))
